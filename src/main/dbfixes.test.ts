@@ -53,6 +53,7 @@ describe('database review fixes', () => {
     const schema = { name: 'x', columns: [{ id: 't', name: 'Tên', type: 'text' as const }] }
     const rows = ['', 'keep', ''].map((t, i) => ({ id: String(i), values: { t } }))
     expect(parseCsv(toCsv({ schema, rows }))).toEqual([['Tên'], [''], ['keep'], ['']])
+    expect(parseCsv('Name\nkeep\n""')).toEqual([['Name'], ['keep'], ['']])
     expect(parseCsv('a,b\n\n1,2\n')).toEqual([['a', 'b'], ['1', '2']])
   })
 

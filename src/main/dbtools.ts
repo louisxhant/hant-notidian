@@ -63,7 +63,7 @@ export function parseCsv(text: string): string[][] {
       rows.push(row); row = []
     } else cell += ch
   }
-  if (cell !== '' || row.length) { row.push(cell); rows.push(row) }
+  if (cell !== '' || row.length || src.endsWith('""')) { row.push(cell); rows.push(row) }
   // blank lines are noise, except in a one-column table where they are rows with an empty cell
   const filled = (r: string[]) => r.length > 1 || r[0] !== ''
   const start = rows.findIndex(filled)
