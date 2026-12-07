@@ -293,3 +293,14 @@ describe('text colour, slash groups and block handles', () => {
     expect(e.state.doc.child(1).textContent).toBe('/')
   })
 })
+
+describe('inline formula next to text', () => {
+  it('survives a reload when glued to letters, digits or another formula', () => {
+    const math = (latex: string) => ({ type: 'mathInline', attrs: { latex } })
+    const text = (t: string) => ({ type: 'text', text: t })
+    const e = make('')
+    e.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [text('a'), math('x'), text('2 '), math('y'), math('z')] }] })
+    const again = make(md(e))
+    expect(again.getJSON()).toEqual(e.getJSON())
+  })
+})

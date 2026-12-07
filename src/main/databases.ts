@@ -214,6 +214,9 @@ export async function renameColumnKey(root: string, rel: string, oldId: string, 
   if (!/^[A-Za-z0-9_]+$/.test(newId)) throw new Error(`Khoá không hợp lệ: ${newId}`)
   if (newId !== oldId && db.schema.columns.some((c) => c.id === newId)) throw new Error(`Đã có cột dùng khoá ${newId}`)
   if (newId === oldId) return { rows: 0 }
+  // a removed column leaves its values in the rows: renaming onto that key would drop one of the two
+  const clash = db.rows.filter((r) => oldId in r.values && newId in r.values).length
+  if (clash) throw new Error(`Không đổi được: ${clash} dòng vẫn còn dữ liệu ở khoá ${newId} (của cột đã xoá)`)
   let n = 0
   for (const r of db.rows) {
     if (!(oldId in r.values)) continue

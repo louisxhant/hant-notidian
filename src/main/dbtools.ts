@@ -2,7 +2,7 @@ import { promises as fs } from 'fs'
 import { join } from 'path'
 import matter from 'gray-matter'
 import { safeJoin } from './workspace'
-import { readDatabase, createDatabase, addRow, isDatabase, type Column, type ColumnType, type Database, type Schema } from './databases'
+import { readDatabase, createDatabase, addRow, isDatabase, initialValue, type Column, type ColumnType, type Database, type Schema } from './databases'
 import { newColumnId } from './dbquery'
 
 /* ---------------------------------------------------------------- templates for a new database */
@@ -202,7 +202,7 @@ export async function saveRowTemplate(root: string, rel: string, name: string, f
     const p = matter(await fs.readFile(join(safeJoin(root, rel), `${fromRow}.md`), 'utf8'))
     data = p.data
     body = p.content
-  } else for (const c of db.schema.columns) if (c.default) data[c.id] = c.default
+  } else for (const c of db.schema.columns) if (c.default) data[c.id] = initialValue(c)
   await fs.mkdir(dir(root, rel), { recursive: true })
   await fs.writeFile(join(dir(root, rel), `${n}.md`), matter.stringify(body, data), 'utf8')
   return listRowTemplates(root, rel)

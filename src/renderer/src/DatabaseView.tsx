@@ -38,7 +38,8 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
   const current: DbView = view ?? db?.schema.defaultView ?? 'table'
   const selectCols = columns.filter((c) => c.type === 'select')
   const dateCols = columns.filter((c) => c.type === 'date')
-  const activeFilters = filters.filter(isActive)
+  // a column can be removed or have its key renamed while a filter on it is set: ignore that filter
+  const activeFilters = filters.filter((x) => isActive(x) && columns.some((c) => c.id === x.column))
 
   const rows = useMemo(() => {
     if (!db) return []

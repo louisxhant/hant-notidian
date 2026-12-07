@@ -22,6 +22,12 @@ const isEmpty = (v: unknown) => v === undefined || v === null || v === ''
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/đ/g, 'd')
 const day = (v: unknown): number => Date.parse(`${String(v).slice(0, 10)}T00:00:00Z`)
 
+/** Today as YYYY-MM-DD on this machine's calendar (toISOString would give the UTC day). */
+export function localToday(now = new Date()): string {
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
+}
+
 function cmp(a: unknown, b: unknown, col: Column): number {
   if (col.type === 'number') return Number(a) - Number(b)
   if (col.type === 'checkbox') return Number(Boolean(a)) - Number(Boolean(b))
@@ -69,7 +75,7 @@ export function isActive(f: Filter): boolean {
   return !!(f.values?.length || f.groups?.length || (f.text ?? '') !== '')
 }
 
-export function filterRows(rows: Row[], columns: Column[], filters: Filter[], today = new Date().toISOString().slice(0, 10)): Row[] {
+export function filterRows(rows: Row[], columns: Column[], filters: Filter[], today = localToday()): Row[] {
   const active = filters.filter((f) => isActive(f) && columns.some((c) => c.id === f.column))
   if (!active.length) return rows
   return rows.filter((r) =>
@@ -93,7 +99,7 @@ export function optionCounts(rows: Row[], col: Column): { value: string; label: 
   return opts.map((value) => ({ value, label: value === '' ? '(trống)' : value, count: rows.filter((r) => String(r.values[col.id] ?? '') === value).length }))
 }
 
-export function dateGroupCounts(rows: Row[], col: Column, today = new Date().toISOString().slice(0, 10)): { group: DateGroup; label: string; count: number }[] {
+export function dateGroupCounts(rows: Row[], col: Column, today = localToday()): { group: DateGroup; label: string; count: number }[] {
   return DATE_GROUPS.map(([group, label]) => ({ group, label, count: rows.filter((r) => dateGroup(r.values[col.id], today) === group).length }))
 }
 

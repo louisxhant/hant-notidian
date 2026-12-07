@@ -93,6 +93,15 @@ function installSyntax(md: MD): void {
     const src: string = state.src
     const start: number = state.pos
     if (src.charCodeAt(start) !== 0x24 || src.charCodeAt(start + 1) === 0x24) return false
+    // $`x`$ (as on GitHub) is always a formula: used where plain $x$ would read as ordinary text
+    if (src[start + 1] === '`') {
+      const close = src.indexOf('`$', start + 2)
+      if (close > start + 2) {
+        if (!silent) state.push('math_inline', 'span', 0).content = src.slice(start + 2, close)
+        state.pos = close + 2
+        return true
+      }
+    }
     if (start > 0 && /[\p{L}\p{N}]/u.test(src[start - 1])) return false // a$b…c$d is not a formula
     const first = src[start + 1]
     if (!first || /\s/.test(first)) return false
@@ -382,10 +391,14 @@ function mathNode(name: string, inline: boolean) {
       return {
         markdown: {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          serialize(state: any, node: any) {
+          serialize(state: any, node: any, parent: any, index: number) {
             const latex = String(node.attrs.latex ?? '')
-            if (inline) state.write(`$${latex}$`)
-            else {
+            if (inline) {
+              const prev = parent.maybeChild(index - 1)
+              const next = parent.maybeChild(index + 1)
+              const glued = /[\p{L}\p{N}]$/u.test(prev?.text ?? '') || /^\d/.test(next?.text ?? '') || prev?.type === node.type
+              state.write(glued ? `$\`${latex}\`$` : `$${latex}$`)
+            } else {
               state.write(`$$\n${latex}\n$$`)
               state.closeBlock(node)
             }
