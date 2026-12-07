@@ -4,7 +4,11 @@ import { readConfig, writeConfig, exportWorkspace, importFolder, type WorkspaceC
 import { userInfo } from 'os'
 import { listThreads, addThread, reply, setResolved } from './comments'
 import { SearchIndex } from './search'
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { addRecent, loadRecent, existingOnly } from './recent'
+import { moveToTrash, listTrash, restore, purge } from './trash'
+import { journalPath } from './journal'
+import { safeJoin } from './workspace'
 import { join } from 'path'
 import { listPages, readPage, writePage, createPage, readRaw } from './workspace'
 import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, type Schema } from './databases'
@@ -12,6 +16,15 @@ import { listConflicts, resolveConflict, type Conflict, type Resolution } from '
 
 let root: string | null = null
 let index: SearchIndex | null = null
+const dataDir = () => join(process.env['LOCALAPPDATA'] ?? app.getPath('userData'), 'notidian')
+const recentFile = () => join(dataDir(), 'recent.json')
+
+async function useWorkspace(ws: string): Promise<void> {
+  root = ws
+  index?.close()
+  index = openIndex(ws)
+  await addRecent(recentFile(), ws)
+}
 
 /** The index is a binary file, so it lives in %LOCALAPPDATA% and never in the synced workspace. */
 function openIndex(ws: string): SearchIndex {
@@ -35,21 +48,46 @@ function createWindow(): void {
   else win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // Lets automated runs open a workspace without the native folder dialog.
   const preset = process.env['NOTIDIAN_WORKSPACE']
   if (preset) {
     root = preset
     index = openIndex(root)
+  } else {
+    // reopen the last workspace if it still exists
+    const last = (await existingOnly(await loadRecent(recentFile())))[0]
+    if (last) {
+      root = last
+      index = openIndex(last)
+    }
   }
   ipcMain.handle('workspace:current', () => root)
+  ipcMain.handle('workspace:recent', async () => existingOnly(await loadRecent(recentFile())))
+  ipcMain.handle('workspace:open', async (_e, ws: string) => {
+    if (!(await existingOnly([ws])).length) throw new Error('Thư mục không còn tồn tại')
+    await useWorkspace(ws)
+    return ws
+  })
+  ipcMain.handle('shell:reveal', (_e, rel: string) => shell.showItemInFolder(safeJoin(need(), rel)))
+  ipcMain.handle('pages:delete', (_e, rel: string) => moveToTrash(need(), rel))
+  ipcMain.handle('trash:list', () => listTrash(need()))
+  ipcMain.handle('trash:restore', (_e, id: string) => restore(need(), id))
+  ipcMain.handle('trash:purge', (_e, id: string) => purge(need(), id))
+  ipcMain.handle('journal:open', async () => {
+    const rel = journalPath(new Date())
+    try {
+      await readPage(need(), rel)
+    } catch {
+      await createPage(need(), rel)
+    }
+    return rel
+  })
   ipcMain.handle('workspace:choose', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: 'Chọn thư mục workspace (trong OneDrive)' })
     if (r.canceled || !r.filePaths[0]) return null
-    root = r.filePaths[0]
-    index?.close()
-    index = openIndex(root)
-    return root
+    await useWorkspace(r.filePaths[0])
+    return r.filePaths[0]
   })
   ipcMain.handle('pages:list', () => listPages(need()))
   ipcMain.handle('pages:read', (_e, rel: string) => readPage(need(), rel))

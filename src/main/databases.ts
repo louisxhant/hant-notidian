@@ -2,6 +2,7 @@ import { promises as fs } from 'fs'
 import { join, relative } from 'path'
 import matter from 'gray-matter'
 import { safeJoin } from './workspace'
+import { moveToTrash } from './trash'
 
 export type ColumnType = 'text' | 'number' | 'checkbox' | 'select' | 'date'
 
@@ -127,9 +128,8 @@ export async function updateCell(root: string, rel: string, id: string, columnId
   await writeAtomic(file, matter.stringify(parsed.content, parsed.data))
 }
 
-/** Rows are moved to .workspace/trash instead of being deleted. */
+/** Rows are moved to .workspace/trash (restorable) instead of being deleted. */
 export async function deleteRow(root: string, rel: string, id: string): Promise<void> {
-  const trash = join(root, '.workspace', 'trash')
-  await fs.mkdir(trash, { recursive: true })
-  await fs.rename(rowFile(root, rel, id), join(trash, `${Date.now()}-${id}.md`))
+  rowFile(root, rel, id) // validates the id
+  await moveToTrash(root, `${rel}/${id}.md`)
 }
