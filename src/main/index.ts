@@ -11,7 +11,7 @@ import { journalPath } from './journal'
 import { safeJoin } from './workspace'
 import { join } from 'path'
 import { listPages, readPage, writePage, createPage, readRaw } from './workspace'
-import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, type Schema } from './databases'
+import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, updateSchema, type Schema, type Column } from './databases'
 import { listConflicts, resolveConflict, type Conflict, type Resolution } from './conflicts'
 
 let root: string | null = null
@@ -99,6 +99,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:list', () => listDatabases(need()))
   ipcMain.handle('db:create', (_e, schema: Schema) => createDatabase(need(), schema))
   ipcMain.handle('db:read', (_e, rel: string) => readDatabase(need(), rel))
+  ipcMain.handle('db:updateSchema', (_e, rel: string, cols: Column[]) => updateSchema(need(), rel, cols))
   ipcMain.handle('db:addRow', (_e, rel: string) => addRow(need(), rel))
   ipcMain.handle('db:updateCell', (_e, rel: string, id: string, col: string, v: unknown) => updateCell(need(), rel, id, col, v))
   ipcMain.handle('db:deleteRow', (_e, rel: string, id: string) => deleteRow(need(), rel, id))

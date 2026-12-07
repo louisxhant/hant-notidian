@@ -66,3 +66,32 @@ describe('databases', () => {
     expect(await listPages(root)).toEqual([])
   })
 })
+
+describe('updateSchema', () => {
+  it('adds, renames and removes columns without touching row files', async () => {
+    const { updateSchema } = await import('./databases')
+    const p = await createDatabase(root, schema)
+    const r = await addRow(root, p)
+    await updateCell(root, p, r.id, 'title', 'Giữ lại')
+    const cols = [
+      { id: 'title', name: 'Tiêu đề', type: 'text' as const },
+      { id: 'tags', name: 'Thẻ', type: 'select' as const, options: [' x ', 'x', 'y', ''] }
+    ]
+    const next = await updateSchema(root, p, cols)
+    expect(next.name).toBe('Công việc')
+    expect(next.columns[1].options).toEqual(['x', 'y'])
+    const db = await readDatabase(root, p)
+    expect(db.schema.columns.map((c) => c.name)).toEqual(['Tiêu đề', 'Thẻ'])
+    // the removed "done" column's value is still in the file
+    expect(readFileSync(join(root, p, `${r.id}.md`), 'utf8')).toContain('done: false')
+    expect(db.rows[0].values.title).toBe('Giữ lại')
+  })
+  it('rejects empty names, duplicate ids and bad types', async () => {
+    const { updateSchema } = await import('./databases')
+    const p = await createDatabase(root, schema)
+    await expect(updateSchema(root, p, [{ id: 'a', name: ' ', type: 'text' }])).rejects.toThrow()
+    await expect(updateSchema(root, p, [{ id: 'a', name: 'a', type: 'text' }, { id: 'a', name: 'b', type: 'text' }])).rejects.toThrow()
+    await expect(updateSchema(root, p, [{ id: 'a', name: 'a', type: 'bogus' as never }])).rejects.toThrow()
+    expect((await readDatabase(root, p)).schema.columns).toHaveLength(4)
+  })
+})

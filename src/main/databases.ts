@@ -133,3 +133,21 @@ export async function deleteRow(root: string, rel: string, id: string): Promise<
   rowFile(root, rel, id) // validates the id
   await moveToTrash(root, `${rel}/${id}.md`)
 }
+
+/**
+ * Replace the columns of a database. The name stays (it is the folder name).
+ * Existing row files are never rewritten: values of a removed column stay in
+ * the files, so re-adding a column with the same id brings its data back.
+ */
+export async function updateSchema(root: string, rel: string, columns: Column[]): Promise<Schema> {
+  const db = await readDatabase(root, rel)
+  const next: Schema = { name: db.schema.name, columns }
+  validateSchema(next)
+  for (const c of columns) {
+    if (!c.name.trim()) throw new Error('Tên cột không được để trống')
+    if (c.type === 'select') c.options = [...new Set((c.options ?? []).map((o) => o.trim()).filter(Boolean))]
+    else delete c.options
+  }
+  await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify(next, null, 2) + '\n')
+  return next
+}

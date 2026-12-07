@@ -1,0 +1,65 @@
+import { useState } from 'react'
+import type { Column, ColumnType } from '../../main/databases'
+import { newColumnId } from '../../main/dbquery'
+
+const TYPES: [ColumnType, string][] = [
+  ['text', 'Văn bản'],
+  ['number', 'Số'],
+  ['checkbox', 'Hộp chọn'],
+  ['select', 'Lựa chọn'],
+  ['date', 'Ngày']
+]
+
+/** Edits a list of columns in memory; the parent decides when to save it. */
+export function ColumnEditor({ initial, onSave, onCancel, saveLabel }: {
+  initial: Column[]
+  onSave: (cols: Column[]) => void
+  onCancel?: () => void
+  saveLabel: string
+}) {
+  const [cols, setCols] = useState<Column[]>(initial)
+  const set = (i: number, patch: Partial<Column>) => setCols(cols.map((c, j) => (j === i ? { ...c, ...patch } : c)))
+  const move = (i: number, d: number) => {
+    const j = i + d
+    if (j < 0 || j >= cols.length) return
+    const n = [...cols]
+    ;[n[i], n[j]] = [n[j], n[i]]
+    setCols(n)
+  }
+  const add = () => {
+    const name = `Cột ${cols.length + 1}`
+    setCols([...cols, { id: newColumnId(name, cols.map((c) => c.id)), name, type: 'text' }])
+  }
+
+  return (
+    <div className="coleditor">
+      <ul>
+        {cols.map((c, i) => (
+          <li key={c.id}>
+            <input aria-label={`Tên cột ${i + 1}`} value={c.name} onChange={(e) => set(i, { name: e.target.value })} />
+            <select aria-label={`Kiểu cột ${i + 1}`} value={c.type} onChange={(e) => set(i, { type: e.target.value as ColumnType })}>
+              {TYPES.map(([t, l]) => <option key={t} value={t}>{l}</option>)}
+            </select>
+            {c.type === 'select' && (
+              <input
+                aria-label={`Các lựa chọn của cột ${i + 1}`}
+                placeholder="Lựa chọn, cách nhau bằng dấu phẩy"
+                value={(c.options ?? []).join(', ')}
+                onChange={(e) => set(i, { options: e.target.value.split(',').map((o) => o.trimStart()) })}
+              />
+            )}
+            <button aria-label={`Đưa cột ${i + 1} lên`} onClick={() => move(i, -1)} disabled={i === 0}>↑</button>
+            <button aria-label={`Đưa cột ${i + 1} xuống`} onClick={() => move(i, 1)} disabled={i === cols.length - 1}>↓</button>
+            <button aria-label={`Xoá cột ${i + 1}`} onClick={() => setCols(cols.filter((_, j) => j !== i))}>Xoá</button>
+          </li>
+        ))}
+      </ul>
+      <div className="row">
+        <button onClick={add}>+ Thêm cột</button>
+        <button className="primary" onClick={() => onSave(cols)} disabled={cols.length === 0}>{saveLabel}</button>
+        {onCancel && <button onClick={onCancel}>Huỷ</button>}
+      </div>
+      {cols.length > 0 && <p className="status">Xoá cột chỉ ẩn nó khỏi bảng; dữ liệu vẫn nằm trong các file .md.</p>}
+    </div>
+  )
+}

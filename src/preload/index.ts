@@ -3,7 +3,7 @@ import type { TrashEntry } from '../main/trash'
 import type { Thread } from '../main/comments'
 import type { WorkspaceConfig } from '../main/config'
 import type { SearchHit } from '../main/search'
-import type { Schema, Database } from '../main/databases'
+import type { Schema, Column, Database } from '../main/databases'
 import type { Conflict, Resolution } from '../main/conflicts'
 
 const api = {
@@ -18,6 +18,7 @@ const api = {
   listDatabases: (): Promise<{ path: string; name: string }[]> => ipcRenderer.invoke('db:list'),
   createDatabase: (schema: Schema): Promise<string> => ipcRenderer.invoke('db:create', schema),
   readDatabase: (rel: string): Promise<Database> => ipcRenderer.invoke('db:read', rel),
+  updateSchema: (rel: string, cols: Column[]): Promise<Schema> => ipcRenderer.invoke('db:updateSchema', rel, cols),
   addRow: (rel: string): Promise<void> => ipcRenderer.invoke('db:addRow', rel),
   updateCell: (rel: string, id: string, col: string, v: unknown): Promise<void> => ipcRenderer.invoke('db:updateCell', rel, id, col, v),
   deleteRow: (rel: string, id: string): Promise<void> => ipcRenderer.invoke('db:deleteRow', rel, id),
