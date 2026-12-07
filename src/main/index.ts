@@ -1,3 +1,6 @@
+import { createHash } from 'crypto'
+import { mkdirSync } from 'fs'
+import { SearchIndex } from './search'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { join } from 'path'
 import { listPages, readPage, writePage, createPage, readRaw } from './workspace'
@@ -5,6 +8,15 @@ import { listDatabases, createDatabase, readDatabase, addRow, updateCell, delete
 import { listConflicts, resolveConflict, type Conflict, type Resolution } from './conflicts'
 
 let root: string | null = null
+let index: SearchIndex | null = null
+
+/** The index is a binary file, so it lives in %LOCALAPPDATA% and never in the synced workspace. */
+function openIndex(ws: string): SearchIndex {
+  const base = join(process.env['LOCALAPPDATA'] ?? app.getPath('userData'), 'notidian', 'index')
+  mkdirSync(base, { recursive: true })
+  const id = createHash('sha1').update(ws.toLowerCase()).digest('hex').slice(0, 12)
+  return new SearchIndex(join(base, `${id}.sqlite`))
+}
 const need = (): string => {
   if (!root) throw new Error('Chưa chọn workspace')
   return root
@@ -25,6 +37,8 @@ app.whenReady().then(() => {
     const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: 'Chọn thư mục workspace (trong OneDrive)' })
     if (r.canceled || !r.filePaths[0]) return null
     root = r.filePaths[0]
+    index?.close()
+    index = openIndex(root)
     return root
   })
   ipcMain.handle('pages:list', () => listPages(need()))
@@ -40,7 +54,15 @@ app.whenReady().then(() => {
   ipcMain.handle('db:addRow', (_e, rel: string) => addRow(need(), rel))
   ipcMain.handle('db:updateCell', (_e, rel: string, id: string, col: string, v: unknown) => updateCell(need(), rel, id, col, v))
   ipcMain.handle('db:deleteRow', (_e, rel: string, id: string) => deleteRow(need(), rel, id))
+  ipcMain.handle('search:query', async (_e, q: string) => {
+    if (!index) throw new Error('Chưa chọn workspace')
+    await index.reindex(need())
+    return index.search(q)
+  })
   createWindow()
 })
 
-app.on('window-all-closed', () => app.quit())
+app.on('window-all-closed', () => {
+  index?.close()
+  app.quit()
+})
