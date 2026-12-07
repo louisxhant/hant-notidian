@@ -98,7 +98,8 @@ export async function readDatabase(root: string, rel: string): Promise<Database>
   const rows: Row[] = []
   for (const f of files) {
     const parsed = matter(await fs.readFile(join(dir, f), 'utf8'))
-    rows.push({ id: f.replace(/\.md$/, ''), values: parsed.data })
+    const values = Object.fromEntries(Object.entries(parsed.data).map(([k, v]) => [k, v instanceof Date ? v.toISOString().slice(0, 10) : v]))
+    rows.push({ id: f.replace(/\.md$/, ''), values })
   }
   rows.sort((a, b) => a.id.localeCompare(b.id))
   return { path: relative(root, dir).split('\\').join('/'), schema, rows }

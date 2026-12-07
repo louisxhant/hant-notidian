@@ -3,8 +3,8 @@ import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import matter from 'gray-matter'
-import { createDatabase, addRow, updateSchema, renameColumnKey } from './databases'
-import { saveRowTemplate } from './dbtools'
+import { createDatabase, readDatabase, addRow, updateSchema, renameColumnKey } from './databases'
+import { saveRowTemplate, parseCsv, toCsv } from './dbtools'
 import { localToday } from './dbquery'
 import { reservedReason, sanitizeKeymap } from './keymap'
 
@@ -47,6 +47,20 @@ describe('database review fixes', () => {
   it('does not let a shortcut take a workspace switching key', () => {
     expect(reservedReason('Mod-1')).toMatch(/workspace/)
     expect(sanitizeKeymap({ search: 'Mod-9' }).search).toBe('Mod-k')
+  })
+
+  it('keeps empty rows of a one-column CSV', () => {
+    const schema = { name: 'x', columns: [{ id: 't', name: 'Tên', type: 'text' as const }] }
+    const rows = ['', 'keep', ''].map((t, i) => ({ id: String(i), values: { t } }))
+    expect(parseCsv(toCsv({ schema, rows }))).toEqual([['Tên'], [''], ['keep'], ['']])
+    expect(parseCsv('a,b\n\n1,2\n')).toEqual([['a', 'b'], ['1', '2']])
+  })
+
+  it('reads an unquoted YAML date as a date string', async () => {
+    const root = await temp()
+    const path = await createDatabase(root, { name: 'D', columns: [{ id: 'due', name: 'Hạn', type: 'date' }] })
+    await fs.writeFile(join(root, path, 'r.md'), '---\ndue: 2026-12-01\n---\n', 'utf8')
+    expect((await readDatabase(root, path)).rows[0].values.due).toBe('2026-12-01')
   })
 
   it('takes today from the local calendar', () => {

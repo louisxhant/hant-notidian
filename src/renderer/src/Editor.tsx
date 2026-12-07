@@ -125,7 +125,7 @@ function blockAt(e: TipTapEditor, x: number, y: number, wrap: HTMLElement | null
   if (!dom || !dom.getBoundingClientRect) return null
   const r = dom.getBoundingClientRect()
   const w = wrap.getBoundingClientRect()
-  return { top: r.top - w.top, left: -48, pos }
+  return { top: r.top - w.top, left: -44, pos } // = width of the two buttons: no gap to cross
 }
 
 /** Empty paragraph after the block at `pos`, with a "/" typed so the insert menu opens. */
