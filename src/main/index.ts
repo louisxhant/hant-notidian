@@ -1,6 +1,8 @@
 import { createHash } from 'crypto'
 import { mkdirSync } from 'fs'
 import { readConfig, writeConfig, exportWorkspace, importFolder, type WorkspaceConfig } from './config'
+import { userInfo } from 'os'
+import { listThreads, addThread, reply, setResolved } from './comments'
 import { SearchIndex } from './search'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { join } from 'path'
@@ -34,6 +36,13 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  // Lets automated runs open a workspace without the native folder dialog.
+  const preset = process.env['NOTIDIAN_WORKSPACE']
+  if (preset) {
+    root = preset
+    index = openIndex(root)
+  }
+  ipcMain.handle('workspace:current', () => root)
   ipcMain.handle('workspace:choose', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: 'Chọn thư mục workspace (trong OneDrive)' })
     if (r.canceled || !r.filePaths[0]) return null
@@ -72,6 +81,11 @@ app.whenReady().then(() => {
     if (r.canceled || !r.filePaths[0]) return null
     return importFolder(need(), r.filePaths[0])
   })
+  const who = () => userInfo().username
+  ipcMain.handle('comments:list', (_e, page: string) => listThreads(need(), page))
+  ipcMain.handle('comments:add', (_e, page: string, anchor: string, text: string) => addThread(need(), page, anchor, text, who()))
+  ipcMain.handle('comments:reply', (_e, page: string, id: string, text: string) => reply(need(), page, id, text, who()))
+  ipcMain.handle('comments:resolve', (_e, page: string, id: string, r: boolean) => setResolved(need(), page, id, r))
   createWindow()
 })
 

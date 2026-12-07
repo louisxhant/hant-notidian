@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Editor } from './Editor'
 import { Settings, loadAppearance, applyAppearance, type Appearance } from './Settings'
+import { CommentsPanel } from './CommentsPanel'
 import { SearchBox } from './SearchBox'
 import { DatabaseView } from './DatabaseView'
 import { ConflictPanel, type Conflict } from './ConflictPanel'
@@ -40,6 +41,7 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [appearance, setAppearance] = useState<Appearance>(loadAppearance)
   const [debounceMs, setDebounceMs] = useState(1500)
+  const [selection, setSelection] = useState('')
   const [searching, setSearching] = useState(false)
   const [openDb, setOpenDb] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -115,6 +117,15 @@ export function App() {
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
   useEffect(() => {
+    window.api.currentWorkspace().then(async (r) => {
+      if (!r) return
+      setRoot(r)
+      setDebounceMs((await window.api.readConfig()).saveDebounceMs)
+      await refresh()
+    })
+  }, [refresh])
+
+  useEffect(() => {
     applyAppearance(appearance)
     localStorage.setItem('appearance', JSON.stringify(appearance))
   }, [appearance])
@@ -176,9 +187,12 @@ export function App() {
         ) : openDb ? (
           <DatabaseView key={openDb} path={openDb} />
         ) : page ? (
-          <div className="doc">
-            <div className="status" role="status">{status}</div>
-            <Editor key={page.path} initial={page.body} onChange={onChange} />
+          <div className="pagewrap">
+            <div className="doc">
+              <div className="status" role="status">{status}</div>
+              <Editor key={page.path} initial={page.body} onChange={onChange} onSelect={setSelection} />
+            </div>
+            <CommentsPanel key={page.path} page={page.path} selection={selection} />
           </div>
         ) : (
           <div className="doc status">Chọn một trang ở thanh bên hoặc tạo trang mới. {status}</div>

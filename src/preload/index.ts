@@ -1,10 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { Thread } from '../main/comments'
 import type { WorkspaceConfig } from '../main/config'
 import type { SearchHit } from '../main/search'
 import type { Schema, Database } from '../main/databases'
 import type { Conflict, Resolution } from '../main/conflicts'
 
 const api = {
+  currentWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:current'),
   chooseWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:choose'),
   listPages: () => ipcRenderer.invoke('pages:list'),
   readPage: (rel: string) => ipcRenderer.invoke('pages:read', rel),
@@ -23,6 +25,10 @@ const api = {
   writeConfig: (c: Partial<WorkspaceConfig>): Promise<WorkspaceConfig> => ipcRenderer.invoke('config:write', c),
   exportData: (): Promise<{ dest: string; files: number } | null> => ipcRenderer.invoke('data:export'),
   importData: (): Promise<{ folder: string; files: number } | null> => ipcRenderer.invoke('data:import'),
+  listThreads: (page: string): Promise<Thread[]> => ipcRenderer.invoke('comments:list', page),
+  addThread: (page: string, anchor: string, text: string): Promise<Thread[]> => ipcRenderer.invoke('comments:add', page, anchor, text),
+  replyThread: (page: string, id: string, text: string): Promise<Thread[]> => ipcRenderer.invoke('comments:reply', page, id, text),
+  resolveThread: (page: string, id: string, r: boolean): Promise<Thread[]> => ipcRenderer.invoke('comments:resolve', page, id, r),
   createPage: (rel: string): Promise<void> => ipcRenderer.invoke('pages:create', rel)
 }
 contextBridge.exposeInMainWorld('api', api)
