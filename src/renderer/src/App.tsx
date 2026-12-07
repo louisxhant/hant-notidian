@@ -13,6 +13,8 @@ import { NewDatabase } from './NewDatabase'
 import { TrashView } from './TrashView'
 import { CommentsPanel } from './CommentsPanel'
 import type { Thread } from '../../main/comments'
+import { Onboarding, type Location } from './Onboarding'
+import { Logo } from './Logo'
 import { describeSync, type Notice } from './syncNotice'
 import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
@@ -42,11 +44,15 @@ function Tree({ nodes, active, onOpen }: { nodes: PageNode[]; active: string | n
 
 const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
-type View = 'page' | 'db' | 'settings' | 'conflicts' | 'trash' | 'newdb'
+type View = 'page' | 'db' | 'settings' | 'conflicts' | 'trash' | 'newdb' | 'onboarding'
 
 export function App() {
   const [root, setRoot] = useState<string | null>(null)
   const [recent, setRecent] = useState<string[]>([])
+  const [places, setPlaces] = useState<Location[]>([])
+  const [oneDrives, setOneDrives] = useState<string[]>([])
+  const [onboardMode, setOnboardMode] = useState<'add' | 'move'>('add')
+  const [settingsTab, setSettingsTab] = useState<'appearance' | 'sync' | undefined>(undefined)
   const [switcher, setSwitcher] = useState(false)
   const [tree, setTree] = useState<PageNode[]>([])
   const [page, setPage] = useState<Page | null>(null)
@@ -92,6 +98,11 @@ export function App() {
     if (p) await window.api.writePage(p.path, p.data, p.md)
   }, [])
 
+  const loadPlaces = async () => {
+    setRecent(await window.api.recentWorkspaces())
+    setPlaces(await window.api.workspaceLocations())
+    setOneDrives(await window.api.oneDriveFolders())
+  }
   const enter = async (r: string) => {
     const cfg = await window.api.readConfig()
     setDebounceMs(cfg.saveDebounceMs)
@@ -102,7 +113,7 @@ export function App() {
     setOpenDb(null)
     setView('page')
     setSwitcher(false)
-    setRecent(await window.api.recentWorkspaces())
+    await loadPlaces()
     await refresh()
   }
   const choose = async () => {
@@ -131,6 +142,36 @@ export function App() {
     setPage(null)
     setOpenDb(path)
     setView('db')
+  }
+  const addWorkspace = async () => {
+    await flush()
+    setSwitcher(false)
+    setOnboardMode('add')
+    await loadPlaces()
+    setPage(null)
+    setOpenDb(null)
+    setView('onboarding')
+  }
+  const forget = async (ws: string) => {
+    await window.api.removeWorkspace(ws)
+    await loadPlaces()
+  }
+  const moveWorkspace = async (parent?: string) => {
+    try {
+      await flush()
+      const r = await window.api.moveWorkspace(parent)
+      if (r) { await enter(r); setStatus(`Đã sao chép workspace sang ${r}. Bản cũ vẫn còn nguyên.`) }
+    } catch (e) {
+      setStatus((e as Error).message)
+    }
+  }
+  const createWorkspace = async (parent: string, name: string) => {
+    try {
+      await flush()
+      await enter(await window.api.createWorkspace(parent, name))
+    } catch (e) {
+      setStatus((e as Error).message)
+    }
   }
   const go = async (v: View) => {
     await flush()
@@ -213,7 +254,7 @@ export function App() {
 
   useEffect(() => {
     window.api.currentWorkspace().then(async (r) => {
-      setRecent(await window.api.recentWorkspaces())
+      await loadPlaces()
       if (!r) return
       setRoot(r)
       const cfg = await window.api.readConfig()
@@ -237,6 +278,11 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key) && places[Number(e.key) - 1]) {
+        e.preventDefault()
+        void switchTo(places[Number(e.key) - 1].path)
+        return
+      }
       if (keymap.search && eventToKey(e) === keymap.search) {
         e.preventDefault()
         setSearching((s) => !s)
@@ -244,17 +290,14 @@ export function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [keymap.search])
+  }, [keymap.search, places])  // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!root)
     return (
-      <div className="empty">
-        <h1>Chọn thư mục workspace</h1>
-        <p>Chọn một thư mục trong OneDrive để lưu ghi chú dạng Markdown.</p>
-        <button onClick={choose}>Chọn thư mục…</button>
-        {recent.map((r) => <button key={r} className="link" onClick={() => switchTo(r)}>{r}</button>)}
-        {status && <p role="alert" className="status">{status}</p>}
-      </div>
+      <>
+        <Onboarding mode="first" recent={places} oneDrive={oneDrives} onChoose={choose} onOpen={switchTo} onCreate={createWorkspace} />
+        {status && <p role="alert" className="status" style={{ textAlign: 'center' }}>{status}</p>}
+      </>
     )
 
   const wsName = root.split(/[\\/]/).filter(Boolean).pop() ?? root
@@ -264,18 +307,25 @@ export function App() {
       <nav className="side" aria-label="Điều hướng workspace">
         <div className="switcher">
           <button className="wsbtn" aria-haspopup="menu" aria-expanded={switcher} onClick={() => setSwitcher(!switcher)}>
-            <span className="logo" aria-hidden="true">{wsName[0]?.toUpperCase()}</span>
+            <span aria-hidden="true"><Logo size={28} /></span>
             <span className="wsname"><strong>{wsName}</strong><span className="ws">{root}</span></span>
             <span aria-hidden="true">⇅</span>
           </button>
           {switcher && (
             <div role="menu" className="menu" aria-label="Chuyển workspace">
-              {recent.map((r) => (
-                <button key={r} role="menuitem" onClick={() => switchTo(r)}>
-                  {r.toLowerCase() === root.toLowerCase() ? '✓ ' : ''}{r}
-                </button>
+              {places.map((r, i) => (
+                <div key={r.path} className="wsrow">
+                  <button role="menuitem" onClick={() => switchTo(r.path)} title={r.path}>
+                    {r.path.toLowerCase() === root.toLowerCase() ? '✓ ' : ''}{r.path}
+                    <span className="status"> · {r.inOneDrive ? 'OneDrive' : 'chỉ trên máy này'}{i < 9 ? ` · Ctrl ${i + 1}` : ''}</span>
+                  </button>
+                  {r.path.toLowerCase() !== root.toLowerCase() && <button role="menuitem" aria-label={`Gỡ ${r.path} khỏi danh sách (không xoá file)`} title="Gỡ khỏi danh sách (không xoá file)" onClick={() => forget(r.path)}>✕</button>}
+                </div>
               ))}
-              <button role="menuitem" onClick={choose}>+ Mở thư mục khác…</button>
+              <button role="menuitem" onClick={addWorkspace}>+ Thêm / mở workspace…</button>
+              <button role="menuitem" onClick={() => { setSwitcher(false); setSettingsTab('sync'); void go('settings') }}>Lưu trữ &amp; đồng bộ</button>
+              <button role="menuitem" onClick={() => { setSwitcher(false); void window.api.revealWorkspace() }}>Mở trong Explorer</button>
+              <button role="menuitem" onClick={() => forget(root).then(() => setSwitcher(false))}>Gỡ khỏi danh sách (không xoá file)</button>
             </div>
           )}
         </div>
@@ -301,12 +351,23 @@ export function App() {
             <div className="syncline" role="status">{inOneDrive ? '✓ Trong thư mục OneDrive' : '⚠ Không nằm trong OneDrive'}</div>
           )}
           <button onClick={() => go('trash')}>Thùng rác</button>
-          <button onClick={() => go('settings')}>Cài đặt</button>
+          <button onClick={() => { setSettingsTab(undefined); void go('settings') }}>Cài đặt</button>
         </div>
       </nav>
       <main className="main">
         {view === 'settings' ? (
-          <Settings keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
+          <Settings initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
+        ) : view === 'onboarding' ? (
+          <Onboarding
+            mode={onboardMode}
+            recent={places}
+            oneDrive={oneDrives}
+            current={root}
+            onChoose={() => (onboardMode === 'move' ? void moveWorkspace() : void choose())}
+            onOpen={switchTo}
+            onCreate={(parent, name) => (onboardMode === 'move' ? void moveWorkspace(parent) : void createWorkspace(parent, name))}
+            onCancel={() => setView('page')}
+          />
         ) : view === 'conflicts' ? (
           <ConflictPanel conflicts={conflicts} onDone={refresh} />
         ) : view === 'newdb' ? (
@@ -354,7 +415,7 @@ export function App() {
           <div key={n.id} className={'toast' + (n.warn ? ' warn' : '')}>
             <span>{n.text}</span>
             {n.action === 'conflicts' && <button onClick={() => { setNotices([]); void go('conflicts') }}>Xem</button>}
-            {n.action === 'settings' && <button onClick={() => { setNotices([]); void go('settings') }}>Mở cài đặt</button>}
+            {n.action === 'settings' && <button onClick={() => { setNotices([]); setSettingsTab('sync'); void go('settings') }}>Mở cài đặt</button>}
             {n.action === 'reload' && <button onClick={() => { setNotices([]); setPage(null); void open(n.path!) }}>Tải lại</button>}
             <button aria-label="Đóng thông báo" onClick={() => setNotices((l) => l.filter((x) => x.id !== n.id))}>✕</button>
           </div>

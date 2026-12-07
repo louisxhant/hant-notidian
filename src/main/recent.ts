@@ -31,3 +31,11 @@ export async function existingOnly(list: string[]): Promise<string[]> {
   for (const p of list) if (await fs.stat(p).then((s) => s.isDirectory(), () => false)) ok.push(p)
   return ok
 }
+
+/** Forget a workspace in the switcher. Its folder and files are left alone. */
+export async function removeRecent(file: string, ws: string): Promise<string[]> {
+  const next = (await loadRecent(file)).filter((p) => p.toLowerCase() !== ws.toLowerCase())
+  await fs.mkdir(dirname(file), { recursive: true })
+  await fs.writeFile(file, JSON.stringify(next, null, 2), 'utf8')
+  return next
+}

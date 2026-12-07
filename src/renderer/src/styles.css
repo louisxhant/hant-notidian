@@ -1,23 +1,23 @@
-:root { color-scheme:light; --text:#1F1E1C; --muted:#5E5B56; --side:#F4F3F0; --line:#E6E3DE; --accent:#2456B8; --on-accent:#fff; --bg:#FFFFFF; --hover:#E7E4DE; --sel:#EEF3FC; --fs:14px; --ok:#14563F; --ok-bg:#E9F2EE; --warn:#8A4A0B; --warn-bg:#FDF0E1; --danger:#A3361F; --danger-bg:#FBEAE6; --mark:var(--mark); --shadow:var(--shadow); --shadow-lg:var(--shadow-lg); --scrim:var(--scrim) }
-:root[data-theme=dark] { color-scheme:dark; --text:#ECEBE8; --muted:#A8A49D; --side:#232220; --line:#3A3835; --bg:#1A1918; --hover:#34322F; --sel:#26334D; --on-accent:#1A1918; --ok:#6FCF9F; --ok-bg:#16291F; --warn:#E8B070; --warn-bg:#33270F; --danger:#F08A75; --danger-bg:#35201B; --mark:#F2C14E; --shadow:rgba(0,0,0,.5); --shadow-lg:rgba(0,0,0,.6); --scrim:rgba(0,0,0,.6) }
+:root { color-scheme:light; --text:#1F1E1C; --muted:#5E5B56; --side:#F4F3F0; --line:#E6E3DE; --accent:#5B3CC4; --accent-strong:#3F2A8C; --on-accent:#fff; --bg:#FBFAF8; --hover:#E7E4DE; --sel:#F1EEFB; --fs:14px; --content-font:Inter, system-ui, sans-serif; --page-w:760px; --ok:#14563F; --ok-bg:#E9F2EE; --warn:#8A4A0B; --warn-bg:#FDF0E1; --danger:#A3361F; --danger-bg:#FBEAE6; --mark:var(--mark); --shadow:var(--shadow); --shadow-lg:var(--shadow-lg); --scrim:var(--scrim) }
+:root[data-theme=dark] { color-scheme:dark; --text:#ECEBE8; --muted:#A8A49D; --side:#232220; --line:#3A3835; --bg:#1A1918; --hover:#34322F; --sel:#26334D; --on-accent:#1A1918; --accent-strong:#D5C9FA; --ok:#6FCF9F; --ok-bg:#16291F; --warn:#E8B070; --warn-bg:#33270F; --danger:#F08A75; --danger-bg:#35201B; --mark:#F2C14E; --shadow:rgba(0,0,0,.5); --shadow-lg:rgba(0,0,0,.6); --scrim:rgba(0,0,0,.6) }
 * { box-sizing: border-box }
-body { margin:0; font:var(--fs)/1.5 Inter, system-ui, sans-serif; color:var(--text); background:var(--bg) }
+body { margin:0; font:var(--fs)/1.5 'Inter Variable', Inter, system-ui, sans-serif; color:var(--text); background:var(--bg) }
 .app { display:flex; height:100vh }
 .side { width:260px; background:var(--side); border-right:1px solid var(--line); padding:12px 10px; overflow:auto; display:flex; flex-direction:column; gap:8px }
 .side button, .node { border:0; background:transparent; font:inherit; text-align:left; padding:6px 10px; border-radius:6px; min-height:32px; cursor:pointer; color:var(--text); width:100% }
 .node:hover, .side button:hover { background:var(--hover) }
 .node.active { background:var(--hover); font-weight:600 }
-.ws { font:12px 'JetBrains Mono', monospace; color:var(--muted); overflow-wrap:anywhere; padding:0 10px }
+.ws { font:12px 'JetBrains Mono', ui-monospace, monospace; color:var(--muted); overflow-wrap:anywhere; padding:0 10px }
 .main { flex:1; overflow:auto; padding:48px 32px }
-.doc { max-width:760px; margin:0 auto }
+.doc { max-width:var(--page-w); margin:0 auto }
 .status { font-size:12px; color:var(--muted); margin-bottom:12px }
 .empty { display:flex; height:100vh; align-items:center; justify-content:center; flex-direction:column; gap:12px }
 .empty button { padding:10px 16px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:var(--on-accent); font:inherit; cursor:pointer; min-height:44px }
-.ProseMirror { outline:none; min-height:300px }
+.ProseMirror { outline:none; min-height:300px; font-family:var(--content-font) }
 .ProseMirror h1 { font-size:40px; line-height:1.15; margin:0 0 12px }
 .ProseMirror h2 { font-size:26px }
 .ProseMirror h3 { font-size:20px }
-.ProseMirror code { font-family:'JetBrains Mono', monospace; background:var(--side); padding:1px 5px; border-radius:4px }
+.ProseMirror code { font-family:'JetBrains Mono', ui-monospace, monospace; background:var(--side); padding:1px 5px; border-radius:4px }
 .ProseMirror blockquote { border-left:3px solid var(--text); margin:4px 0; padding-left:16px }
 .conflict select, .conflict textarea { font:inherit; width:100%; padding:8px; border:1px solid var(--line); border-radius:8px }
 .conflict button { padding:8px 12px; border:1px solid var(--line); background:var(--bg); border-radius:8px; font:inherit; cursor:pointer; min-height:36px; margin-top:8px }
@@ -36,7 +36,7 @@ body { margin:0; font:var(--fs)/1.5 Inter, system-ui, sans-serif; color:var(--te
 .searchbox ul { list-style:none; margin:0; padding:0; max-height:50vh; overflow:auto }
 .searchbox li button { display:flex; flex-direction:column; align-items:flex-start; gap:2px; width:100%; border:0; background:transparent; font:inherit; text-align:left; padding:8px 10px; border-radius:8px; cursor:pointer; min-height:44px }
 .searchbox li button.sel { background:var(--sel) }
-.searchbox .path { font:12px 'JetBrains Mono', monospace; color:var(--muted) }
+.searchbox .path { font:12px 'JetBrains Mono', ui-monospace, monospace; color:var(--muted) }
 .searchbox .snip { color:var(--text); font-size:13px }
 
 .settings .tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); margin-bottom:16px; flex-wrap:wrap }
@@ -48,7 +48,7 @@ body { margin:0; font:var(--fs)/1.5 Inter, system-ui, sans-serif; color:var(--te
 .settings table { border-collapse:collapse; width:100% }
 .settings td, .settings th { text-align:left; padding:8px; border-bottom:1px solid var(--line) }
 .swatch { width:32px; height:32px; border-radius:50%; border:2px solid var(--bg); cursor:pointer; margin-right:8px }
-kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px 6px; border-radius:4px; border:1px solid var(--line) }
+kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side); padding:2px 6px; border-radius:4px; border:1px solid var(--line) }
 .pagewrap { display:flex; flex-wrap:wrap; gap:32px; align-items:flex-start; justify-content:center }
 .pagewrap .doc { flex:999 1 520px; min-width:0; margin:0 }
 .comments { flex:1 1 280px; max-width:340px; font-size:13px; display:flex; flex-direction:column; gap:10px }
@@ -71,7 +71,7 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .wsname { display:flex; flex-direction:column; flex:1; min-width:0 }
 .wsname .ws { padding:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .menu { position:absolute; left:0; right:0; top:100%; z-index:15; background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px var(--shadow); padding:6px; display:flex; flex-direction:column }
-.side .menu button { font:12px 'JetBrains Mono', monospace; overflow-wrap:anywhere }
+.side .menu button { font:12px 'JetBrains Mono', ui-monospace, monospace; overflow-wrap:anywhere }
 .side-foot { border-top:1px solid var(--line); padding-top:8px; display:flex; flex-direction:column; gap:2px }
 .pagebar { display:flex; gap:8px; align-items:center; margin-bottom:12px }
 .pagebar .status { flex:1; margin:0 }
@@ -108,6 +108,7 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .ProseMirror pre { background:var(--side); padding:12px 14px; border-radius:10px; overflow-x:auto }
 .ProseMirror pre code { background:transparent; padding:0 }
 .ProseMirror a { color:var(--accent) }
+.ProseMirror a:hover { color:var(--accent-strong) }
 .ProseMirror img { max-width:100%; height:auto; border-radius:8px }
 .ProseMirror img.ProseMirror-selectednode { outline:2px solid var(--accent) }
 .syncline { font-size:12px; color:var(--muted); padding:4px 10px }
@@ -145,7 +146,7 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .math { cursor:pointer }
 .math-block { text-align:center; padding:6px 0; overflow-x:auto }
 .math.empty { color:var(--muted); font-style:italic }
-.math-src { font:13px 'JetBrains Mono', monospace; width:100%; padding:6px 8px; border:1px solid var(--accent); border-radius:8px; background:var(--bg); color:var(--text) }
+.math-src { font:13px 'JetBrains Mono', ui-monospace, monospace; width:100%; padding:6px 8px; border:1px solid var(--accent); border-radius:8px; background:var(--bg); color:var(--text) }
 .math-inline .math-src { width:16em }
 
 .warnbtn { background:var(--warn-bg) !important; color:var(--warn) !important }
@@ -166,3 +167,15 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .toast.warn { background:var(--warn-bg); color:var(--warn); border-color:var(--warn) }
 .toast span { flex:1 }
 .toast button { padding:4px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; cursor:pointer; min-height:32px }
+
+:root[data-compact] .side { width:200px; padding:8px 6px; gap:4px; font-size:12px }
+:root[data-compact] .side button, :root[data-compact] .node { min-height:26px; padding:3px 8px }
+.brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:18px }
+.brand svg { width:36px; height:36px }
+.dropzone-note { max-width:520px; text-align:center }
+.wsrow { display:flex; gap:2px; align-items:center }
+.wsrow > button:first-child { flex:1 }
+.wsrow > button:last-child:not(:first-child) { width:32px !important; flex:none; text-align:center }
+.onboarding label { display:flex; gap:8px; align-items:center }
+.onboarding input { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text) }
+.onboarding button:not(.link) { max-width:90vw; overflow-wrap:anywhere }

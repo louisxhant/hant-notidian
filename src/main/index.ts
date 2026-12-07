@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { mkdirSync } from 'fs'
+import { mkdirSync, existsSync } from 'fs'
 import { readKeymap, writeKeymap } from './keymapStore'
 import { readConfig, writeConfig, exportWorkspace, importFolder, type WorkspaceConfig } from './config'
 import { userInfo } from 'os'
@@ -12,7 +12,8 @@ import { snapshotBefore, listVersions, readVersion, restoreVersion } from './his
 import { syncStatus, oneDriveInfo } from './syncstatus'
 import { startSyncWatch, type SyncWatch } from './syncwatch'
 import { saveAttachment, allPages, backlinks, isImage } from './attachments'
-import { addRecent, loadRecent, existingOnly } from './recent'
+import { addRecent, loadRecent, existingOnly, removeRecent } from './recent'
+import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
 import { moveToTrash, listTrash, restore, purge } from './trash'
 import { journalPath } from './journal'
 import { safeJoin } from './workspace'
@@ -65,6 +66,8 @@ const need = (): string => {
 
 function createWindow(): void {
   win = new BrowserWindow({
+    ...(existsSync(join(__dirname, '../../build/icon.png')) ? { icon: join(__dirname, '../../build/icon.png') } : {}),
+    title: 'Notidian',
     width: 1280,
     height: 820,
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false }
@@ -124,6 +127,27 @@ app.whenReady().then(async () => {
   ipcMain.handle('workspace:recent', async () => existingOnly(await loadRecent(recentFile())))
   ipcMain.handle('workspace:open', async (_e, ws: string) => {
     if (!(await existingOnly([ws])).length) throw new Error('Thư mục không còn tồn tại')
+    await useWorkspace(ws)
+    return ws
+  })
+  ipcMain.handle('workspace:reveal', () => shell.openPath(need()))
+  ipcMain.handle('workspace:locations', async () => (await existingOnly(await loadRecent(recentFile()))).map((p) => ({ path: p, inOneDrive: oneDriveInfo(p).inOneDrive })))
+  ipcMain.handle('workspace:remove', async (_e, ws: string) => { await removeRecent(recentFile(), ws) })
+  ipcMain.handle('workspace:oneDriveFolders', () => oneDriveFolders())
+  ipcMain.handle('workspace:create', async (_e, parent: string, name: string) => {
+    if (!oneDriveFolders().some((d) => d.toLowerCase() === parent.toLowerCase())) throw new Error('Chỉ tạo workspace mới trong thư mục OneDrive đã phát hiện')
+    const ws = await createWorkspace(parent, name)
+    await useWorkspace(ws)
+    return ws
+  })
+  ipcMain.handle('workspace:move', async (_e, parent?: string) => {
+    let to = parent
+    if (!to) {
+      const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: 'Chọn thư mục đích cho workspace' })
+      if (r.canceled || !r.filePaths[0]) return null
+      to = r.filePaths[0]
+    }
+    const ws = await copyWorkspace(need(), to)
     await useWorkspace(ws)
     return ws
   })

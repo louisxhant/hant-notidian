@@ -61,11 +61,11 @@ export async function importFolder(root: string, src: string): Promise<{ folder:
   return { folder, files }
 }
 
-async function exists(p: string): Promise<boolean> {
+export async function exists(p: string): Promise<boolean> {
   return fs.access(p).then(() => true, () => false)
 }
 
-async function copyTree(from: string, to: string, skip: (name: string) => boolean, onlyUseful = false): Promise<number> {
+export async function copyTree(from: string, to: string, skip: (name: string) => boolean, onlyUseful = false): Promise<number> {
   let n = 0
   for (const e of await fs.readdir(from, { withFileTypes: true })) {
     if (skip(e.name)) continue

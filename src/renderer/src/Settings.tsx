@@ -3,10 +3,14 @@ import type { WorkspaceConfig } from '../../main/config'
 import type { SyncStatus } from '../../main/syncstatus'
 import { ACTIONS, DEFAULT_KEYMAP, eventToKey, reservedReason, conflictOf, assignKey, displayKey, type Action, type Keymap } from '../../main/keymap'
 
-export interface Appearance { accent: string; theme: 'light' | 'dark' | 'system'; fontSize: number }
-export const DEFAULT_APPEARANCE: Appearance = { accent: '#2456B8', theme: 'light', fontSize: 14 }
+export type ContentFont = 'sans' | 'serif' | 'mono'
+export type PageWidth = 'narrow' | 'normal' | 'wide' | 'full'
+export interface Appearance { accent: string; theme: 'light' | 'dark' | 'system'; fontSize: number; font: ContentFont; width: PageWidth; compact: boolean }
+export const DEFAULT_APPEARANCE: Appearance = { accent: '#5B3CC4', theme: 'light', fontSize: 14, font: 'sans', width: 'normal', compact: false }
+const FONTS: Record<ContentFont, string> = { sans: "'Inter Variable', Inter, system-ui, sans-serif", serif: "Georgia, 'Times New Roman', serif", mono: "'JetBrains Mono', ui-monospace, monospace" }
+const WIDTHS: Record<PageWidth, string> = { narrow: '640px', normal: '760px', wide: '960px', full: '100%' }
 /** [colour on a light page, colour on a dark page]: the dark one must stay readable as link/text colour */
-const ACCENTS: Record<string, string> = { '#2456B8': '#7BA2F0', '#1F1E1C': '#ECEBE8', '#0F766E': '#4FD1C5', '#B4531B': '#F0935A' }
+const ACCENTS: Record<string, string> = { '#5B3CC4': '#B9A6F5', '#2456B8': '#7BA2F0', '#1F1E1C': '#ECEBE8', '#0F766E': '#4FD1C5', '#B4531B': '#F0935A' }
 
 export function loadAppearance(): Appearance {
   try {
@@ -27,6 +31,10 @@ export function applyAppearance(a: Appearance, systemDark = prefersDark()): void
   const theme = resolveTheme(a, systemDark)
   r.style.setProperty('--accent', theme === 'dark' ? (ACCENTS[a.accent] ?? a.accent) : a.accent)
   r.style.setProperty('--fs', `${a.fontSize}px`)
+  r.style.setProperty('--content-font', FONTS[a.font] ?? FONTS.sans)
+  r.style.setProperty('--page-w', WIDTHS[a.width] ?? WIDTHS.normal)
+  if (a.compact) r.dataset.compact = ''
+  else delete r.dataset.compact
   r.dataset.theme = theme
 }
 
@@ -38,10 +46,12 @@ const FIXED_SHORTCUTS: [string, string][] = [
 ]
 const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
-type Tab = 'appearance' | 'editor' | 'sync' | 'shortcuts' | 'data'
+export type Tab = 'appearance' | 'editor' | 'sync' | 'shortcuts' | 'data'
 const TABS: [Tab, string][] = [['appearance', 'Giao diện'], ['editor', 'Trình soạn thảo'], ['sync', 'Lưu trữ & đồng bộ'], ['shortcuts', 'Phím tắt'], ['data', 'Xuất / nhập dữ liệu']]
 
-export function Settings({ keymap, onKeymap, appearance, onAppearance, onConfig, onDataChanged, onOpenConflicts }: {
+export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onAppearance, onConfig, onDataChanged, onOpenConflicts }: {
+  initialTab?: Tab
+  onMove: () => void
   keymap: Keymap
   onKeymap: (k: Keymap) => void
   appearance: Appearance
@@ -50,7 +60,7 @@ export function Settings({ keymap, onKeymap, appearance, onAppearance, onConfig,
   onDataChanged: () => void
   onOpenConflicts: () => void
 }) {
-  const [tab, setTab] = useState<Tab>('appearance')
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'appearance')
   const [cfg, setCfg] = useState<WorkspaceConfig | null>(null)
   const [msg, setMsg] = useState('')
   const [sync, setSync] = useState<SyncStatus | null>(null)
@@ -124,6 +134,22 @@ export function Settings({ keymap, onKeymap, appearance, onAppearance, onConfig,
               <option value="system">Theo hệ thống</option>
             </select>
           </label>
+          <label>Font nội dung{' '}
+            <select value={appearance.font} onChange={(e) => onAppearance({ ...appearance, font: e.target.value as ContentFont })}>
+              <option value="sans">Sans (Inter)</option>
+              <option value="serif">Serif</option>
+              <option value="mono">Mono (JetBrains Mono)</option>
+            </select>
+          </label>
+          <label>Độ rộng trang{' '}
+            <select value={appearance.width} onChange={(e) => onAppearance({ ...appearance, width: e.target.value as PageWidth })}>
+              <option value="narrow">Hẹp</option>
+              <option value="normal">Vừa</option>
+              <option value="wide">Rộng</option>
+              <option value="full">Tràn màn hình</option>
+            </select>
+          </label>
+          <label><input type="checkbox" checked={appearance.compact} onChange={(e) => onAppearance({ ...appearance, compact: e.target.checked })} /> Thanh bên gọn</label>
           <label>Cỡ chữ ({appearance.fontSize}px){' '}
             <input type="range" min={12} max={20} value={appearance.fontSize} onChange={(e) => onAppearance({ ...appearance, fontSize: Number(e.target.value) })} />
           </label>
@@ -161,6 +187,7 @@ export function Settings({ keymap, onKeymap, appearance, onAppearance, onConfig,
                   ? <>✓ Nằm trong OneDrive (<code>{sync.oneDrive.folder}</code>); OneDrive tự đồng bộ, app không gọi API của OneDrive.</>
                   : <>⚠ Thư mục này không nằm trong thư mục OneDrive nên sẽ không được đồng bộ lên đám mây.</>}
               </p>
+              <p><button onClick={onMove}>Di chuyển workspace…</button></p>
               <p><strong>Chỉ mục tìm kiếm:</strong> <code>{sync.indexDir}</code> (cục bộ, không đồng bộ).</p>
               <p>
                 <strong>Xung đột:</strong> {sync.conflicts === 0 ? 'không có' : `${sync.conflicts} trang`}{' '}

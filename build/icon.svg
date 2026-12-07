@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Notidian">
+  <rect width="64" height="64" rx="15" fill="#5B3CC4"/>
+  <path d="M17 11h21l11 11v31H17z" fill="#FBFAF8" stroke="#FBFAF8" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M38 11v11h11z" fill="#C9BDF0"/>
+  <path d="M24 46V31l16 15V31" fill="none" stroke="#5B3CC4" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
