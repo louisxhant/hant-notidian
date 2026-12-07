@@ -7,6 +7,8 @@ import { SearchIndex } from './search'
 import { app, BrowserWindow, dialog, ipcMain, shell, protocol, net } from 'electron'
 import { pathToFileURL } from 'url'
 import { extname } from 'path'
+import { snapshotBefore, listVersions, readVersion, restoreVersion } from './history'
+import { syncStatus, oneDriveInfo } from './syncstatus'
 import { saveAttachment, allPages, backlinks, isImage } from './attachments'
 import { addRecent, loadRecent, existingOnly } from './recent'
 import { moveToTrash, listTrash, restore, purge } from './trash'
@@ -126,7 +128,15 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('pages:list', () => listPages(need()))
   ipcMain.handle('pages:read', (_e, rel: string) => readPage(need(), rel))
-  ipcMain.handle('pages:write', (_e, rel: string, data: Record<string, unknown>, body: string) => writePage(need(), rel, data, body))
+  ipcMain.handle('pages:write', async (_e, rel: string, data: Record<string, unknown>, body: string) => {
+    await snapshotBefore(need(), rel).catch(() => false) // history must never block saving
+    await writePage(need(), rel, data, body)
+  })
+  ipcMain.handle('history:list', (_e, rel: string) => listVersions(need(), rel))
+  ipcMain.handle('history:read', (_e, rel: string, id: string) => readVersion(need(), rel, id))
+  ipcMain.handle('history:restore', (_e, rel: string, id: string) => restoreVersion(need(), rel, id))
+  ipcMain.handle('sync:onedrive', () => oneDriveInfo(need()))
+  ipcMain.handle('sync:status', () => syncStatus(need(), join(dataDir(), 'index')))
   ipcMain.handle('pages:create', (_e, rel: string) => createPage(need(), rel))
   ipcMain.handle('pages:readRaw', (_e, rel: string) => readRaw(need(), rel))
   ipcMain.handle('conflicts:list', () => listConflicts(need()))

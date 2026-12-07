@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { Version } from '../main/history'
+import type { SyncStatus, OneDriveInfo } from '../main/syncstatus'
 import type { Attached, Backlink } from '../main/attachments'
 import type { TrashEntry } from '../main/trash'
 import type { Thread } from '../main/comments'
@@ -45,6 +47,11 @@ const api = {
   backlinks: (page: string): Promise<Backlink[]> => ipcRenderer.invoke('links:backlinks', page),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
   openFile: (rel: string): Promise<string> => ipcRenderer.invoke('shell:openFile', rel),
+  listVersions: (rel: string): Promise<Version[]> => ipcRenderer.invoke('history:list', rel),
+  readVersion: (rel: string, id: string): Promise<string> => ipcRenderer.invoke('history:read', rel, id),
+  restoreVersion: (rel: string, id: string): Promise<void> => ipcRenderer.invoke('history:restore', rel, id),
+  oneDrive: (): Promise<OneDriveInfo> => ipcRenderer.invoke('sync:onedrive'),
+  syncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:status'),
   createPage: (rel: string): Promise<void> => ipcRenderer.invoke('pages:create', rel)
 }
 contextBridge.exposeInMainWorld('api', api)
