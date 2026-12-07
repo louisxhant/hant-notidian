@@ -122,3 +122,28 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .history pre { background:var(--side); padding:12px; border-radius:8px; white-space:pre-wrap; max-height:40vh; overflow:auto; margin:0 0 8px }
 .history .primary { padding:8px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; font:inherit; cursor:pointer; min-height:40px }
 .history .primary:disabled { opacity:.5 }
+
+.fold { border:0; background:transparent; color:var(--muted); cursor:pointer; width:20px; height:20px; padding:0; margin-right:2px; font-size:11px; transform:rotate(90deg); vertical-align:middle; user-select:none }
+.fold.closed { transform:none }
+.ProseMirror .folded { display:none }
+.ProseMirror li:has(> .folded) > p::after { content:' …' attr(data-count); color:var(--muted) }
+.ProseMirror div[data-type=details] { border-left:2px solid var(--line); padding-left:10px; margin:6px 0 }
+.ProseMirror div[data-type=summary] { font-weight:600 }
+.ProseMirror div[data-type=details].is-closed > :not([data-type=summary]) { display:none }
+.ProseMirror .callout { border-radius:8px; padding:8px 14px; margin:8px 0; background:var(--side); border-left:4px solid var(--muted) }
+.ProseMirror .callout::before { display:block; font-size:12px; font-weight:700; margin-bottom:2px }
+.ProseMirror .callout[data-callout=note] { border-left-color:var(--accent); background:var(--sel) }
+.ProseMirror .callout[data-callout=note]::before { content:'Ghi chú'; color:var(--accent) }
+.ProseMirror .callout[data-callout=tip] { border-left-color:var(--ok); background:var(--ok-bg) }
+.ProseMirror .callout[data-callout=tip]::before { content:'Mẹo'; color:var(--ok) }
+.ProseMirror .callout[data-callout=important] { border-left-color:var(--accent); background:var(--sel) }
+.ProseMirror .callout[data-callout=important]::before { content:'Quan trọng'; color:var(--accent) }
+.ProseMirror .callout[data-callout=warning] { border-left-color:var(--warn); background:var(--warn-bg) }
+.ProseMirror .callout[data-callout=warning]::before { content:'Cảnh báo'; color:var(--warn) }
+.ProseMirror .callout[data-callout=caution] { border-left-color:var(--danger); background:var(--danger-bg) }
+.ProseMirror .callout[data-callout=caution]::before { content:'Nguy hiểm'; color:var(--danger) }
+.math { cursor:pointer }
+.math-block { text-align:center; padding:6px 0; overflow-x:auto }
+.math.empty { color:var(--muted); font-style:italic }
+.math-src { font:13px 'JetBrains Mono', monospace; width:100%; padding:6px 8px; border:1px solid var(--accent); border-radius:8px; background:var(--bg); color:var(--text) }
+.math-inline .math-src { width:16em }

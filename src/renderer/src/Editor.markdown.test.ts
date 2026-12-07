@@ -2,6 +2,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { Editor as TipTap } from '@tiptap/core'
 import { makeExtensions, outlineOf, toMarkdown } from './Editor'
+import { foldKey, isClosed } from './blocks'
 import { resolveFromPage } from '../../main/linkpaths'
 
 const md = (e: TipTap) => (e.storage as any).markdown.getMarkdown() as string
@@ -104,5 +105,79 @@ describe('images never corrupt the surrounding markdown', () => {
     const e = make('x')
     e.chain().setImage({ src: 'a(1).png', alt: 'b[2]' }).run()
     expect(md(e)).toContain('![b\\[2\\]](a\\(1\\).png)')
+  })
+})
+
+describe('toggle, callout, formulas and underline', () => {
+  const roundTrip = (s: string) => md(make(s))
+  it('toggle survives a round trip as <details>', () => {
+    const src = '<details>\n<summary>Chi tiết</summary>\n\nnội dung **đậm**\n\n- một\n- hai\n\n</details>'
+    const e = make(src)
+    expect(e.state.doc.firstChild!.type.name).toBe('details')
+    expect(md(e)).toBe(src)
+    expect(roundTrip(md(e))).toBe(src)
+  })
+  it('callout is written as a GitHub alert and read back', () => {
+    const e = make('> [!WARNING]\n> cẩn thận\n\nsau')
+    expect(e.state.doc.firstChild!.type.name).toBe('callout')
+    expect(e.state.doc.firstChild!.attrs.type).toBe('warning')
+    const out = md(e)
+    expect(out).toContain('> [!WARNING]')
+    expect(out).toContain('> cẩn thận')
+    expect(roundTrip(out)).toBe(out)
+  })
+  it('a plain quote stays a quote', () => {
+    const e = make('> chỉ là trích dẫn')
+    expect(e.state.doc.firstChild!.type.name).toBe('blockquote')
+    expect(md(e)).toBe('> chỉ là trích dẫn')
+  })
+  it('block and inline formulas round trip', () => {
+    const src = 'công thức $E=mc^2$ trong dòng\n\n$$\n\\int_0^1 x\\,dx\n$$'
+    const e = make(src)
+    const types: string[] = []
+    e.state.doc.descendants((n) => { types.push(n.type.name) })
+    expect(types).toContain('mathInline')
+    expect(types).toContain('mathBlock')
+    expect(md(e)).toBe(src)
+  })
+  it('money is not a formula', () => {
+    const e = make('giá $5 và $10 thôi')
+    let math = 0
+    e.state.doc.descendants((n) => { if (n.type.name.startsWith('math')) math++ })
+    expect(math).toBe(0)
+    expect(md(e)).toContain('$5 và $10')
+  })
+  it('underline is written as <u> and read back', () => {
+    const e = make('chữ <u>gạch chân</u> đây')
+    expect(e.getHTML()).toContain('<u>gạch chân</u>')
+    expect(md(e)).toBe('chữ <u>gạch chân</u> đây')
+  })
+  it('other raw html is never parsed, it stays text', () => {
+    const e = make('x <img src=x onerror=alert(1)> y')
+    expect(e.getHTML()).not.toContain('<img')
+    expect(md(e)).toContain('&lt;img src=x onerror=alert(1)&gt;') // kept as visible, escaped text
+    expect(md(make(md(e)))).toBe(md(e)) // and stable on the next save
+  })
+  it('toggle and folding state: closing a toggle never changes the markdown', () => {
+    const src = '<details>\n<summary>Mở</summary>\n\nbên trong\n\n</details>'
+    const e = make(src)
+    e.view.dispatch(e.state.tr.setMeta(foldKey, 'd|Mở|0'))
+    expect(isClosed(e, 'd|Mở|0')).toBe(true)
+    expect(md(e).trimEnd()).toBe(src) // (the editor adds an empty paragraph after a last block, hence trimEnd)
+    expect(e.view.dom.querySelector('.is-closed')).not.toBeNull()
+  })
+  it('a closed heading hides the blocks up to the next heading of the same or higher level', () => {
+    const e = make('# A\n\na1\n\n## B\n\nb1\n\n# C\n\nc1')
+    e.view.dispatch(e.state.tr.setMeta(foldKey, 'h1|A|0'))
+    const hidden = [...e.view.dom.querySelectorAll('.folded')].map((n) => n.textContent)
+    expect(hidden).toEqual(['a1', 'B', 'b1'])
+  })
+  it('a closed list item hides only its nested list', () => {
+    const e = make('- cha\n  - con 1\n  - con 2\n- khác')
+    e.view.dispatch(e.state.tr.setMeta(foldKey, 'li|cha|0'))
+    const hidden = e.view.dom.querySelectorAll('.folded')
+    expect(hidden.length).toBe(1)
+    expect(hidden[0].textContent).toContain('con 1')
+    expect(md(e)).toContain('con 2')
   })
 })

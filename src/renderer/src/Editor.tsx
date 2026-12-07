@@ -7,6 +7,7 @@ import Image from '@tiptap/extension-image'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Markdown } from 'tiptap-markdown'
 import { resolveFromPage, relFromPage, findPage, wikiLinkAt } from '../../main/linkpaths'
+import { Syntax, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
 
 interface Ctx { pickFile: (kind: 'image' | 'file') => void; pickPage: () => void }
 interface Cmd { label: string; hint: string; run: (e: TipTapEditor, ctx: Ctx) => void }
@@ -22,6 +23,10 @@ const COMMANDS: Cmd[] = [
   { label: 'Trích dẫn', hint: '>', run: (e) => e.chain().focus().toggleBlockquote().run() },
   { label: 'Khối code', hint: '```', run: (e) => e.chain().focus().toggleCodeBlock().run() },
   { label: 'Đường kẻ', hint: '---', run: (e) => e.chain().focus().setHorizontalRule().run() },
+  { label: 'Toggle (thu gọn được)', hint: '>-', run: (e) => e.chain().focus().setDetails().run() },
+  ...Object.entries(CALLOUTS).map(([type, name]): Cmd => ({ label: `Callout: ${name}`, hint: '', run: (e) => e.chain().focus().setCallout(type).run() })),
+  { label: 'Công thức (khối)', hint: '$$', run: (e) => e.chain().focus().insertContent({ type: 'mathBlock', attrs: { latex: '' } }).run() },
+  { label: 'Công thức (trong dòng)', hint: '$', run: (e) => e.chain().focus().insertContent({ type: 'mathInline', attrs: { latex: '' } }).run() },
   { label: 'Ảnh', hint: '', run: (_e, c) => c.pickFile('image') },
   { label: 'File đính kèm', hint: '', run: (_e, c) => c.pickFile('file') },
   { label: 'Liên kết tới trang', hint: '[[', run: (_e, c) => c.pickPage() }
@@ -47,8 +52,9 @@ export function assetUrl(pagePath: string, src: string): string {
 }
 
 /**
- * Extensions shared by the editor and its tests. Underline is left out
- * (Markdown has none). Image `src` stays relative in the document and in the
+ * Extensions shared by the editor and its tests. Underline is written as <u>…</u>,
+ * toggles as <details>, callouts as `> [!NOTE]`, formulas as $…$ / $$…$$; raw HTML
+ * in a page is never parsed (it stays visible text). Image `src` stays relative in the document and in the
  * .md file; only the DOM gets the loadable URL.
  */
 export function makeExtensions(pagePath = '') {
@@ -73,7 +79,11 @@ export function makeExtensions(pagePath = '') {
       }
     }
   })
-  return [StarterKit.configure({ underline: false }), Img, TaskList, TaskItem.configure({ nested: true }), Markdown.configure({ tightLists: true })]
+  return [
+    StarterKit.configure({ underline: false }), UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
+    Syntax, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath),
+    Markdown.configure({ tightLists: true, html: false })
+  ]
 }
 
 /**
@@ -227,7 +237,7 @@ export function Editor({ initial, pagePath, linkStyle, onChange, onSelect, onOut
     onSelectionUpdate: ({ editor: e }) => {
       const { from, to, empty } = e.state.selection
       onSelect?.(empty ? '' : e.state.doc.textBetween(from, to, ' '))
-      if (empty && !e.isActive('codeBlock')) return setBar(null)
+      if (empty && !e.isActive('codeBlock') && !e.isActive('callout')) return setBar(null)
       const c = e.view.coordsAtPos(from)
       setBar({ x: c.left, y: Math.max(c.top - 46, 4) })
     }
@@ -268,9 +278,19 @@ export function Editor({ initial, pagePath, linkStyle, onChange, onSelect, onOut
         <div role="toolbar" aria-label="Định dạng văn bản" className="fmtbar" style={{ left: bar.x, top: bar.y }}>
           {fmt('B', 'In đậm (Ctrl B)', editor.isActive('bold'), () => editor.chain().focus().toggleBold().run())}
           {fmt('I', 'In nghiêng (Ctrl I)', editor.isActive('italic'), () => editor.chain().focus().toggleItalic().run())}
+          {fmt('U', 'Gạch chân (Ctrl U)', editor.isActive('underline'), () => editor.chain().focus().toggleUnderline().run())}
           {fmt('S', 'Gạch ngang', editor.isActive('strike'), () => editor.chain().focus().toggleStrike().run())}
           {fmt('</>', 'Code nội dòng (Ctrl E)', editor.isActive('code'), () => editor.chain().focus().toggleCode().run())}
           {fmt('↗', 'Liên kết', editor.isActive('link'), setLink)}
+          {editor.isActive('callout') && (
+            <select
+              aria-label="Loại callout"
+              value={(editor.getAttributes('callout').type as string) ?? 'note'}
+              onChange={(e) => editor.chain().focus().updateAttributes('callout', { type: e.target.value }).run()}
+            >
+              {Object.entries(CALLOUTS).map(([t, n]) => <option key={t} value={t}>{n}</option>)}
+            </select>
+          )}
           {editor.isActive('codeBlock') && (
             <select
               aria-label="Ngôn ngữ khối code"
