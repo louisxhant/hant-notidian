@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { Editor as TipTap } from '@tiptap/core'
 import { makeExtensions, outlineOf, toMarkdown } from './Editor'
 import { resolveFromPage } from '../../main/linkpaths'
 
 const md = (e: TipTap) => (e.storage as any).markdown.getMarkdown() as string
-const make = (content: string) => new TipTap({ extensions: makeExtensions(), content })
+// editors are destroyed after each test: their pending timers must not outlive the jsdom window
+const made: TipTap[] = []
+const track = (e: TipTap) => (made.push(e), e)
+afterEach(() => { while (made.length) made.pop()!.destroy() })
+const make = (content: string) => track(new TipTap({ extensions: makeExtensions(), content }))
 
 describe('markdown round trip', () => {
   it('keeps task lists with their checked state', () => {
@@ -49,7 +53,7 @@ describe('links and images', () => {
     expect(toMarkdown(e)).toContain('\\[a\\]') // a single bracket is still escaped
   })
   it('keeps the image path relative in markdown but loadable in the DOM', () => {
-    const e = new TipTap({ extensions: makeExtensions('Dự án/T.md'), content: '![ảnh](../assets/a%20b.png)' })
+    const e = track(new TipTap({ extensions: makeExtensions('Dự án/T.md'), content: '![ảnh](../assets/a%20b.png)' }))
     expect(md(e)).toContain('![ảnh](../assets/a%20b.png)')
     expect(e.getHTML()).toContain('src="notidian-asset://f/assets/a%20b.png"')
   })
