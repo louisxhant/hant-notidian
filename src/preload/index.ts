@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { WorkspaceConfig } from '../main/config'
 import type { SearchHit } from '../main/search'
 import type { Schema, Database } from '../main/databases'
 import type { Conflict, Resolution } from '../main/conflicts'
@@ -18,6 +19,10 @@ const api = {
   updateCell: (rel: string, id: string, col: string, v: unknown): Promise<void> => ipcRenderer.invoke('db:updateCell', rel, id, col, v),
   deleteRow: (rel: string, id: string): Promise<void> => ipcRenderer.invoke('db:deleteRow', rel, id),
   search: (q: string): Promise<SearchHit[]> => ipcRenderer.invoke('search:query', q),
+  readConfig: (): Promise<WorkspaceConfig> => ipcRenderer.invoke('config:read'),
+  writeConfig: (c: Partial<WorkspaceConfig>): Promise<WorkspaceConfig> => ipcRenderer.invoke('config:write', c),
+  exportData: (): Promise<{ dest: string; files: number } | null> => ipcRenderer.invoke('data:export'),
+  importData: (): Promise<{ folder: string; files: number } | null> => ipcRenderer.invoke('data:import'),
   createPage: (rel: string): Promise<void> => ipcRenderer.invoke('pages:create', rel)
 }
 contextBridge.exposeInMainWorld('api', api)
