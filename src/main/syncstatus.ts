@@ -1,5 +1,5 @@
 import { promises as fs } from 'fs'
-import { join, resolve, relative, isAbsolute } from 'path'
+import { join, resolve, relative, win32, posix } from 'path'
 import { execFile } from 'child_process'
 import { listConflicts } from './conflicts'
 
@@ -23,9 +23,13 @@ export async function findLongPaths(root: string, limit = WARN_PATH): Promise<Lo
   return out.sort((a, b) => b.length - a.length)
 }
 
+// Windows paths ("C:\\...") must be understood on any OS, so pick the path flavour from the text itself.
+const flavour = (p: string) => (/^[A-Za-z]:[\\/]|\\/.test(p) ? win32 : posix)
+
 const inside = (root: string, dir: string) => {
-  const r = relative(resolve(dir).toLowerCase(), resolve(root).toLowerCase())
-  return !r.startsWith('..') && !isAbsolute(r)
+  const m = flavour(root)
+  const r = m.relative(m.resolve(dir).toLowerCase(), m.resolve(root).toLowerCase())
+  return !r.startsWith('..') && !m.isAbsolute(r)
 }
 
 export interface OneDriveInfo { inOneDrive: boolean; folder?: string }
