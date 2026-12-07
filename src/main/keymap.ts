@@ -49,6 +49,7 @@ export function eventToKey(ev: { key: string; ctrlKey: boolean; metaKey: boolean
 }
 
 export function reservedReason(key: string): string | null {
+  if (/^Mod-[1-9]$/.test(key)) return 'Ctrl+1…9 dùng để chuyển workspace, không đổi được.'
   return RESERVED.has(key) ? 'Phím này dùng cho sao chép/dán/hoàn tác, không đổi được.' : null
 }
 

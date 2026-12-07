@@ -216,6 +216,18 @@ export function App() {
     await refresh()
   }
 
+  /** Load the version another machine wrote; edits typed since the notice must not be saved over it. */
+  const reload = (path: string) => {
+    if (pending.current?.path === path) {
+      if (!window.confirm('Bạn có chỗ chưa lưu. Tải lại sẽ bỏ phần đó và lấy bản từ máy khác. Tiếp tục?')) return
+      window.clearTimeout(timer.current)
+      pending.current = null
+    }
+    setNotices([])
+    setPage(null)
+    void open(path)
+  }
+
   // Autosave after typing stops (atomic write in main process)
   const onChange = useCallback(
     (md: string) => {
@@ -251,8 +263,10 @@ export function App() {
   useEffect(() => { window.api.whoami().then(setMe, () => undefined) }, [])
   useEffect(() => {
     setThreads([]); setFocusThread(null)
-    if (page) window.api.listThreads(page.path).then(setThreads, () => undefined)
-  }, [page?.path])
+    let stale = false // a slow answer for the previous page must not land on this one
+    if (page) window.api.listThreads(page.path).then((t) => { if (!stale) setThreads(t) }, () => undefined)
+    return () => { stale = true }
+  }, [root, page?.path])
 
   useEffect(() => {
     window.api.currentWorkspace().then(async (r) => {
@@ -395,7 +409,7 @@ export function App() {
             <div className="rightcol">
               <TocPanel items={outline} onJump={(pos) => tiptap?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()} />
               <BacklinksPanel key={'b' + page.path} page={page.path} onOpen={open} />
-              {showComments && <CommentsPanel key={page.path} page={page.path} selection={selection} threads={threads} onThreads={setThreads} me={me} focusId={focusThread} composeSignal={compose} />}
+              {showComments && <CommentsPanel key={page.path} page={page.path} selection={selection} threads={threads} onThreads={(t) => { if (pageRef.current?.path === page.path) setThreads(t) }} me={me} focusId={focusThread} composeSignal={compose} />}
             </div>
           </div>
         ) : (
@@ -437,7 +451,7 @@ export function App() {
             <span>{n.text}</span>
             {n.action === 'conflicts' && <button onClick={() => { setNotices([]); void go('conflicts') }}>Xem</button>}
             {n.action === 'settings' && <button onClick={() => { setNotices([]); setSettingsTab('sync'); void go('settings') }}>Mở cài đặt</button>}
-            {n.action === 'reload' && <button onClick={() => { setNotices([]); setPage(null); void open(n.path!) }}>Tải lại</button>}
+            {n.action === 'reload' && <button onClick={() => reload(n.path!)}>Tải lại</button>}
             <button aria-label="Đóng thông báo" onClick={() => setNotices((l) => l.filter((x) => x.id !== n.id))}>✕</button>
           </div>
         ))}

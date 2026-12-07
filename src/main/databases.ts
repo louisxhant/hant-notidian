@@ -87,9 +87,13 @@ export async function createDatabase(root: string, schema: Schema): Promise<stri
   return rel
 }
 
+async function readSchema(root: string, rel: string): Promise<Schema> {
+  return JSON.parse(await fs.readFile(join(safeJoin(root, rel), SCHEMA), 'utf8')) as Schema
+}
+
 export async function readDatabase(root: string, rel: string): Promise<Database> {
   const dir = safeJoin(root, rel)
-  const schema = JSON.parse(await fs.readFile(join(dir, SCHEMA), 'utf8')) as Schema
+  const schema = await readSchema(root, rel)
   const files = (await fs.readdir(dir)).filter((f) => f.endsWith('.md'))
   const rows: Row[] = []
   for (const f of files) {
@@ -128,12 +132,12 @@ const TEMPLATES = '_templates'
  * defaultTemplate is used when set.
  */
 export async function addRow(root: string, rel: string, template?: string, extra: Record<string, unknown> = {}): Promise<Row> {
-  const db = await readDatabase(root, rel)
+  const schema = await readSchema(root, rel) // not the rows: CSV import calls this once per line
   const id = `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
   const values: Record<string, unknown> = {}
-  for (const c of db.schema.columns) values[c.id] = initialValue(c)
+  for (const c of schema.columns) values[c.id] = initialValue(c)
   let body = ''
-  const tpl = template ?? db.schema.defaultTemplate
+  const tpl = template ?? schema.defaultTemplate
   if (tpl) {
     const name = tpl.replace(/\.md$/, '')
     if (!name || /[\\/]/.test(name) || name.startsWith('.')) throw new Error('Tên mẫu không hợp lệ')
@@ -215,18 +219,21 @@ export async function renameColumnKey(root: string, rel: string, oldId: string, 
   if (newId !== oldId && db.schema.columns.some((c) => c.id === newId)) throw new Error(`Đã có cột dùng khoá ${newId}`)
   if (newId === oldId) return { rows: 0 }
   // a removed column leaves its values in the rows: renaming onto that key would drop one of the two
-  const clash = db.rows.filter((r) => oldId in r.values && newId in r.values).length
-  if (clash) throw new Error(`Không đổi được: ${clash} dòng vẫn còn dữ liệu ở khoá ${newId} (của cột đã xoá)`)
-  let n = 0
-  for (const r of db.rows) {
-    if (!(oldId in r.values)) continue
-    const file = rowFile(root, rel, r.id)
-    const parsed = matter(await fs.readFile(file, 'utf8'))
+  // saved row templates carry the same keys as the rows
+  const tplDir = join(safeJoin(root, rel), TEMPLATES)
+  const tplFiles = (await fs.readdir(tplDir).catch(() => [] as string[])).filter((f) => f.endsWith('.md'))
+  const files = [...db.rows.map((r) => rowFile(root, rel, r.id)), ...tplFiles.map((f) => join(tplDir, f))]
+  const parsed = await Promise.all(files.map(async (file) => ({ file, ...matter(await fs.readFile(file, 'utf8')) })))
+  const affected = parsed.filter((p) => oldId in p.data)
+  // a removed column leaves its values behind: renaming onto that key would drop one of the two
+  const clash = affected.filter((p) => newId in p.data).length
+  if (clash) throw new Error(`Không đổi được: ${clash} tệp dòng/mẫu vẫn còn dữ liệu ở khoá ${newId} (của cột đã xoá)`)
+  for (const p of affected) {
     const data: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(parsed.data)) data[k === oldId ? newId : k] = v // keeps key order
-    await writeAtomic(file, matter.stringify(parsed.content, data))
-    n++
+    for (const [k, v] of Object.entries(p.data)) data[k === oldId ? newId : k] = v // keeps key order
+    await writeAtomic(p.file, matter.stringify(p.content, data))
   }
+  const n = affected.filter((p) => !p.file.startsWith(tplDir)).length
   const columns = db.schema.columns.map((c) => (c.id === oldId ? { ...c, id: newId } : c))
   await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify({ ...db.schema, columns }, null, 2) + '\n')
   return { rows: n }

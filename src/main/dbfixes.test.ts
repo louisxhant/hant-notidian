@@ -6,6 +6,7 @@ import matter from 'gray-matter'
 import { createDatabase, addRow, updateSchema, renameColumnKey } from './databases'
 import { saveRowTemplate } from './dbtools'
 import { localToday } from './dbquery'
+import { reservedReason, sanitizeKeymap } from './keymap'
 
 const temp = () => fs.mkdtemp(join(tmpdir(), 'ntd-'))
 
@@ -31,6 +32,21 @@ describe('database review fixes', () => {
     await expect(renameColumnKey(root, path, 'a', 'b')).rejects.toThrow('khoá b')
     const data = matter(await fs.readFile(join(root, path, `${row.id}.md`), 'utf8')).data
     expect(data).toEqual({ a: 'một', b: 'hai' })
+  })
+
+  it('renames the key in saved row templates too', async () => {
+    const root = await temp()
+    const path = await createDatabase(root, { name: 'C', columns: [{ id: 'a', name: 'A', type: 'text', default: 'x' }] })
+    await saveRowTemplate(root, path, 'm')
+    await renameColumnKey(root, path, 'a', 'b')
+    const data = matter(await fs.readFile(join(root, path, '_templates', 'm.md'), 'utf8')).data
+    expect(data).toEqual({ b: 'x' })
+    expect((await addRow(root, path, 'm')).values).toEqual({ b: 'x' })
+  })
+
+  it('does not let a shortcut take a workspace switching key', () => {
+    expect(reservedReason('Mod-1')).toMatch(/workspace/)
+    expect(sanitizeKeymap({ search: 'Mod-9' }).search).toBe('Mod-k')
   })
 
   it('takes today from the local calendar', () => {
