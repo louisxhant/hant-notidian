@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { Attached, Backlink } from '../main/attachments'
 import type { TrashEntry } from '../main/trash'
 import type { Thread } from '../main/comments'
 import type { WorkspaceConfig } from '../main/config'
@@ -39,6 +40,11 @@ const api = {
   restoreTrash: (id: string): Promise<string> => ipcRenderer.invoke('trash:restore', id),
   purgeTrash: (id: string): Promise<void> => ipcRenderer.invoke('trash:purge', id),
   openJournal: (): Promise<string> => ipcRenderer.invoke('journal:open'),
+  saveAttachment: (page: string, name: string, bytes: ArrayBuffer): Promise<Attached> => ipcRenderer.invoke('attach:save', page, name, bytes),
+  allPages: (): Promise<string[]> => ipcRenderer.invoke('links:pages'),
+  backlinks: (page: string): Promise<Backlink[]> => ipcRenderer.invoke('links:backlinks', page),
+  openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
+  openFile: (rel: string): Promise<string> => ipcRenderer.invoke('shell:openFile', rel),
   createPage: (rel: string): Promise<void> => ipcRenderer.invoke('pages:create', rel)
 }
 contextBridge.exposeInMainWorld('api', api)

@@ -108,3 +108,5 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .ProseMirror pre { background:var(--side); padding:12px 14px; border-radius:10px; overflow-x:auto }
 .ProseMirror pre code { background:transparent; padding:0 }
 .ProseMirror a { color:var(--accent) }
+.ProseMirror img { max-width:100%; height:auto; border-radius:8px }
+.ProseMirror img.ProseMirror-selectednode { outline:2px solid var(--accent) }
