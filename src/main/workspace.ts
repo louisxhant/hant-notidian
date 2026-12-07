@@ -68,3 +68,7 @@ export async function createPage(root: string, rel: string): Promise<void> {
   }
   throw new Error('Trang đã tồn tại')
 }
+
+export async function readRaw(root: string, rel: string): Promise<string> {
+  return fs.readFile(safeJoin(root, rel), 'utf8')
+}
