@@ -30,6 +30,7 @@ const api = {
   writeConfig: (c: Partial<WorkspaceConfig>): Promise<WorkspaceConfig> => ipcRenderer.invoke('config:write', c),
   exportData: (): Promise<{ dest: string; files: number } | null> => ipcRenderer.invoke('data:export'),
   importData: (): Promise<{ folder: string; files: number } | null> => ipcRenderer.invoke('data:import'),
+  whoami: (): Promise<string> => ipcRenderer.invoke('comments:who'),
   listThreads: (page: string): Promise<Thread[]> => ipcRenderer.invoke('comments:list', page),
   addThread: (page: string, anchor: string, text: string): Promise<Thread[]> => ipcRenderer.invoke('comments:add', page, anchor, text),
   replyThread: (page: string, id: string, text: string): Promise<Thread[]> => ipcRenderer.invoke('comments:reply', page, id, text),

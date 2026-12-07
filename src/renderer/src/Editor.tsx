@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import type { Editor as TipTapEditor } from '@tiptap/react'
 import { mergeAttributes } from '@tiptap/core'
@@ -7,6 +7,8 @@ import Image from '@tiptap/extension-image'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Markdown } from 'tiptap-markdown'
 import { resolveFromPage, relFromPage, findPage, wikiLinkAt } from '../../main/linkpaths'
+import { CommentMarks, commentsKey } from './commentMarks'
+import type { Thread } from '../../main/comments'
 import { Syntax, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
 
 interface Ctx { pickFile: (kind: 'image' | 'file') => void; pickPage: () => void }
@@ -57,7 +59,7 @@ export function assetUrl(pagePath: string, src: string): string {
  * in a page is never parsed (it stays visible text). Image `src` stays relative in the document and in the
  * .md file; only the DOM gets the loadable URL.
  */
-export function makeExtensions(pagePath = '') {
+export function makeExtensions(pagePath = '', onThread: (id: string) => void = () => {}) {
   // Block-level image with its own serializer: tiptap-markdown's inline-image output can
   // merge the surrounding paragraph into the previous heading, so images are written as
   // their own block followed by a blank line.
@@ -81,7 +83,7 @@ export function makeExtensions(pagePath = '') {
   })
   return [
     StarterKit.configure({ underline: false }), UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
-    Syntax, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath),
+    Syntax, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath), CommentMarks(onThread),
     Markdown.configure({ tightLists: true, html: false })
   ]
 }
@@ -108,10 +110,13 @@ export function outlineOf(e: TipTapEditor): OutlineItem[] {
 
 const LANGS = ['', 'javascript', 'typescript', 'json', 'html', 'css', 'python', 'bash', 'sql', 'yaml', 'markdown']
 
-export function Editor({ initial, pagePath, linkStyle, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
+export function Editor({ initial, pagePath, linkStyle, threads, onThread, onComment, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
   initial: string
   pagePath: string
   linkStyle: 'wiki' | 'markdown'
+  threads?: Thread[]
+  onThread?: (id: string) => void
+  onComment?: () => void
   onChange: (md: string) => void
   onSelect?: (text: string) => void
   onOutline?: (items: OutlineItem[]) => void
@@ -129,8 +134,8 @@ export function Editor({ initial, pagePath, linkStyle, onChange, onSelect, onOut
   menuRef.current = menu
   selRef.current = sel
   const editorRef = useRef<TipTapEditor | null>(null)
-  const props = useRef({ pagePath, linkStyle, onNavigate, onPickPage, onMessage })
-  props.current = { pagePath, linkStyle, onNavigate, onPickPage, onMessage }
+  const props = useRef({ pagePath, linkStyle, onNavigate, onPickPage, onMessage, onThread, onComment })
+  props.current = { pagePath, linkStyle, onNavigate, onPickPage, onMessage, onThread, onComment }
   const fileInput = useRef<HTMLInputElement>(null)
   const [accept, setAccept] = useState('image/*')
 
@@ -182,7 +187,7 @@ export function Editor({ initial, pagePath, linkStyle, onChange, onSelect, onOut
   }
 
   const editor = useEditor({
-    extensions: makeExtensions(pagePath),
+    extensions: makeExtensions(pagePath, (id) => props.current.onThread?.(id)),
     content: initial,
     onCreate: ({ editor: e }) => {
       onEditor?.(e)
@@ -243,6 +248,10 @@ export function Editor({ initial, pagePath, linkStyle, onChange, onSelect, onOut
     }
   })
   editorRef.current = editor
+  // show the open threads' quoted text as highlights
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(commentsKey, threads ?? []))
+  }, [editor, threads])
 
   const items = menu ? filterCommands(menu.q) : []
   const fmt = (label: string, aria: string, active: boolean, run: () => void) => (
@@ -282,6 +291,7 @@ export function Editor({ initial, pagePath, linkStyle, onChange, onSelect, onOut
           {fmt('S', 'Gạch ngang', editor.isActive('strike'), () => editor.chain().focus().toggleStrike().run())}
           {fmt('</>', 'Code nội dòng (Ctrl E)', editor.isActive('code'), () => editor.chain().focus().toggleCode().run())}
           {fmt('↗', 'Liên kết', editor.isActive('link'), setLink)}
+          {onComment && fmt('💬', 'Bình luận về đoạn này', false, onComment)}
           {editor.isActive('callout') && (
             <select
               aria-label="Loại callout"

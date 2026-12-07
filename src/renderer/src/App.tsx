@@ -12,6 +12,7 @@ import { ConflictPanel, type Conflict } from './ConflictPanel'
 import { NewDatabase } from './NewDatabase'
 import { TrashView } from './TrashView'
 import { CommentsPanel } from './CommentsPanel'
+import type { Thread } from '../../main/comments'
 
 interface PageNode { name: string; path: string; isDir: boolean; children?: PageNode[] }
 interface Page { path: string; data: Record<string, unknown>; body: string }
@@ -60,6 +61,10 @@ export function App() {
   const [inOneDrive, setInOneDrive] = useState<boolean | null>(null)
   const [searching, setSearching] = useState(false)
   const [openDb, setOpenDb] = useState<string | null>(null)
+  const [threads, setThreads] = useState<Thread[]>([])
+  const [me, setMe] = useState('')
+  const [focusThread, setFocusThread] = useState<string | null>(null)
+  const [compose, setCompose] = useState(0)
   const timer = useRef<number | undefined>(undefined)
   const pending = useRef<{ path: string; data: Record<string, unknown>; md: string } | null>(null)
 
@@ -178,6 +183,11 @@ export function App() {
   )
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
+  useEffect(() => { window.api.whoami().then(setMe, () => undefined) }, [])
+  useEffect(() => {
+    setThreads([]); setFocusThread(null)
+    if (page) window.api.listThreads(page.path).then(setThreads, () => undefined)
+  }, [page?.path])
 
   useEffect(() => {
     window.api.currentWorkspace().then(async (r) => {
@@ -291,12 +301,12 @@ export function App() {
                 <button onClick={() => window.api.reveal(page.path)}>Mở trong Explorer</button>
                 <button onClick={deletePage}>Xoá trang</button>
               </div>
-              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
+              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} threads={threads} onThread={setFocusThread} onComment={() => setCompose((n) => n + 1)} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             <div className="rightcol">
               <TocPanel items={outline} onJump={(pos) => tiptap?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()} />
               <BacklinksPanel key={'b' + page.path} page={page.path} onOpen={open} />
-              <CommentsPanel key={page.path} page={page.path} selection={selection} />
+              <CommentsPanel key={page.path} page={page.path} selection={selection} threads={threads} onThreads={setThreads} me={me} focusId={focusThread} composeSignal={compose} />
             </div>
           </div>
         ) : (

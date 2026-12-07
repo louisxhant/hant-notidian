@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { Editor as TipTap } from '@tiptap/core'
 import { makeExtensions, outlineOf, toMarkdown } from './Editor'
 import { foldKey, isClosed } from './blocks'
+import { findAnchors, commentsKey } from './commentMarks'
 import { resolveFromPage } from '../../main/linkpaths'
 
 const md = (e: TipTap) => (e.storage as any).markdown.getMarkdown() as string
@@ -179,5 +180,28 @@ describe('toggle, callout, formulas and underline', () => {
     expect(hidden.length).toBe(1)
     expect(hidden[0].textContent).toContain('con 1')
     expect(md(e)).toContain('con 2')
+  })
+})
+
+describe('comment anchors', () => {
+  const th = (id: string, anchor: string, resolved = false) => ({ id, anchor, resolved, messages: [] })
+  it('finds the quoted text inside one block and ignores resolved or missing ones', () => {
+    const e = make('# Tiêu đề\n\nluồng dữ liệu chính\n\nđoạn khác')
+    const a = findAnchors(e.state.doc, [th('1', 'dữ liệu'), th('2', 'không có'), th('3', 'khác', true), th('4', '')])
+    expect(a.map((x) => x.id)).toEqual(['1'])
+    expect(e.state.doc.textBetween(a[0].from, a[0].to)).toBe('dữ liệu')
+  })
+  it('shows an anchored thread as a highlight in the page', () => {
+    const e = make('luồng dữ liệu chính')
+    e.view.dispatch(e.state.tr.setMeta(commentsKey, [th('t1', 'dữ liệu')]))
+    const m = e.view.dom.querySelector('.comment')
+    expect(m?.textContent).toBe('dữ liệu')
+    expect(m?.getAttribute('data-thread')).toBe('t1')
+    expect(md(e)).toBe('luồng dữ liệu chính') // highlights never reach the .md
+  })
+  it('anchors inside formatted text still match', () => {
+    const e = make('một **đậm** hai')
+    const a = findAnchors(e.state.doc, [th('1', 'đậm')])
+    expect(e.state.doc.textBetween(a[0].from, a[0].to)).toBe('đậm')
   })
 })

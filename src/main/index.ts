@@ -166,6 +166,7 @@ app.whenReady().then(async () => {
     return importFolder(need(), r.filePaths[0])
   })
   const who = () => userInfo().username
+  ipcMain.handle('comments:who', () => who())
   ipcMain.handle('comments:list', (_e, page: string) => listThreads(need(), page))
   ipcMain.handle('comments:add', (_e, page: string, anchor: string, text: string) => addThread(need(), page, anchor, text, who()))
   ipcMain.handle('comments:reply', (_e, page: string, id: string, text: string) => reply(need(), page, id, text, who()))

@@ -149,4 +149,13 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .math-inline .math-src { width:16em }
 
 .warnbtn { background:var(--warn-bg) !important; color:var(--warn) !important }
-.ProseMirror mark.comment { background:color-mix(in srgb, var(--mark) 35%, transparent); border-radius:2px }
+.ProseMirror .comment { background:color-mix(in srgb, var(--mark) 35%, transparent); border-radius:2px }
+.mentionbox { position:relative; flex:1 }
+.mentions { position:absolute; left:0; right:0; top:100%; z-index:5; background:var(--bg); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px var(--shadow); display:flex; flex-direction:column; padding:4px }
+.mentions button { text-align:left; border:0 !important; background:transparent !important; min-height:30px !important }
+.mentions button:hover { background:var(--sel) !important }
+.comments .mention, .comments .me { color:var(--accent) }
+.comments .me { background:var(--sel); border-radius:4px; padding:0 2px }
+.comments .link { border:0; background:transparent; color:var(--accent); text-decoration:underline; min-height:0; padding:0 }
+.thread.focus { border-color:var(--mark); box-shadow:0 0 0 2px var(--mark) }
+.ProseMirror .comment { cursor:pointer }

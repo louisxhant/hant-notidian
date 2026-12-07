@@ -6,6 +6,7 @@ export interface Message {
   who: string
   when: string // ISO time
   text: string
+  mentions?: string[] // names written as @name in the text
 }
 
 export interface Thread {
@@ -43,11 +44,26 @@ async function save(root: string, page: string, threads: Thread[]): Promise<void
 
 const clean = (t: string) => t.trim()
 
+/** Names written as @name (letters incl. Vietnamese, digits, . _ -), without the @, in order, no duplicates. */
+export function parseMentions(text: string): string[] {
+  const names = [...text.matchAll(/(?<![\p{L}\p{N}])@([\p{L}\p{N}][\p{L}\p{N}._-]*)/gu)].map((m) => m[1].replace(/[._-]+$/, ''))
+  return [...new Set(names)]
+}
+
+/** Everyone who wrote or was mentioned in these threads: suggestions for @ completion. */
+export function knownPeople(threads: Thread[]): string[] {
+  const set = new Set<string>()
+  for (const t of threads) for (const m of t.messages) { set.add(m.who); for (const n of m.mentions ?? parseMentions(m.text)) set.add(n) }
+  return [...set].sort((a, b) => a.localeCompare(b, 'vi'))
+}
+
+const message = (who: string, text: string): Message => ({ who, when: new Date().toISOString(), text: clean(text), mentions: parseMentions(text) })
+
 export async function addThread(root: string, page: string, anchor: string, text: string, who: string): Promise<Thread[]> {
   if (!clean(text)) throw new Error('Bình luận không được để trống')
   const threads = await listThreads(root, page)
   const id = `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
-  threads.push({ id, anchor: anchor.trim().slice(0, 200), resolved: false, messages: [{ who, when: new Date().toISOString(), text: clean(text) }] })
+  threads.push({ id, anchor: anchor.trim().slice(0, 200), resolved: false, messages: [message(who, text)] })
   await save(root, page, threads)
   return threads
 }
@@ -57,7 +73,7 @@ export async function reply(root: string, page: string, id: string, text: string
   const threads = await listThreads(root, page)
   const t = threads.find((x) => x.id === id)
   if (!t) throw new Error('Không tìm thấy luồng bình luận')
-  t.messages.push({ who, when: new Date().toISOString(), text: clean(text) })
+  t.messages.push(message(who, text))
   await save(root, page, threads)
   return threads
 }
