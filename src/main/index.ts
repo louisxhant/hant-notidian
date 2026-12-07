@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { join } from 'path'
-import { listPages, readPage, writePage, createPage } from './workspace'
+import { listPages, readPage, writePage, createPage, readRaw } from './workspace'
+import { listConflicts, resolveConflict, type Conflict, type Resolution } from './conflicts'
 
 let root: string | null = null
 const need = (): string => {
@@ -29,6 +30,9 @@ app.whenReady().then(() => {
   ipcMain.handle('pages:read', (_e, rel: string) => readPage(need(), rel))
   ipcMain.handle('pages:write', (_e, rel: string, data: Record<string, unknown>, body: string) => writePage(need(), rel, data, body))
   ipcMain.handle('pages:create', (_e, rel: string) => createPage(need(), rel))
+  ipcMain.handle('pages:readRaw', (_e, rel: string) => readRaw(need(), rel))
+  ipcMain.handle('conflicts:list', () => listConflicts(need()))
+  ipcMain.handle('conflicts:resolve', (_e, c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged))
   createWindow()
 })
 

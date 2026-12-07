@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Editor } from './Editor'
+import { ConflictPanel, type Conflict } from './ConflictPanel'
 
 interface PageNode { name: string; path: string; isDir: boolean; children?: PageNode[] }
 interface Page { path: string; data: Record<string, unknown>; body: string }
@@ -30,9 +31,14 @@ export function App() {
   const [tree, setTree] = useState<PageNode[]>([])
   const [page, setPage] = useState<Page | null>(null)
   const [status, setStatus] = useState('')
+  const [conflicts, setConflicts] = useState<Conflict[]>([])
+  const [showConflicts, setShowConflicts] = useState(false)
   const timer = useRef<number | undefined>(undefined)
 
-  const refresh = useCallback(async () => setTree(await window.api.listPages()), [])
+  const refresh = useCallback(async () => {
+    setTree(await window.api.listPages())
+    setConflicts(await window.api.listConflicts())
+  }, [])
 
   const choose = async () => {
     const r = await window.api.chooseWorkspace()
@@ -93,10 +99,24 @@ export function App() {
         <div className="ws">{root}</div>
         <button onClick={newPage}>+ Trang mới</button>
         <button onClick={choose}>Đổi workspace</button>
-        <Tree nodes={tree} active={page?.path ?? null} onOpen={open} />
+        {conflicts.length > 0 && (
+          <button onClick={() => setShowConflicts(true)} style={{ background: '#FDF0E1', color: '#8A4A0B' }}>
+            ⚠ {conflicts.length} xung đột cần xử lý
+          </button>
+        )}
+        <button onClick={refresh}>Làm mới</button>
+        <Tree nodes={tree} active={page?.path ?? null} onOpen={(p) => { setShowConflicts(false); open(p) }} />
       </nav>
       <main className="main">
-        {page ? (
+        {showConflicts ? (
+          <ConflictPanel
+            conflicts={conflicts}
+            onDone={async () => {
+              await refresh()
+              setPage(null)
+            }}
+          />
+        ) : page ? (
           <div className="doc">
             <div className="status" role="status">{status}</div>
             <Editor key={page.path} initial={page.body} onChange={onChange} />

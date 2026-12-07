@@ -18,3 +18,7 @@ body { margin:0; font:14px/1.5 Inter, system-ui, sans-serif; color:var(--text) }
 .ProseMirror h3 { font-size:20px }
 .ProseMirror code { font-family:'JetBrains Mono', monospace; background:var(--side); padding:1px 5px; border-radius:4px }
 .ProseMirror blockquote { border-left:3px solid var(--text); margin:4px 0; padding-left:16px }
+.conflict select, .conflict textarea { font:inherit; width:100%; padding:8px; border:1px solid var(--line); border-radius:8px }
+.conflict button { padding:8px 12px; border:1px solid var(--line); background:#fff; border-radius:8px; font:inherit; cursor:pointer; min-height:36px; margin-top:8px }
+.conflict .cols { display:grid; grid-template-columns:1fr 1fr; gap:16px }
+.conflict pre { background:var(--side); padding:12px; border-radius:8px; white-space:pre-wrap; max-height:260px; overflow:auto }
