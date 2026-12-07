@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { SearchHit } from '../main/search'
 import type { Schema, Database } from '../main/databases'
 import type { Conflict, Resolution } from '../main/conflicts'
 
@@ -16,6 +17,7 @@ const api = {
   addRow: (rel: string): Promise<void> => ipcRenderer.invoke('db:addRow', rel),
   updateCell: (rel: string, id: string, col: string, v: unknown): Promise<void> => ipcRenderer.invoke('db:updateCell', rel, id, col, v),
   deleteRow: (rel: string, id: string): Promise<void> => ipcRenderer.invoke('db:deleteRow', rel, id),
+  search: (q: string): Promise<SearchHit[]> => ipcRenderer.invoke('search:query', q),
   createPage: (rel: string): Promise<void> => ipcRenderer.invoke('pages:create', rel)
 }
 contextBridge.exposeInMainWorld('api', api)

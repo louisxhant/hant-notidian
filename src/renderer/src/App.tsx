@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Editor } from './Editor'
+import { SearchBox } from './SearchBox'
 import { DatabaseView } from './DatabaseView'
 import { ConflictPanel, type Conflict } from './ConflictPanel'
 
@@ -35,6 +36,7 @@ export function App() {
   const [conflicts, setConflicts] = useState<Conflict[]>([])
   const [showConflicts, setShowConflicts] = useState(false)
   const [dbs, setDbs] = useState<{ path: string; name: string }[]>([])
+  const [searching, setSearching] = useState(false)
   const [openDb, setOpenDb] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
 
@@ -107,6 +109,17 @@ export function App() {
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setSearching((s) => !s)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   if (!root)
     return (
       <div className="empty">
@@ -120,6 +133,7 @@ export function App() {
     <div className="app">
       <nav className="side" aria-label="Điều hướng workspace">
         <div className="ws">{root}</div>
+        <button onClick={() => setSearching(true)}>Tìm kiếm <span style={{ float: 'right', color: '#5E5B56' }}>Ctrl K</span></button>
         <button onClick={newPage}>+ Trang mới</button>
         <button onClick={newDb}>+ Database mới</button>
         <button onClick={choose}>Đổi workspace</button>
@@ -157,6 +171,12 @@ export function App() {
           <div className="doc status">Chọn một trang ở thanh bên hoặc tạo trang mới. {status}</div>
         )}
       </main>
+      {searching && (
+        <SearchBox
+          onClose={() => setSearching(false)}
+          onOpen={(p) => { setSearching(false); setShowConflicts(false); setOpenDb(null); open(p) }}
+        />
+      )}
     </div>
   )
 }
