@@ -35,7 +35,7 @@ export function relFromPage(pageRel: string, targetRel: string): string {
   return parts.map(encodeURIComponent).join('/')
 }
 
-const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase()
+const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/đ/g, 'd')
 const baseName = (p: string) => (p.split('/').pop() ?? p).replace(/\.md$/i, '')
 
 /**

@@ -39,7 +39,7 @@ const COMMANDS: Cmd[] = [
   { label: 'Bảng (database)', hint: '', group: 'Nâng cao', run: (_e, c) => c.newDatabase() }
 ]
 
-const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase()
+const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/đ/g, 'd')
 
 /** Text typed after a "/" at the start of the current block, or null when the menu should be closed. */
 export function slashQuery(blockText: string): string | null {

@@ -193,3 +193,58 @@ kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side
 .ProseMirror [data-color=blue] { color:var(--c-blue) }
 .ProseMirror [data-color=purple] { color:var(--c-purple) }
 .ProseMirror [data-color=gray] { color:var(--c-gray) }
+
+.dbview .toolbar button, .dbview .toolbar select { display:inline-flex; align-items:center; gap:6px }
+.dbview .toolbar button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent) }
+.viewtabs { display:flex; border:1px solid var(--line); border-radius:8px; overflow:hidden }
+.viewtabs button { border:0 !important; border-radius:0 !important }
+.viewtabs button.on { background:var(--sel) !important; color:var(--accent) }
+.menuwrap { position:relative }
+.popover { position:absolute; top:100%; left:0; z-index:12; min-width:220px; background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px var(--shadow); padding:8px; display:flex; flex-direction:column; gap:6px; font-weight:400; text-align:left }
+.popover label { display:flex; gap:8px; align-items:center }
+.popover label .status { margin:0 0 0 auto }
+.popover .row { display:flex; gap:6px }
+.popover input[type=text], .popover input:not([type]), .popover select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text) }
+.dbview th { position:relative }
+.thwrap { display:inline-flex; align-items:center; gap:2px }
+.dbview th .thbtn, .dbview th .fbtn { border:0; background:transparent; color:inherit; font:inherit; min-height:28px; padding:2px 6px; cursor:pointer; display:inline-flex; align-items:center; gap:4px }
+.dbview th .fbtn { opacity:.5; padding:2px 4px }
+.dbview th .fbtn.on { opacity:1; color:var(--accent) }
+.dbview th:hover .fbtn { opacity:1 }
+.chips { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:10px }
+.chip { display:inline-flex; gap:4px; align-items:center; background:var(--sel); color:var(--accent-strong); border-radius:999px; padding:2px 10px; font-size:12px }
+:root[data-theme=dark] .chip { color:var(--accent) }
+.chip button { border:0 !important; background:transparent !important; min-height:0 !important; padding:2px !important; color:inherit !important; cursor:pointer; display:inline-flex }
+.chips .link { border:0; background:transparent; color:var(--accent); text-decoration:underline; min-height:0; padding:0; font:inherit; cursor:pointer }
+.searchfield { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); border-radius:8px; padding:0 8px; background:var(--bg) }
+.searchfield input { border:0 !important; min-height:32px !important; background:transparent !important; width:130px; outline:none }
+.grouprow th { background:var(--side); font-size:12px; text-transform:none }
+.emptystate { padding:16px 0 }
+.kanban { display:flex; gap:12px; overflow-x:auto; align-items:flex-start; margin-bottom:12px }
+.lane { flex:0 0 240px; background:var(--side); border-radius:10px; padding:8px; display:flex; flex-direction:column; gap:8px; min-height:80px }
+.lane.over { outline:2px dashed var(--accent) }
+.lane h3 { margin:0; font-size:13px }
+.card { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px; display:flex; flex-direction:column; gap:4px; cursor:grab }
+.card select { font:inherit; font-size:12px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text); min-height:28px }
+.calendar .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap:wrap }
+.calendar table { table-layout:fixed }
+.calendar td.day { vertical-align:top; height:84px; border:1px solid var(--line); padding:4px }
+.calendar td.day .status { margin:0 0 2px; display:flex; justify-content:space-between }
+.calendar td.day button { border:0; background:transparent; color:var(--muted); cursor:pointer; min-height:0; padding:0 4px }
+.calendar .chip { display:block; margin-bottom:2px; border-radius:6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.drawer { position:fixed; top:0; right:0; bottom:0; width:min(420px, 96vw); z-index:25; background:var(--bg); border-left:1px solid var(--line); box-shadow:-8px 0 24px var(--shadow); padding:16px; overflow:auto; display:flex; flex-direction:column; gap:10px }
+.drawer header { display:flex; justify-content:space-between; align-items:center }
+.drawer h2 { margin:0; font-size:16px }
+.drawer h3 { margin:12px 0 0; font-size:13px }
+.drawer header button { border:0; background:transparent; color:var(--text); cursor:pointer; font-size:16px; min-width:36px; min-height:36px }
+.drawer .tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); flex-wrap:wrap }
+.drawer .tabs button { border:0; background:transparent; color:var(--text); font:inherit; padding:6px 10px; cursor:pointer; border-bottom:2px solid transparent; min-height:36px }
+.drawer .tabs button.on { border-bottom-color:var(--accent); font-weight:600 }
+.drawer section { display:flex; flex-direction:column; gap:10px }
+.drawer label { display:flex; flex-direction:column; gap:4px }
+.drawer textarea, .drawer input:not([type=checkbox]), .drawer select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text) }
+.drawer ul { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:6px }
+.drawer li { display:flex; gap:6px; align-items:center; flex-wrap:wrap }
+.drawer li > span { flex:1; min-width:80px }
+.drawer button:not(.tabs button):not(header button) { padding:6px 10px; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; font:inherit; cursor:pointer; min-height:32px }
+.drawer .danger, .danger { border-color:var(--danger) !important; color:var(--danger) !important }

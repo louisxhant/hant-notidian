@@ -45,9 +45,10 @@ export async function restore(root: string, id: string): Promise<string> {
   const meta = JSON.parse(await fs.readFile(join(dir(root), `${id}.json`), 'utf8')) as { original: string }
   let target = safeJoin(root, meta.original)
   await fs.mkdir(dirname(target), { recursive: true })
-  const base = target.replace(/\.md$/, '')
+  const ext = /\.md$/.test(target) ? '.md' : '' // a trashed database is a folder: no extension
+  const base = target.slice(0, target.length - ext.length)
   for (let i = 0; await fs.access(target).then(() => true, () => false); i++) {
-    target = `${base}(khôi phục${i ? ' ' + (i + 1) : ''}).md`
+    target = `${base}(khôi phục${i ? ' ' + (i + 1) : ''})${ext}`
   }
   await fs.rename(join(dir(root), id), target)
   await fs.rm(join(dir(root), `${id}.json`))
@@ -57,6 +58,17 @@ export async function restore(root: string, id: string): Promise<string> {
 /** Permanently remove one trashed entry (only inside the trash folder). */
 export async function purge(root: string, id: string): Promise<void> {
   if (badId(id)) throw new Error('Mã không hợp lệ')
-  await fs.rm(join(dir(root), id), { force: true })
+  await fs.rm(join(dir(root), id), { force: true, recursive: true })
   await fs.rm(join(dir(root), `${id}.json`), { force: true })
+}
+
+export const TRASH_DAYS = 30
+
+/** Permanently drop what has been in the trash longer than `days` (30 by default). Returns how many. */
+export async function purgeExpired(root: string, now = Date.now(), days = TRASH_DAYS): Promise<number> {
+  let n = 0
+  for (const e of await listTrash(root)) {
+    if (now - Date.parse(e.deletedAt) > days * 86400000) { await purge(root, e.id); n++ }
+  }
+  return n
 }

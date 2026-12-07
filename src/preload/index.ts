@@ -7,6 +7,7 @@ import type { Thread } from '../main/comments'
 import type { WorkspaceConfig } from '../main/config'
 import type { SearchHit } from '../main/search'
 import type { Schema, Column, Database } from '../main/databases'
+import type { Issue } from '../main/dbtools'
 import type { Conflict, Resolution } from '../main/conflicts'
 import type { Keymap } from '../main/keymap'
 import type { SyncEvent } from '../main/syncwatch'
@@ -24,7 +25,17 @@ const api = {
   createDatabase: (schema: Schema): Promise<string> => ipcRenderer.invoke('db:create', schema),
   readDatabase: (rel: string): Promise<Database> => ipcRenderer.invoke('db:read', rel),
   updateSchema: (rel: string, cols: Column[]): Promise<Schema> => ipcRenderer.invoke('db:updateSchema', rel, cols),
-  addRow: (rel: string): Promise<void> => ipcRenderer.invoke('db:addRow', rel),
+  addRow: (rel: string, template?: string, extra?: Record<string, unknown>): Promise<void> => ipcRenderer.invoke('db:addRow', rel, template, extra),
+  updateDbSettings: (rel: string, patch: Partial<Pick<Schema, 'description' | 'defaultView' | 'display' | 'defaultTemplate'>>): Promise<Schema> => ipcRenderer.invoke('db:settings', rel, patch),
+  renameColumnKey: (rel: string, from: string, to: string): Promise<{ rows: number }> => ipcRenderer.invoke('db:renameKey', rel, from, to),
+  deleteDatabase: (rel: string): Promise<void> => ipcRenderer.invoke('db:delete', rel),
+  validateDatabase: (rel: string): Promise<Issue[]> => ipcRenderer.invoke('db:validate', rel),
+  revealDatabase: (rel: string): Promise<string> => ipcRenderer.invoke('db:reveal', rel),
+  listRowTemplates: (rel: string): Promise<string[]> => ipcRenderer.invoke('db:templates', rel),
+  saveRowTemplate: (rel: string, name: string, fromRow?: string): Promise<string[]> => ipcRenderer.invoke('db:saveTemplate', rel, name, fromRow),
+  deleteRowTemplate: (rel: string, name: string): Promise<string[]> => ipcRenderer.invoke('db:deleteTemplate', rel, name),
+  exportCsv: (rel: string): Promise<{ file: string; rows: number } | null> => ipcRenderer.invoke('db:exportCsv', rel),
+  importCsv: (rel?: string, name?: string): Promise<{ path: string; rows: number; skipped: string[] } | null> => ipcRenderer.invoke('db:importCsv', rel, name),
   updateCell: (rel: string, id: string, col: string, v: unknown): Promise<void> => ipcRenderer.invoke('db:updateCell', rel, id, col, v),
   deleteRow: (rel: string, id: string): Promise<void> => ipcRenderer.invoke('db:deleteRow', rel, id),
   search: (q: string): Promise<SearchHit[]> => ipcRenderer.invoke('search:query', q),

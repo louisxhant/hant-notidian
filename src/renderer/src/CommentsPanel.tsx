@@ -16,7 +16,7 @@ export function withMentions(text: string): (string | { name: string })[] {
   return out.filter((x) => x !== '')
 }
 
-const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase()
+const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/đ/g, 'd')
 
 /** Names that start with what was typed after the last "@" before the caret. */
 export function mentionHits(head: string, people: string[]): { typed: string; hits: string[] } | null {

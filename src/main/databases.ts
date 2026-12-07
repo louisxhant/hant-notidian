@@ -7,15 +7,23 @@ import { moveToTrash } from './trash'
 export type ColumnType = 'text' | 'number' | 'checkbox' | 'select' | 'date'
 
 export interface Column {
-  id: string
+  id: string // also the frontmatter key in every row file
   name: string
   type: ColumnType
-  options?: string[] // for select
+  options?: string[] // for select; their order is the business order used for sorting
+  hidden?: boolean // hidden from the table, data stays in the files
+  default?: string // value of a new row (text form; checkbox: 'true')
 }
+
+export type DbView = 'table' | 'kanban' | 'calendar'
 
 export interface Schema {
   name: string
   columns: Column[]
+  description?: string
+  defaultView?: DbView
+  display?: 'page' | 'inline'
+  defaultTemplate?: string // name of a row template in _templates/
 }
 
 export interface Row {
@@ -103,12 +111,38 @@ function rowFile(root: string, rel: string, id: string): string {
   return join(safeJoin(root, rel), `${id}.md`)
 }
 
-export async function addRow(root: string, rel: string): Promise<Row> {
+/** Starting value of a cell: the column's default, or empty. */
+export function initialValue(c: Column): unknown {
+  const d = c.default ?? ''
+  if (c.type === 'checkbox') return d === 'true'
+  if (c.type === 'number') return d === '' || Number.isNaN(Number(d)) ? '' : Number(d)
+  if (c.type === 'select') return c.options?.includes(d) ? d : ''
+  return d
+}
+
+const TEMPLATES = '_templates'
+
+/**
+ * New row file. `template` is the name of a file in _templates/: its frontmatter and body are the
+ * starting point (columns it leaves out get their default value). Without one, the schema's
+ * defaultTemplate is used when set.
+ */
+export async function addRow(root: string, rel: string, template?: string, extra: Record<string, unknown> = {}): Promise<Row> {
   const db = await readDatabase(root, rel)
   const id = `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
   const values: Record<string, unknown> = {}
-  for (const c of db.schema.columns) values[c.id] = c.type === 'checkbox' ? false : ''
-  await writeAtomic(rowFile(root, rel, id), matter.stringify('', values))
+  for (const c of db.schema.columns) values[c.id] = initialValue(c)
+  let body = ''
+  const tpl = template ?? db.schema.defaultTemplate
+  if (tpl) {
+    const name = tpl.replace(/\.md$/, '')
+    if (!name || /[\\/]/.test(name) || name.startsWith('.')) throw new Error('Tên mẫu không hợp lệ')
+    const parsed = matter(await fs.readFile(join(safeJoin(root, rel), TEMPLATES, `${name}.md`), 'utf8'))
+    Object.assign(values, parsed.data)
+    body = parsed.content
+  }
+  Object.assign(values, extra)
+  await writeAtomic(rowFile(root, rel, id), matter.stringify(body, values))
   return { id, values }
 }
 
@@ -141,7 +175,7 @@ export async function deleteRow(root: string, rel: string, id: string): Promise<
  */
 export async function updateSchema(root: string, rel: string, columns: Column[]): Promise<Schema> {
   const db = await readDatabase(root, rel)
-  const next: Schema = { name: db.schema.name, columns }
+  const next: Schema = { ...db.schema, columns }
   validateSchema(next)
   for (const c of columns) {
     if (!c.name.trim()) throw new Error('Tên cột không được để trống')
@@ -150,4 +184,53 @@ export async function updateSchema(root: string, rel: string, columns: Column[])
   }
   await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify(next, null, 2) + '\n')
   return next
+}
+
+/** Name, description, default view, display and default row template (not the columns). */
+export async function updateSettings(root: string, rel: string, patch: Partial<Pick<Schema, 'description' | 'defaultView' | 'display' | 'defaultTemplate'>>): Promise<Schema> {
+  const db = await readDatabase(root, rel)
+  const next: Schema = { ...db.schema }
+  if (patch.description !== undefined) next.description = patch.description.trim() || undefined
+  if (patch.defaultView !== undefined) {
+    if (!['table', 'kanban', 'calendar'].includes(patch.defaultView)) throw new Error('View mặc định không hợp lệ')
+    next.defaultView = patch.defaultView
+  }
+  if (patch.display !== undefined) {
+    if (!['page', 'inline'].includes(patch.display)) throw new Error('Kiểu hiển thị không hợp lệ')
+    next.display = patch.display
+  }
+  if (patch.defaultTemplate !== undefined) next.defaultTemplate = patch.defaultTemplate || undefined
+  await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify(next, null, 2) + '\n')
+  return next
+}
+
+/**
+ * Rename the frontmatter key of a column in the schema AND in every row file (the only operation that
+ * rewrites all rows: with OneDrive open on two machines it can create conflict copies).
+ */
+export async function renameColumnKey(root: string, rel: string, oldId: string, newId: string): Promise<{ rows: number }> {
+  const db = await readDatabase(root, rel)
+  if (!db.schema.columns.some((c) => c.id === oldId)) throw new Error(`Không có cột ${oldId}`)
+  if (!/^[A-Za-z0-9_]+$/.test(newId)) throw new Error(`Khoá không hợp lệ: ${newId}`)
+  if (newId !== oldId && db.schema.columns.some((c) => c.id === newId)) throw new Error(`Đã có cột dùng khoá ${newId}`)
+  if (newId === oldId) return { rows: 0 }
+  let n = 0
+  for (const r of db.rows) {
+    if (!(oldId in r.values)) continue
+    const file = rowFile(root, rel, r.id)
+    const parsed = matter(await fs.readFile(file, 'utf8'))
+    const data: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(parsed.data)) data[k === oldId ? newId : k] = v // keeps key order
+    await writeAtomic(file, matter.stringify(parsed.content, data))
+    n++
+  }
+  const columns = db.schema.columns.map((c) => (c.id === oldId ? { ...c, id: newId } : c))
+  await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify({ ...db.schema, columns }, null, 2) + '\n')
+  return { rows: n }
+}
+
+/** The whole database folder goes to .workspace/trash and can be restored for 30 days. */
+export async function deleteDatabase(root: string, rel: string): Promise<void> {
+  if (!(await isDatabase(root, rel))) throw new Error('Không phải database')
+  await moveToTrash(root, rel)
 }

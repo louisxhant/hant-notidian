@@ -76,6 +76,7 @@ export function App() {
   const [me, setMe] = useState('')
   const [focusThread, setFocusThread] = useState<string | null>(null)
   const [compose, setCompose] = useState(0)
+  const [showComments, setShowComments] = useState(() => localStorage.getItem('showComments') !== '0')
   const [keymap, setKeymap] = useState<Keymap>(DEFAULT_KEYMAP)
   const [notices, setNotices] = useState<(Notice & { id: number })[]>([])
   const noticeId = useRef(0)
@@ -180,8 +181,8 @@ export function App() {
     setOpenDb(null)
     setView(v)
   }
-  const createDb = async (name: string, columns: Column[]) => {
-    const path = await window.api.createDatabase({ name, columns })
+  const createDb = async (name: string, columns: Column[], display: 'page' | 'inline' = 'page') => {
+    const path = await window.api.createDatabase({ name, columns, display })
     await refresh()
     await openDatabase(path)
   }
@@ -372,26 +373,29 @@ export function App() {
         ) : view === 'conflicts' ? (
           <ConflictPanel conflicts={conflicts} onDone={refresh} />
         ) : view === 'newdb' ? (
-          <NewDatabase onCreate={createDb} onCancel={() => setView('page')} />
+          <NewDatabase onCreate={createDb} onCancel={() => setView('page')} onImported={async (p) => { await refresh(); await openDatabase(p) }} />
         ) : view === 'trash' ? (
           <TrashView onChanged={refresh} />
         ) : view === 'db' && openDb ? (
-          <DatabaseView key={openDb} path={openDb} />
+          <DatabaseView key={openDb} path={openDb} onDeleted={() => { setOpenDb(null); setView('page'); void refresh() }} />
         ) : page ? (
           <div className="pagewrap">
             <div className="doc">
               <div className="pagebar">
                 <span className="status" role="status">{status}</span>
+                <button aria-pressed={showComments} onClick={() => { const v = !showComments; setShowComments(v); localStorage.setItem('showComments', v ? '1' : '0') }}>
+                  Bình luận ({threads.filter((t) => !t.resolved).length} mở · {threads.filter((t) => t.resolved).length} xong)
+                </button>
                 <button onClick={() => setShowHistory(true)}>Lịch sử phiên bản</button>
                 <button onClick={() => window.api.reveal(page.path)}>Mở trong Explorer</button>
                 <button onClick={deletePage}>Xoá trang</button>
               </div>
-              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={setFocusThread} onComment={() => setCompose((n) => n + 1)} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
+              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             <div className="rightcol">
               <TocPanel items={outline} onJump={(pos) => tiptap?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()} />
               <BacklinksPanel key={'b' + page.path} page={page.path} onOpen={open} />
-              <CommentsPanel key={page.path} page={page.path} selection={selection} threads={threads} onThreads={setThreads} me={me} focusId={focusThread} composeSignal={compose} />
+              {showComments && <CommentsPanel key={page.path} page={page.path} selection={selection} threads={threads} onThreads={setThreads} me={me} focusId={focusThread} composeSignal={compose} />}
             </div>
           </div>
         ) : (
@@ -416,8 +420,9 @@ export function App() {
           <div className="history">
             <NewDatabase
               onCancel={() => setNewDbFor(null)}
-              onCreate={async (name, cols) => {
-                const path = await window.api.createDatabase({ name, columns: cols })
+              onImported={async (path) => { newDbFor(path, path.split('/').pop() ?? path); setNewDbFor(null); await refresh() }}
+              onCreate={async (name, cols, display) => {
+                const path = await window.api.createDatabase({ name, columns: cols, display })
                 newDbFor(path, name)
                 setNewDbFor(null)
                 await refresh()

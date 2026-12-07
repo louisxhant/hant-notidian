@@ -14,12 +14,14 @@ import { startSyncWatch, type SyncWatch } from './syncwatch'
 import { saveAttachment, allPages, backlinks, isImage } from './attachments'
 import { addRecent, loadRecent, existingOnly, removeRecent } from './recent'
 import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
-import { moveToTrash, listTrash, restore, purge } from './trash'
+import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
 import { journalPath } from './journal'
 import { safeJoin } from './workspace'
 import { join } from 'path'
+import { promises as fsp } from 'fs'
 import { listPages, readPage, writePage, createPage, readRaw } from './workspace'
-import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, updateSchema, type Schema, type Column } from './databases'
+import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, updateSchema, updateSettings, renameColumnKey, deleteDatabase, type Schema, type Column } from './databases'
+import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTemplates, saveRowTemplate, deleteRowTemplate } from './dbtools'
 import { listConflicts, resolveConflict, type Conflict, type Resolution } from './conflicts'
 
 // Pasted/attached images are shown through this scheme (the page itself cannot load file:// URLs).
@@ -37,6 +39,7 @@ function watchRoot(): void {
   watch?.stop()
   watch = null
   if (!root) return
+  void purgeExpired(root).catch(() => 0) // trash older than 30 days
   watch = startSyncWatch(root, {
     indexDir: join(dataDir(), 'index'),
     pollMs: 60_000,
@@ -191,7 +194,30 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:create', (_e, schema: Schema) => createDatabase(need(), schema))
   ipcMain.handle('db:read', (_e, rel: string) => readDatabase(need(), rel))
   ipcMain.handle('db:updateSchema', (_e, rel: string, cols: Column[]) => updateSchema(need(), rel, cols))
-  ipcMain.handle('db:addRow', (_e, rel: string) => addRow(need(), rel))
+  ipcMain.handle('db:addRow', (_e, rel: string, template?: string, extra?: Record<string, unknown>) => addRow(need(), rel, template, extra ?? {}))
+  ipcMain.handle('db:settings', (_e, rel: string, patch: Parameters<typeof updateSettings>[2]) => updateSettings(need(), rel, patch))
+  ipcMain.handle('db:renameKey', (_e, rel: string, from: string, to: string) => renameColumnKey(need(), rel, from, to))
+  ipcMain.handle('db:delete', (_e, rel: string) => deleteDatabase(need(), rel))
+  ipcMain.handle('db:validate', async (_e, rel: string) => validateRows(await readDatabase(need(), rel)))
+  ipcMain.handle('db:reveal', (_e, rel: string) => shell.openPath(safeJoin(need(), rel)))
+  ipcMain.handle('db:templates', (_e, rel: string) => listRowTemplates(need(), rel))
+  ipcMain.handle('db:saveTemplate', (_e, rel: string, name: string, fromRow?: string) => saveRowTemplate(need(), rel, name, fromRow))
+  ipcMain.handle('db:deleteTemplate', (_e, rel: string, name: string) => deleteRowTemplate(need(), rel, name))
+  ipcMain.handle('db:exportCsv', async (_e, rel: string) => {
+    const db = await readDatabase(need(), rel)
+    const r = await dialog.showSaveDialog({ title: 'Xuất CSV', defaultPath: `${db.schema.name}.csv`, filters: [{ name: 'CSV', extensions: ['csv'] }] })
+    if (r.canceled || !r.filePath) return null
+    await fsp.writeFile(r.filePath, toCsv(db), 'utf8')
+    return { file: r.filePath, rows: db.rows.length }
+  })
+  ipcMain.handle('db:importCsv', async (_e, rel?: string, name?: string) => {
+    const r = await dialog.showOpenDialog({ title: 'Chọn tệp CSV', properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv'] }] })
+    if (r.canceled || !r.filePaths[0]) return null
+    const text = await fsp.readFile(r.filePaths[0], 'utf8')
+    if (rel) return { path: rel, ...(await importCsvRows(need(), rel, text)) }
+    const made = await createDatabaseFromCsv(need(), name?.trim() || 'Nhập CSV', text)
+    return { path: made.path, rows: made.rows, skipped: [] as string[] }
+  })
   ipcMain.handle('db:updateCell', (_e, rel: string, id: string, col: string, v: unknown) => updateCell(need(), rel, id, col, v))
   ipcMain.handle('db:deleteRow', (_e, rel: string, id: string) => deleteRow(need(), rel, id))
   ipcMain.handle('search:query', async (_e, q: string) => {
