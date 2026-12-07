@@ -19,7 +19,7 @@ export function normalizeConfig(input: Partial<WorkspaceConfig>): WorkspaceConfi
   c.saveDebounceMs = Number.isFinite(ms) ? Math.min(Math.max(Math.round(ms), 300), 30000) : DEFAULT_CONFIG.saveDebounceMs
   const a = String(c.attachments ?? '').trim().replace(/\\/g, '/')
   // attachments must stay a relative folder inside the workspace
-  const bad = !a || isAbsolute(a) || /^([A-Za-z]:|/)/.test(a) || a.split('/').includes('..') || a.startsWith('.')
+  const bad = !a || isAbsolute(a) || /^([A-Za-z]:|\/)/.test(a) || a.split('/').includes('..') || a.startsWith('.')
   c.attachments = bad ? DEFAULT_CONFIG.attachments : a.endsWith('/') ? a : `${a}/`
   return c
 }
