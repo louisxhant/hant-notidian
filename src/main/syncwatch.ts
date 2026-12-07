@@ -110,8 +110,9 @@ export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
     ownWrite(rel, write) {
       const done = write()
       const after = () => digest(rel)
-      own.set(rel.split('\\').join('/'), done.then(after, after))
-      return done
+      const mine = done.then(after, after)
+      own.set(rel.split('\\').join('/'), mine)
+      return mine.then(() => done) // fingerprint taken before the caller moves on
     },
     check
   }
