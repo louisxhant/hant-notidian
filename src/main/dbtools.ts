@@ -137,6 +137,9 @@ export async function importCsvRows(root: string, rel: string, text: string): Pr
   const fold = (s: string) => s.trim().toLowerCase()
   const map = head.map((h) => db.schema.columns.find((c) => fold(c.name) === fold(h)))
   const skipped = head.filter((_, i) => !map[i])
+  // two columns (or two headers) with one name cannot be told apart: refuse before writing anything
+  const twice = head.find((h, i) => map[i] && (db.schema.columns.filter((c) => fold(c.name) === fold(h)).length > 1 || map.indexOf(map[i]) !== i))
+  if (twice !== undefined) throw new Error(`Không nhập được: tên cột “${twice.trim()}” bị trùng. Đổi tên để mỗi cột một tên.`)
   let n = 0
   for (const r of body) {
     const values: Record<string, unknown> = {}

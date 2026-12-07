@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import matter from 'gray-matter'
 import { createDatabase, readDatabase, addRow, updateSchema, renameColumnKey } from './databases'
-import { saveRowTemplate, parseCsv, toCsv } from './dbtools'
+import { saveRowTemplate, parseCsv, toCsv, importCsvRows } from './dbtools'
 import { localToday } from './dbquery'
 import { reservedReason, sanitizeKeymap } from './keymap'
 
@@ -61,6 +61,13 @@ describe('database review fixes', () => {
     const path = await createDatabase(root, { name: 'D', columns: [{ id: 'due', name: 'Hạn', type: 'date' }] })
     await fs.writeFile(join(root, path, 'r.md'), '---\ndue: 2026-12-01\n---\n', 'utf8')
     expect((await readDatabase(root, path)).rows[0].values.due).toBe('2026-12-01')
+  })
+
+  it('refuses a CSV import when a column name is ambiguous', async () => {
+    const root = await temp()
+    const path = await createDatabase(root, { name: 'E', columns: [{ id: 'a', name: 'Name', type: 'text' }, { id: 'b', name: 'name ', type: 'text' }] })
+    await expect(importCsvRows(root, path, 'Name,Name\nAlice,Bob\n')).rejects.toThrow('trùng')
+    expect((await readDatabase(root, path)).rows).toEqual([])
   })
 
   it('takes today from the local calendar', () => {

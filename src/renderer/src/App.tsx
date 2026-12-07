@@ -53,6 +53,7 @@ export function App() {
   const [oneDrives, setOneDrives] = useState<string[]>([])
   const [onboardMode, setOnboardMode] = useState<'add' | 'move'>('add')
   const [settingsTab, setSettingsTab] = useState<'appearance' | 'sync' | undefined>(undefined)
+  const [settingsVisit, setSettingsVisit] = useState(0) // remounts Settings so a requested tab applies
   const [switcher, setSwitcher] = useState(false)
   const [tree, setTree] = useState<PageNode[]>([])
   const [page, setPage] = useState<Page | null>(null)
@@ -340,7 +341,7 @@ export function App() {
                 </div>
               ))}
               <button role="menuitem" onClick={addWorkspace}>+ Thêm / mở workspace…</button>
-              <button role="menuitem" onClick={() => { setSwitcher(false); setSettingsTab('sync'); void go('settings') }}>Lưu trữ &amp; đồng bộ</button>
+              <button role="menuitem" onClick={() => { setSwitcher(false); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>Lưu trữ &amp; đồng bộ</button>
               <button role="menuitem" onClick={() => { setSwitcher(false); void window.api.revealWorkspace() }}>Mở trong Explorer</button>
               <button role="menuitem" onClick={() => forget(root).then(() => setSwitcher(false))}>Gỡ khỏi danh sách (không xoá file)</button>
             </div>
@@ -373,7 +374,7 @@ export function App() {
       </nav>
       <main className="main">
         {view === 'settings' ? (
-          <Settings initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
+          <Settings key={settingsVisit} initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
         ) : view === 'onboarding' ? (
           <>
           {status && <p role="alert" className="status">{status}</p>}
@@ -454,7 +455,7 @@ export function App() {
           <div key={n.id} className={'toast' + (n.warn ? ' warn' : '')}>
             <span>{n.text}</span>
             {n.action === 'conflicts' && <button onClick={() => { setNotices([]); void go('conflicts') }}>Xem</button>}
-            {n.action === 'settings' && <button onClick={() => { setNotices([]); setSettingsTab('sync'); void go('settings') }}>Mở cài đặt</button>}
+            {n.action === 'settings' && <button onClick={() => { setNotices([]); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>Mở cài đặt</button>}
             {n.action === 'reload' && <button onClick={() => reload(n.path!)}>Tải lại</button>}
             <button aria-label="Đóng thông báo" onClick={() => setNotices((l) => l.filter((x) => x.id !== n.id))}>✕</button>
           </div>

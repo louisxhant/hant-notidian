@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { localToday } from '../../main/dbquery'
 import type { Column, Row } from '../../main/databases'
 import { groupRows } from '../../main/dbquery'
 
@@ -59,7 +60,7 @@ export const shiftMonth = (ym: string, d: number): string => {
 
 /** Month view: rows sit on the day in their date column; "+" on a day adds a row for it. */
 export function Calendar({ columns, rows, by, onAdd }: { columns: Column[]; rows: Row[]; by: Column; onAdd: (date: string) => void }) {
-  const [ym, setYm] = useState(() => new Date().toISOString().slice(0, 7))
+  const [ym, setYm] = useState(() => localToday().slice(0, 7))
   const weeks = monthGrid(ym)
   const undated = rows.filter((r) => !/^\d{4}-\d{2}-\d{2}/.test(String(r.values[by.id] ?? ''))).length
   return (
@@ -68,7 +69,7 @@ export function Calendar({ columns, rows, by, onAdd }: { columns: Column[]; rows
         <button aria-label="Tháng trước" onClick={() => setYm(shiftMonth(ym, -1))}>‹</button>
         <strong>Tháng {ym.slice(5)}/{ym.slice(0, 4)}</strong>
         <button aria-label="Tháng sau" onClick={() => setYm(shiftMonth(ym, 1))}>›</button>
-        <button onClick={() => setYm(new Date().toISOString().slice(0, 7))}>Hôm nay</button>
+        <button onClick={() => setYm(localToday().slice(0, 7))}>Hôm nay</button>
         <span className="status">theo cột “{by.name}”{undated ? ` · ${undated} dòng chưa có ngày` : ''}</span>
       </div>
       <table>
