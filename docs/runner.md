@@ -18,3 +18,7 @@ và đăng ký runner như sau (cần quyền admin repo):
 3. Cài thành service để chạy nền: `./svc.sh install && ./svc.sh start` (Windows: `svc install` rồi `svc start` hoặc chạy `run.cmd`).
 4. Máy runner cần Node 24 và git. Kiểm tra runner hiện `Idle` với nhãn `self-hosted`, `bitbucket-to-github` trong trang Runners.
 5. Đổi `runs-on` trong `.github/workflows/*.yml` rồi mở PR để CI chạy thử.
+
+## Job tạo bản cài đặt (`installer`)
+
+Bản cài đặt NSIS chỉ build được trên Windows, nên job `installer` dùng `windows-latest`. Khi repo private, job này cần **một runner Windows** đăng ký như các bước trên, với nhãn `bitbucket-to-github` cộng thêm nhãn `windows` (`config.cmd ... --labels bitbucket-to-github,windows`), rồi đổi `runs-on` của job thành `[self-hosted, bitbucket-to-github, windows]`. Máy runner cần Node 24, git, và (nếu ký số) chứng chỉ như trong [signing.md](signing.md).

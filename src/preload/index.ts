@@ -7,7 +7,10 @@ import type { Thread } from '../main/comments'
 import type { WorkspaceConfig } from '../main/config'
 import type { SearchHit } from '../main/search'
 import type { Schema, Column, Database } from '../main/databases'
+import type { Issue } from '../main/dbtools'
 import type { Conflict, Resolution } from '../main/conflicts'
+import type { Keymap } from '../main/keymap'
+import type { SyncEvent } from '../main/syncwatch'
 
 const api = {
   currentWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:current'),
@@ -22,20 +25,39 @@ const api = {
   createDatabase: (schema: Schema): Promise<string> => ipcRenderer.invoke('db:create', schema),
   readDatabase: (rel: string): Promise<Database> => ipcRenderer.invoke('db:read', rel),
   updateSchema: (rel: string, cols: Column[]): Promise<Schema> => ipcRenderer.invoke('db:updateSchema', rel, cols),
-  addRow: (rel: string): Promise<void> => ipcRenderer.invoke('db:addRow', rel),
+  addRow: (rel: string, template?: string, extra?: Record<string, unknown>): Promise<void> => ipcRenderer.invoke('db:addRow', rel, template, extra),
+  updateDbSettings: (rel: string, patch: Partial<Pick<Schema, 'description' | 'defaultView' | 'display' | 'defaultTemplate'>>): Promise<Schema> => ipcRenderer.invoke('db:settings', rel, patch),
+  renameColumnKey: (rel: string, from: string, to: string): Promise<{ rows: number }> => ipcRenderer.invoke('db:renameKey', rel, from, to),
+  deleteDatabase: (rel: string): Promise<void> => ipcRenderer.invoke('db:delete', rel),
+  validateDatabase: (rel: string): Promise<Issue[]> => ipcRenderer.invoke('db:validate', rel),
+  revealDatabase: (rel: string): Promise<string> => ipcRenderer.invoke('db:reveal', rel),
+  listRowTemplates: (rel: string): Promise<string[]> => ipcRenderer.invoke('db:templates', rel),
+  saveRowTemplate: (rel: string, name: string, fromRow?: string): Promise<string[]> => ipcRenderer.invoke('db:saveTemplate', rel, name, fromRow),
+  deleteRowTemplate: (rel: string, name: string): Promise<string[]> => ipcRenderer.invoke('db:deleteTemplate', rel, name),
+  exportCsv: (rel: string): Promise<{ file: string; rows: number } | null> => ipcRenderer.invoke('db:exportCsv', rel),
+  importCsv: (rel?: string, name?: string): Promise<{ path: string; rows: number; skipped: string[] } | null> => ipcRenderer.invoke('db:importCsv', rel, name),
   updateCell: (rel: string, id: string, col: string, v: unknown): Promise<void> => ipcRenderer.invoke('db:updateCell', rel, id, col, v),
   deleteRow: (rel: string, id: string): Promise<void> => ipcRenderer.invoke('db:deleteRow', rel, id),
   search: (q: string): Promise<SearchHit[]> => ipcRenderer.invoke('search:query', q),
+  readKeymap: (): Promise<Keymap> => ipcRenderer.invoke('keymap:read'),
+  writeKeymap: (m: Keymap): Promise<Keymap> => ipcRenderer.invoke('keymap:write', m),
   readConfig: (): Promise<WorkspaceConfig> => ipcRenderer.invoke('config:read'),
   writeConfig: (c: Partial<WorkspaceConfig>): Promise<WorkspaceConfig> => ipcRenderer.invoke('config:write', c),
   exportData: (): Promise<{ dest: string; files: number } | null> => ipcRenderer.invoke('data:export'),
   importData: (): Promise<{ folder: string; files: number } | null> => ipcRenderer.invoke('data:import'),
+  whoami: (): Promise<string> => ipcRenderer.invoke('comments:who'),
   listThreads: (page: string): Promise<Thread[]> => ipcRenderer.invoke('comments:list', page),
   addThread: (page: string, anchor: string, text: string): Promise<Thread[]> => ipcRenderer.invoke('comments:add', page, anchor, text),
   replyThread: (page: string, id: string, text: string): Promise<Thread[]> => ipcRenderer.invoke('comments:reply', page, id, text),
   resolveThread: (page: string, id: string, r: boolean): Promise<Thread[]> => ipcRenderer.invoke('comments:resolve', page, id, r),
   recentWorkspaces: (): Promise<string[]> => ipcRenderer.invoke('workspace:recent'),
   openWorkspace: (ws: string): Promise<string> => ipcRenderer.invoke('workspace:open', ws),
+  revealWorkspace: (): Promise<string> => ipcRenderer.invoke('workspace:reveal'),
+  workspaceLocations: (): Promise<{ path: string; inOneDrive: boolean }[]> => ipcRenderer.invoke('workspace:locations'),
+  removeWorkspace: (ws: string): Promise<void> => ipcRenderer.invoke('workspace:remove', ws),
+  oneDriveFolders: (): Promise<string[]> => ipcRenderer.invoke('workspace:oneDriveFolders'),
+  createWorkspace: (parent: string, name: string): Promise<string> => ipcRenderer.invoke('workspace:create', parent, name),
+  moveWorkspace: (parent?: string): Promise<string | null> => ipcRenderer.invoke('workspace:move', parent),
   reveal: (rel: string): Promise<void> => ipcRenderer.invoke('shell:reveal', rel),
   deletePage: (rel: string): Promise<void> => ipcRenderer.invoke('pages:delete', rel),
   listTrash: (): Promise<TrashEntry[]> => ipcRenderer.invoke('trash:list'),
@@ -51,6 +73,11 @@ const api = {
   readVersion: (rel: string, id: string): Promise<string> => ipcRenderer.invoke('history:read', rel, id),
   restoreVersion: (rel: string, id: string): Promise<void> => ipcRenderer.invoke('history:restore', rel, id),
   oneDrive: (): Promise<OneDriveInfo> => ipcRenderer.invoke('sync:onedrive'),
+  onSyncEvent: (cb: (e: SyncEvent) => void): (() => void) => {
+    const h = (_e: unknown, ev: SyncEvent) => cb(ev)
+    ipcRenderer.on('sync:event', h)
+    return () => { ipcRenderer.removeListener('sync:event', h) }
+  },
   syncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:status'),
   createPage: (rel: string): Promise<void> => ipcRenderer.invoke('pages:create', rel)
 }

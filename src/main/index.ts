@@ -1,5 +1,6 @@
 import { createHash } from 'crypto'
-import { mkdirSync } from 'fs'
+import { mkdirSync, existsSync } from 'fs'
+import { readKeymap, writeKeymap } from './keymapStore'
 import { readConfig, writeConfig, exportWorkspace, importFolder, type WorkspaceConfig } from './config'
 import { userInfo } from 'os'
 import { listThreads, addThread, reply, setResolved } from './comments'
@@ -9,14 +10,18 @@ import { pathToFileURL } from 'url'
 import { extname } from 'path'
 import { snapshotBefore, listVersions, readVersion, restoreVersion } from './history'
 import { syncStatus, oneDriveInfo } from './syncstatus'
+import { startSyncWatch, type SyncWatch } from './syncwatch'
 import { saveAttachment, allPages, backlinks, isImage } from './attachments'
-import { addRecent, loadRecent, existingOnly } from './recent'
-import { moveToTrash, listTrash, restore, purge } from './trash'
+import { addRecent, loadRecent, existingOnly, removeRecent } from './recent'
+import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
+import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
 import { journalPath } from './journal'
 import { safeJoin } from './workspace'
 import { join } from 'path'
+import { promises as fsp } from 'fs'
 import { listPages, readPage, writePage, createPage, readRaw } from './workspace'
-import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, updateSchema, type Schema, type Column } from './databases'
+import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, updateSchema, updateSettings, renameColumnKey, deleteDatabase, type Schema, type Column } from './databases'
+import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTemplates, saveRowTemplate, deleteRowTemplate } from './dbtools'
 import { listConflicts, resolveConflict, type Conflict, type Resolution } from './conflicts'
 
 // Pasted/attached images are shown through this scheme (the page itself cannot load file:// URLs).
@@ -24,13 +29,30 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'notidian-asset', privileges: { 
 
 let root: string | null = null
 let index: SearchIndex | null = null
+let win: BrowserWindow | null = null
+let watch: SyncWatch | null = null
+const ownWrite = <T>(rel: string, write: () => Promise<T>): Promise<T> => (watch ? watch.ownWrite(rel, write) : write())
 const dataDir = () => join(process.env['LOCALAPPDATA'] ?? app.getPath('userData'), 'notidian')
 const recentFile = () => join(dataDir(), 'recent.json')
+
+/** Follow the workspace folder and tell the window when OneDrive changes something. */
+function watchRoot(): void {
+  watch?.stop()
+  watch = null
+  if (!root) return
+  void purgeExpired(root).catch(() => 0) // trash older than 30 days
+  watch = startSyncWatch(root, {
+    indexDir: join(dataDir(), 'index'),
+    pollMs: 60_000,
+    onEvent: (e) => win?.webContents.send('sync:event', e)
+  })
+}
 
 async function useWorkspace(ws: string): Promise<void> {
   root = ws
   index?.close()
   index = openIndex(ws)
+  watchRoot()
   await addRecent(recentFile(), ws)
 }
 
@@ -47,21 +69,25 @@ const need = (): string => {
 }
 
 function createWindow(): void {
-  const win = new BrowserWindow({
+  win = new BrowserWindow({
+    ...(existsSync(join(__dirname, '../../build/icon.png')) ? { icon: join(__dirname, '../../build/icon.png') } : {}),
+    title: 'Notidian',
     width: 1280,
     height: 820,
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false }
   })
   // never let a link replace the app: external links open in the browser, everything else is blocked
-  win.webContents.on('will-navigate', (e, url) => {
-    if (url !== win.webContents.getURL()) e.preventDefault()
+  const w = win
+  w.on('closed', () => { win = null })
+  w.webContents.on('will-navigate', (e, url) => {
+    if (url !== w.webContents.getURL()) e.preventDefault()
   })
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  w.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
-  if (process.env['ELECTRON_RENDERER_URL']) win.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  else win.loadFile(join(__dirname, '../renderer/index.html'))
+  if (process.env['ELECTRON_RENDERER_URL']) w.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  else w.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
 app.whenReady().then(async () => {
@@ -70,12 +96,14 @@ app.whenReady().then(async () => {
   if (preset) {
     root = preset
     index = openIndex(root)
+    watchRoot()
   } else {
     // reopen the last workspace if it still exists
     const last = (await existingOnly(await loadRecent(recentFile())))[0]
     if (last) {
       root = last
       index = openIndex(last)
+      watchRoot()
     }
   }
   protocol.handle('notidian-asset', (req) => {
@@ -106,8 +134,29 @@ app.whenReady().then(async () => {
     await useWorkspace(ws)
     return ws
   })
+  ipcMain.handle('workspace:reveal', () => shell.openPath(need()))
+  ipcMain.handle('workspace:locations', async () => (await existingOnly(await loadRecent(recentFile()))).map((p) => ({ path: p, inOneDrive: oneDriveInfo(p).inOneDrive })))
+  ipcMain.handle('workspace:remove', async (_e, ws: string) => { await removeRecent(recentFile(), ws) })
+  ipcMain.handle('workspace:oneDriveFolders', () => oneDriveFolders())
+  ipcMain.handle('workspace:create', async (_e, parent: string, name: string) => {
+    if (!oneDriveFolders().some((d) => d.toLowerCase() === parent.toLowerCase())) throw new Error('Chỉ tạo workspace mới trong thư mục OneDrive đã phát hiện')
+    const ws = await createWorkspace(parent, name)
+    await useWorkspace(ws)
+    return ws
+  })
+  ipcMain.handle('workspace:move', async (_e, parent?: string) => {
+    let to = parent
+    if (!to) {
+      const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: 'Chọn thư mục đích cho workspace' })
+      if (r.canceled || !r.filePaths[0]) return null
+      to = r.filePaths[0]
+    }
+    const ws = await copyWorkspace(need(), to)
+    await useWorkspace(ws)
+    return ws
+  })
   ipcMain.handle('shell:reveal', (_e, rel: string) => shell.showItemInFolder(safeJoin(need(), rel)))
-  ipcMain.handle('pages:delete', (_e, rel: string) => moveToTrash(need(), rel))
+  ipcMain.handle('pages:delete', (_e, rel: string) => ownWrite(rel, () => moveToTrash(need(), rel)))
   ipcMain.handle('trash:list', () => listTrash(need()))
   ipcMain.handle('trash:restore', (_e, id: string) => restore(need(), id))
   ipcMain.handle('trash:purge', (_e, id: string) => purge(need(), id))
@@ -130,14 +179,14 @@ app.whenReady().then(async () => {
   ipcMain.handle('pages:read', (_e, rel: string) => readPage(need(), rel))
   ipcMain.handle('pages:write', async (_e, rel: string, data: Record<string, unknown>, body: string) => {
     await snapshotBefore(need(), rel).catch(() => false) // history must never block saving
-    await writePage(need(), rel, data, body)
+    await ownWrite(rel, () => writePage(need(), rel, data, body))
   })
   ipcMain.handle('history:list', (_e, rel: string) => listVersions(need(), rel))
   ipcMain.handle('history:read', (_e, rel: string, id: string) => readVersion(need(), rel, id))
-  ipcMain.handle('history:restore', (_e, rel: string, id: string) => restoreVersion(need(), rel, id))
+  ipcMain.handle('history:restore', (_e, rel: string, id: string) => ownWrite(rel, () => restoreVersion(need(), rel, id)))
   ipcMain.handle('sync:onedrive', () => oneDriveInfo(need()))
   ipcMain.handle('sync:status', () => syncStatus(need(), join(dataDir(), 'index')))
-  ipcMain.handle('pages:create', (_e, rel: string) => createPage(need(), rel))
+  ipcMain.handle('pages:create', (_e, rel: string) => ownWrite(rel, () => createPage(need(), rel)))
   ipcMain.handle('pages:readRaw', (_e, rel: string) => readRaw(need(), rel))
   ipcMain.handle('conflicts:list', () => listConflicts(need()))
   ipcMain.handle('conflicts:resolve', (_e, c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged))
@@ -145,7 +194,30 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:create', (_e, schema: Schema) => createDatabase(need(), schema))
   ipcMain.handle('db:read', (_e, rel: string) => readDatabase(need(), rel))
   ipcMain.handle('db:updateSchema', (_e, rel: string, cols: Column[]) => updateSchema(need(), rel, cols))
-  ipcMain.handle('db:addRow', (_e, rel: string) => addRow(need(), rel))
+  ipcMain.handle('db:addRow', (_e, rel: string, template?: string, extra?: Record<string, unknown>) => addRow(need(), rel, template, extra ?? {}))
+  ipcMain.handle('db:settings', (_e, rel: string, patch: Parameters<typeof updateSettings>[2]) => updateSettings(need(), rel, patch))
+  ipcMain.handle('db:renameKey', (_e, rel: string, from: string, to: string) => renameColumnKey(need(), rel, from, to))
+  ipcMain.handle('db:delete', (_e, rel: string) => deleteDatabase(need(), rel))
+  ipcMain.handle('db:validate', async (_e, rel: string) => validateRows(await readDatabase(need(), rel)))
+  ipcMain.handle('db:reveal', (_e, rel: string) => shell.openPath(safeJoin(need(), rel)))
+  ipcMain.handle('db:templates', (_e, rel: string) => listRowTemplates(need(), rel))
+  ipcMain.handle('db:saveTemplate', (_e, rel: string, name: string, fromRow?: string) => saveRowTemplate(need(), rel, name, fromRow))
+  ipcMain.handle('db:deleteTemplate', (_e, rel: string, name: string) => deleteRowTemplate(need(), rel, name))
+  ipcMain.handle('db:exportCsv', async (_e, rel: string) => {
+    const db = await readDatabase(need(), rel)
+    const r = await dialog.showSaveDialog({ title: 'Xuất CSV', defaultPath: `${db.schema.name}.csv`, filters: [{ name: 'CSV', extensions: ['csv'] }] })
+    if (r.canceled || !r.filePath) return null
+    await fsp.writeFile(r.filePath, toCsv(db), 'utf8')
+    return { file: r.filePath, rows: db.rows.length }
+  })
+  ipcMain.handle('db:importCsv', async (_e, rel?: string, name?: string) => {
+    const r = await dialog.showOpenDialog({ title: 'Chọn tệp CSV', properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv'] }] })
+    if (r.canceled || !r.filePaths[0]) return null
+    const text = await fsp.readFile(r.filePaths[0], 'utf8')
+    if (rel) return { path: rel, ...(await importCsvRows(need(), rel, text)) }
+    const made = await createDatabaseFromCsv(need(), name?.trim() || 'Nhập CSV', text)
+    return { path: made.path, rows: made.rows, skipped: [] as string[] }
+  })
   ipcMain.handle('db:updateCell', (_e, rel: string, id: string, col: string, v: unknown) => updateCell(need(), rel, id, col, v))
   ipcMain.handle('db:deleteRow', (_e, rel: string, id: string) => deleteRow(need(), rel, id))
   ipcMain.handle('search:query', async (_e, q: string) => {
@@ -153,6 +225,8 @@ app.whenReady().then(async () => {
     await index.reindex(need())
     return index.search(q)
   })
+  ipcMain.handle('keymap:read', () => readKeymap(need()))
+  ipcMain.handle('keymap:write', (_e, m: unknown) => writeKeymap(need(), m))
   ipcMain.handle('config:read', () => readConfig(need()))
   ipcMain.handle('config:write', (_e, c: Partial<WorkspaceConfig>) => writeConfig(need(), c))
   ipcMain.handle('data:export', async () => {
@@ -166,6 +240,7 @@ app.whenReady().then(async () => {
     return importFolder(need(), r.filePaths[0])
   })
   const who = () => userInfo().username
+  ipcMain.handle('comments:who', () => who())
   ipcMain.handle('comments:list', (_e, page: string) => listThreads(need(), page))
   ipcMain.handle('comments:add', (_e, page: string, anchor: string, text: string) => addThread(need(), page, anchor, text, who()))
   ipcMain.handle('comments:reply', (_e, page: string, id: string, text: string) => reply(need(), page, id, text, who()))
@@ -174,6 +249,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
+  watch?.stop()
   index?.close()
   app.quit()
 })

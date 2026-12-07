@@ -12,6 +12,11 @@ import { ConflictPanel, type Conflict } from './ConflictPanel'
 import { NewDatabase } from './NewDatabase'
 import { TrashView } from './TrashView'
 import { CommentsPanel } from './CommentsPanel'
+import type { Thread } from '../../main/comments'
+import { Onboarding, type Location } from './Onboarding'
+import { Logo } from './Logo'
+import { describeSync, type Notice } from './syncNotice'
+import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
 interface PageNode { name: string; path: string; isDir: boolean; children?: PageNode[] }
 interface Page { path: string; data: Record<string, unknown>; body: string }
@@ -37,11 +42,18 @@ function Tree({ nodes, active, onOpen }: { nodes: PageNode[]; active: string | n
   )
 }
 
-type View = 'page' | 'db' | 'settings' | 'conflicts' | 'trash' | 'newdb'
+const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+
+type View = 'page' | 'db' | 'settings' | 'conflicts' | 'trash' | 'newdb' | 'onboarding'
 
 export function App() {
   const [root, setRoot] = useState<string | null>(null)
   const [recent, setRecent] = useState<string[]>([])
+  const [places, setPlaces] = useState<Location[]>([])
+  const [oneDrives, setOneDrives] = useState<string[]>([])
+  const [onboardMode, setOnboardMode] = useState<'add' | 'move'>('add')
+  const [settingsTab, setSettingsTab] = useState<'appearance' | 'sync' | undefined>(undefined)
+  const [settingsVisit, setSettingsVisit] = useState(0) // remounts Settings so a requested tab applies
   const [switcher, setSwitcher] = useState(false)
   const [tree, setTree] = useState<PageNode[]>([])
   const [page, setPage] = useState<Page | null>(null)
@@ -55,11 +67,22 @@ export function App() {
   const [outline, setOutline] = useState<OutlineItem[]>([])
   const [tiptap, setTiptap] = useState<TipTapEditor | null>(null)
   const [linkStyle, setLinkStyle] = useState<'wiki' | 'markdown'>('wiki')
+  const [newDbFor, setNewDbFor] = useState<((dbPath: string, name: string) => void) | null>(null)
   const [picker, setPicker] = useState<((path: string) => void) | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const [inOneDrive, setInOneDrive] = useState<boolean | null>(null)
   const [searching, setSearching] = useState(false)
   const [openDb, setOpenDb] = useState<string | null>(null)
+  const [threads, setThreads] = useState<Thread[]>([])
+  const [me, setMe] = useState('')
+  const [focusThread, setFocusThread] = useState<string | null>(null)
+  const [compose, setCompose] = useState(0)
+  const [showComments, setShowComments] = useState(() => localStorage.getItem('showComments') !== '0')
+  const [keymap, setKeymap] = useState<Keymap>(DEFAULT_KEYMAP)
+  const [notices, setNotices] = useState<(Notice & { id: number })[]>([])
+  const noticeId = useRef(0)
+  const pageRef = useRef<Page | null>(null)
+  pageRef.current = page
   const timer = useRef<number | undefined>(undefined)
   const pending = useRef<{ path: string; data: Record<string, unknown>; md: string } | null>(null)
 
@@ -78,16 +101,23 @@ export function App() {
     if (p) await window.api.writePage(p.path, p.data, p.md)
   }, [])
 
+  const loadPlaces = async () => {
+    setRecent(await window.api.recentWorkspaces())
+    setPlaces(await window.api.workspaceLocations())
+    setOneDrives(await window.api.oneDriveFolders())
+  }
   const enter = async (r: string) => {
     const cfg = await window.api.readConfig()
     setDebounceMs(cfg.saveDebounceMs)
     setLinkStyle(cfg.linkStyle)
+    setKeymap(await window.api.readKeymap())
     setRoot(r)
+    setNotices([])
     setPage(null)
     setOpenDb(null)
     setView('page')
     setSwitcher(false)
-    setRecent(await window.api.recentWorkspaces())
+    await loadPlaces()
     await refresh()
   }
   const choose = async () => {
@@ -117,14 +147,45 @@ export function App() {
     setOpenDb(path)
     setView('db')
   }
+  const addWorkspace = async () => {
+    await flush()
+    setSwitcher(false)
+    setOnboardMode('add')
+    setStatus('')
+    await loadPlaces()
+    setPage(null)
+    setOpenDb(null)
+    setView('onboarding')
+  }
+  const forget = async (ws: string) => {
+    await window.api.removeWorkspace(ws)
+    await loadPlaces()
+  }
+  const moveWorkspace = async (parent?: string) => {
+    try {
+      await flush()
+      const r = await window.api.moveWorkspace(parent)
+      if (r) { await enter(r); setStatus(`Đã sao chép workspace sang ${r}. Bản cũ vẫn còn nguyên.`) }
+    } catch (e) {
+      setStatus((e as Error).message)
+    }
+  }
+  const createWorkspace = async (parent: string, name: string) => {
+    try {
+      await flush()
+      await enter(await window.api.createWorkspace(parent, name))
+    } catch (e) {
+      setStatus((e as Error).message)
+    }
+  }
   const go = async (v: View) => {
     await flush()
     setPage(null)
     setOpenDb(null)
     setView(v)
   }
-  const createDb = async (name: string, columns: Column[]) => {
-    const path = await window.api.createDatabase({ name, columns })
+  const createDb = async (name: string, columns: Column[], display: 'page' | 'inline' = 'page') => {
+    const path = await window.api.createDatabase({ name, columns, display })
     await refresh()
     await openDatabase(path)
   }
@@ -158,6 +219,18 @@ export function App() {
     await refresh()
   }
 
+  /** Load the version another machine wrote; edits typed since the notice must not be saved over it. */
+  const reload = (path: string) => {
+    if (pending.current?.path === path) {
+      if (!window.confirm('Bạn có chỗ chưa lưu. Tải lại sẽ bỏ phần đó và lấy bản từ máy khác. Tiếp tục?')) return
+      window.clearTimeout(timer.current)
+      pending.current = null
+    }
+    setNotices([])
+    setPage(null)
+    void open(path)
+  }
+
   // Autosave after typing stops (atomic write in main process)
   const onChange = useCallback(
     (md: string) => {
@@ -178,15 +251,38 @@ export function App() {
   )
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
+  // OneDrive changes noticed while the app is open: refresh the lists and tell the user
+  useEffect(() => {
+    if (!root) return
+    let queued: number | undefined // a bulk import raises one event per file: refresh once after them
+    const off = window.api.onSyncEvent((e) => {
+      const n = describeSync(e, pageRef.current?.path ?? null, pending.current !== null)
+      window.clearTimeout(queued)
+      queued = window.setTimeout(() => void refresh(), 500)
+      if (!n) return
+      const id = ++noticeId.current
+      setNotices((l) => [...l.slice(-3), { ...n, id }])
+      window.setTimeout(() => setNotices((l) => l.filter((x) => x.id !== id)), n.warn ? 20000 : 8000)
+    })
+    return () => { window.clearTimeout(queued); off() }
+  }, [root, refresh])
+  useEffect(() => { window.api.whoami().then(setMe, () => undefined) }, [])
+  useEffect(() => {
+    setThreads([]); setFocusThread(null)
+    let stale = false // a slow answer for the previous page must not land on this one
+    if (page) window.api.listThreads(page.path).then((t) => { if (!stale) setThreads(t) }, () => undefined)
+    return () => { stale = true }
+  }, [root, page?.path])
 
   useEffect(() => {
     window.api.currentWorkspace().then(async (r) => {
-      setRecent(await window.api.recentWorkspaces())
+      await loadPlaces()
       if (!r) return
       setRoot(r)
       const cfg = await window.api.readConfig()
       setDebounceMs(cfg.saveDebounceMs)
       setLinkStyle(cfg.linkStyle)
+      setKeymap(await window.api.readKeymap())
       await refresh()
     })
   }, [refresh])
@@ -194,28 +290,36 @@ export function App() {
   useEffect(() => {
     applyAppearance(appearance)
     localStorage.setItem('appearance', JSON.stringify(appearance))
+    if (appearance.theme !== 'system' || typeof matchMedia !== 'function') return
+    // "Theo hệ thống": follow the OS when it switches between light and dark
+    const mq = matchMedia('(prefers-color-scheme: dark)')
+    const onChange = () => applyAppearance(appearance)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
   }, [appearance])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key) && places[Number(e.key) - 1]) {
+        e.preventDefault()
+        void switchTo(places[Number(e.key) - 1].path)
+        return
+      }
+      if (keymap.search && eventToKey(e) === keymap.search) {
         e.preventDefault()
         setSearching((s) => !s)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [keymap.search, places])  // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!root)
     return (
-      <div className="empty">
-        <h1>Chọn thư mục workspace</h1>
-        <p>Chọn một thư mục trong OneDrive để lưu ghi chú dạng Markdown.</p>
-        <button onClick={choose}>Chọn thư mục…</button>
-        {recent.map((r) => <button key={r} className="link" onClick={() => switchTo(r)}>{r}</button>)}
-        {status && <p role="alert" className="status">{status}</p>}
-      </div>
+      <>
+        <Onboarding mode="first" recent={places} oneDrive={oneDrives} onChoose={choose} onOpen={switchTo} onCreate={createWorkspace} />
+        {status && <p role="alert" className="status" style={{ textAlign: 'center' }}>{status}</p>}
+      </>
     )
 
   const wsName = root.split(/[\\/]/).filter(Boolean).pop() ?? root
@@ -225,27 +329,34 @@ export function App() {
       <nav className="side" aria-label="Điều hướng workspace">
         <div className="switcher">
           <button className="wsbtn" aria-haspopup="menu" aria-expanded={switcher} onClick={() => setSwitcher(!switcher)}>
-            <span className="logo" aria-hidden="true">{wsName[0]?.toUpperCase()}</span>
+            <span aria-hidden="true"><Logo size={28} /></span>
             <span className="wsname"><strong>{wsName}</strong><span className="ws">{root}</span></span>
             <span aria-hidden="true">⇅</span>
           </button>
           {switcher && (
             <div role="menu" className="menu" aria-label="Chuyển workspace">
-              {recent.map((r) => (
-                <button key={r} role="menuitem" onClick={() => switchTo(r)}>
-                  {r.toLowerCase() === root.toLowerCase() ? '✓ ' : ''}{r}
-                </button>
+              {places.map((r, i) => (
+                <div key={r.path} className="wsrow">
+                  <button role="menuitem" onClick={() => switchTo(r.path)} title={r.path}>
+                    {r.path.toLowerCase() === root.toLowerCase() ? '✓ ' : ''}{r.path}
+                    <span className="status"> · {r.inOneDrive ? 'OneDrive' : 'chỉ trên máy này'}{i < 9 ? ` · Ctrl ${i + 1}` : ''}</span>
+                  </button>
+                  {r.path.toLowerCase() !== root.toLowerCase() && <button role="menuitem" aria-label={`Gỡ ${r.path} khỏi danh sách (không xoá file)`} title="Gỡ khỏi danh sách (không xoá file)" onClick={() => forget(r.path)}>✕</button>}
+                </div>
               ))}
-              <button role="menuitem" onClick={choose}>+ Mở thư mục khác…</button>
+              <button role="menuitem" onClick={addWorkspace}>+ Thêm / mở workspace…</button>
+              <button role="menuitem" onClick={() => { setSwitcher(false); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>Lưu trữ &amp; đồng bộ</button>
+              <button role="menuitem" onClick={() => { setSwitcher(false); void window.api.revealWorkspace() }}>Mở trong Explorer</button>
+              <button role="menuitem" onClick={() => forget(root).then(() => setSwitcher(false))}>Gỡ khỏi danh sách (không xoá file)</button>
             </div>
           )}
         </div>
-        <button onClick={() => setSearching(true)}>Tìm kiếm <span style={{ float: 'right', color: 'var(--muted)' }}>Ctrl K</span></button>
+        <button onClick={() => setSearching(true)}>Tìm kiếm <span style={{ float: 'right', color: 'var(--muted)' }}>{keymap.search ? displayKey(keymap.search, isMac) : ''}</span></button>
         <button onClick={journal}>Nhật ký hôm nay</button>
         <button onClick={newPage}>+ Trang mới</button>
         <button onClick={() => go('newdb')}>+ Database mới</button>
         {conflicts.length > 0 && (
-          <button onClick={() => go('conflicts')} style={{ background: '#FDF0E1', color: '#8A4A0B' }}>
+          <button className="warnbtn" onClick={() => go('conflicts')}>
             ⚠ {conflicts.length} xung đột cần xử lý
           </button>
         )}
@@ -262,35 +373,52 @@ export function App() {
             <div className="syncline" role="status">{inOneDrive ? '✓ Trong thư mục OneDrive' : '⚠ Không nằm trong OneDrive'}</div>
           )}
           <button onClick={() => go('trash')}>Thùng rác</button>
-          <button onClick={() => go('settings')}>Cài đặt</button>
+          <button onClick={() => { setSettingsTab(undefined); void go('settings') }}>Cài đặt</button>
         </div>
       </nav>
       <main className="main">
         {view === 'settings' ? (
-          <Settings appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
+          <Settings key={settingsVisit} initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
+        ) : view === 'onboarding' ? (
+          <>
+          {status && <p role="alert" className="status">{status}</p>}
+          <Onboarding
+            mode={onboardMode}
+            recent={places}
+            oneDrive={oneDrives}
+            current={root}
+            onChoose={() => (onboardMode === 'move' ? void moveWorkspace() : void choose())}
+            onOpen={switchTo}
+            onCreate={(parent, name) => (onboardMode === 'move' ? void moveWorkspace(parent) : void createWorkspace(parent, name))}
+            onCancel={() => setView('page')}
+          />
+          </>
         ) : view === 'conflicts' ? (
           <ConflictPanel conflicts={conflicts} onDone={refresh} />
         ) : view === 'newdb' ? (
-          <NewDatabase onCreate={createDb} onCancel={() => setView('page')} />
+          <NewDatabase onCreate={createDb} onCancel={() => setView('page')} onImported={async (p) => { await refresh(); await openDatabase(p) }} />
         ) : view === 'trash' ? (
           <TrashView onChanged={refresh} />
         ) : view === 'db' && openDb ? (
-          <DatabaseView key={openDb} path={openDb} />
+          <DatabaseView key={openDb} path={openDb} onDeleted={() => { setOpenDb(null); setView('page'); void refresh() }} />
         ) : page ? (
           <div className="pagewrap">
             <div className="doc">
               <div className="pagebar">
                 <span className="status" role="status">{status}</span>
+                <button aria-pressed={showComments} onClick={() => { const v = !showComments; setShowComments(v); localStorage.setItem('showComments', v ? '1' : '0') }}>
+                  Bình luận ({threads.filter((t) => !t.resolved).length} mở · {threads.filter((t) => t.resolved).length} xong)
+                </button>
                 <button onClick={() => setShowHistory(true)}>Lịch sử phiên bản</button>
                 <button onClick={() => window.api.reveal(page.path)}>Mở trong Explorer</button>
                 <button onClick={deletePage}>Xoá trang</button>
               </div>
-              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
+              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             <div className="rightcol">
               <TocPanel items={outline} onJump={(pos) => tiptap?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()} />
               <BacklinksPanel key={'b' + page.path} page={page.path} onOpen={open} />
-              <CommentsPanel key={page.path} page={page.path} selection={selection} />
+              {showComments && <CommentsPanel key={page.path} page={page.path} selection={selection} threads={threads} onThreads={(t) => { if (pageRef.current?.path === page.path) setThreads(t) }} me={me} focusId={focusThread} composeSignal={compose} />}
             </div>
           </div>
         ) : (
@@ -310,6 +438,33 @@ export function App() {
           }}
         />
       )}
+      {newDbFor && (
+        <div className="overlay" role="dialog" aria-modal="true" aria-label="Tạo database">
+          <div className="history">
+            <NewDatabase
+              onCancel={() => setNewDbFor(null)}
+              onImported={async (path) => { newDbFor(path, path.split('/').pop() ?? path); setNewDbFor(null); await refresh() }}
+              onCreate={async (name, cols, display) => {
+                const path = await window.api.createDatabase({ name, columns: cols, display })
+                newDbFor(path, name)
+                setNewDbFor(null)
+                await refresh()
+              }}
+            />
+          </div>
+        </div>
+      )}
+      <div className="toasts" role="status" aria-live="polite">
+        {notices.map((n) => (
+          <div key={n.id} className={'toast' + (n.warn ? ' warn' : '')}>
+            <span>{n.text}</span>
+            {n.action === 'conflicts' && <button onClick={() => { setNotices([]); void go('conflicts') }}>Xem</button>}
+            {n.action === 'settings' && <button onClick={() => { setNotices([]); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>Mở cài đặt</button>}
+            {n.action === 'reload' && <button onClick={() => reload(n.path!)}>Tải lại</button>}
+            <button aria-label="Đóng thông báo" onClick={() => setNotices((l) => l.filter((x) => x.id !== n.id))}>✕</button>
+          </div>
+        ))}
+      </div>
       {searching && (
         <SearchBox
           onClose={() => { setSearching(false); setPicker(null) }}

@@ -1,17 +1,32 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { Database } from '../../main/databases'
-import { sortRows, filterRows, type Filter, type SortDir } from '../../main/dbquery'
-import { ColumnEditor } from './ColumnEditor'
+import type { Column, Database, DbView } from '../../main/databases'
+import { sortRows, filterRows, searchRows, groupRows, nextSort, isActive, type Filter, type Sort } from '../../main/dbquery'
+import { Icon } from './Icon'
+import { FilterMenu, describeFilter } from './DbFilter'
+import { Kanban, Calendar } from './DbViews'
+import { DatabaseSettings } from './DatabaseSettings'
 
-export function DatabaseView({ path }: { path: string }) {
+const VIEWS: [DbView, string, string][] = [['table', 'Bảng', 'table'], ['kanban', 'Kanban', 'kanban'], ['calendar', 'Lịch', 'calendar']]
+type Menu = null | 'sort' | 'group' | 'cols' | 'new' | `filter:${string}`
+
+export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () => void }) {
   const [db, setDb] = useState<Database | null>(null)
   const [err, setErr] = useState('')
-  const [sortCol, setSortCol] = useState('')
-  const [sortDir, setSortDir] = useState<SortDir>('asc')
+  const [msg, setMsg] = useState('')
+  const [sort, setSort] = useState<Sort | null>(null)
   const [filters, setFilters] = useState<Filter[]>([])
-  const [editing, setEditing] = useState(false)
+  const [q, setQ] = useState('')
+  const [view, setView] = useState<DbView | null>(null)
+  const [groupBy, setGroupBy] = useState('')
+  const [menu, setMenu] = useState<Menu>(null)
+  const [drawer, setDrawer] = useState(false)
+  const [templates, setTemplates] = useState<string[]>([])
 
-  const load = useCallback(async () => setDb(await window.api.readDatabase(path)), [path])
+  const load = useCallback(async () => {
+    const d = await window.api.readDatabase(path)
+    setDb(d)
+    setTemplates(await window.api.listRowTemplates(path))
+  }, [path])
   useEffect(() => { load().catch((e) => setErr((e as Error).message)) }, [load])
 
   const run = async (fn: () => Promise<unknown>) => {
@@ -19,108 +34,198 @@ export function DatabaseView({ path }: { path: string }) {
   }
 
   const columns = db?.schema.columns ?? []
+  const visible = columns.filter((c) => !c.hidden)
+  const current: DbView = view ?? db?.schema.defaultView ?? 'table'
+  const selectCols = columns.filter((c) => c.type === 'select')
+  const dateCols = columns.filter((c) => c.type === 'date')
+  // a column can be removed or have its key renamed while a filter on it is set: ignore that filter
+  const activeFilters = filters.filter((x) => isActive(x) && columns.some((c) => c.id === x.column))
+
   const rows = useMemo(() => {
     if (!db) return []
-    const filtered = filterRows(db.rows, columns, filters)
-    return sortRows(filtered, columns.find((c) => c.id === sortCol), sortDir)
-  }, [db, columns, filters, sortCol, sortDir])
+    const found = filterRows(searchRows(db.rows, columns, q), columns, filters)
+    return sortRows(found, columns.find((c) => c.id === sort?.column), sort?.dir ?? 'asc')
+  }, [db, columns, filters, q, sort])
 
   if (!db) return <div className="doc status">{err || 'Đang tải…'}</div>
 
-  const setFilter = (column: string, value: string) =>
-    setFilters([...filters.filter((f) => f.column !== column), { column, value }])
-  const filterValue = (id: string) => filters.find((f) => f.column === id)?.value ?? ''
+  const setFilter = (f: Filter) => setFilters([...filters.filter((x) => x.column !== f.column), f])
+  const colName = (id: string) => columns.find((c) => c.id === id)?.name ?? id
+  const total = db.rows.length
+  const hasQuery = !!q || activeFilters.length > 0
+  const pick = (m: Menu) => setMenu(menu === m ? null : m)
+  const addRow = (tpl?: string, extra?: Record<string, unknown>) => run(() => window.api.addRow(path, tpl, extra))
+
+  const cell = (c: Column, r: Database['rows'][number]) => {
+    const v = r.values[c.id]
+    const label = `${c.name} – ${r.id}`
+    const save = (val: unknown) => run(() => window.api.updateCell(path, r.id, c.id, val))
+    if (c.type === 'checkbox') return <input type="checkbox" aria-label={label} checked={Boolean(v)} onChange={(e) => save(e.target.checked)} />
+    if (c.type === 'select') {
+      return (
+        <select aria-label={label} value={String(v ?? '')} onChange={(e) => save(e.target.value)}>
+          <option value="" />
+          {c.options?.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+      )
+    }
+    return (
+      <input
+        aria-label={label}
+        type={c.type === 'number' ? 'number' : c.type === 'date' ? 'date' : 'text'}
+        defaultValue={String(v ?? '')}
+        key={String(v ?? '')}
+        onBlur={(e) => { if (e.target.value !== String(v ?? '')) save(e.target.value) }}
+      />
+    )
+  }
+
+  const body = (list: typeof rows) => list.map((r) => (
+    <tr key={r.id}>
+      {visible.map((c) => <td key={c.id}>{cell(c, r)}</td>)}
+      <td><button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={`Xoá dòng ${r.id}`}>Xoá</button></td>
+    </tr>
+  ))
+
+  const groupCol = columns.find((c) => c.id === groupBy)
+  const table = (
+    <table>
+      <thead>
+        <tr>
+          {visible.map((c) => {
+            const dir = sort?.column === c.id ? sort.dir : null
+            const filtered = activeFilters.some((f) => f.column === c.id)
+            return (
+              <th key={c.id} scope="col" aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
+                <span className="thwrap">
+                  <button className="thbtn" onClick={() => setSort(nextSort(sort, c.id))} title="Bấm để sắp xếp: tăng, giảm, bỏ">
+                    {c.name}{dir && <Icon name={dir === 'asc' ? 'up' : 'down'} size={12} />}
+                  </button>
+                  <button className={'fbtn' + (filtered ? ' on' : '')} aria-label={`Lọc ${c.name}`} aria-expanded={menu === `filter:${c.id}`} onClick={() => pick(`filter:${c.id}`)}>
+                    <Icon name="filter" size={12} />
+                  </button>
+                </span>
+                {menu === `filter:${c.id}` && <FilterMenu col={c} rows={db.rows} filter={filters.find((f) => f.column === c.id)} onChange={setFilter} onClose={() => setMenu(null)} />}
+              </th>
+            )
+          })}
+          <th scope="col"><span className="sr">Thao tác</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {groupCol
+          ? groupRows(rows, groupCol).flatMap((g) => [
+              <tr key={`g-${g.key}`} className="grouprow"><th colSpan={visible.length + 1} scope="colgroup">{g.label} <span className="status">{g.rows.length}</span></th></tr>,
+              ...body(g.rows)
+            ])
+          : body(rows)}
+      </tbody>
+    </table>
+  )
+
+  const empty = rows.length === 0 && (
+    <p className="status emptystate">
+      {hasQuery ? 'Không có dòng nào khớp bộ lọc.' : 'Chưa có dòng nào.'}{' '}
+      {hasQuery ? <button onClick={() => { setFilters([]); setQ('') }}>Xoá tất cả</button> : <button onClick={() => addRow()}>+ Dòng mới</button>}
+    </p>
+  )
 
   return (
     <div className="doc dbview">
       <h1>{db.schema.name}</h1>
+      {db.schema.description && <p className="status">{db.schema.description}</p>}
 
-      <div className="toolbar">
-        <label>Sắp xếp{' '}
-          <select value={sortCol} onChange={(e) => setSortCol(e.target.value)}>
-            <option value="">Không</option>
-            {columns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </label>
-        <button aria-label="Đổi chiều sắp xếp" disabled={!sortCol} onClick={() => setSortDir(sortDir === 'asc' ? 'desc' : 'asc')}>
-          {sortDir === 'asc' ? '↑ Tăng dần' : '↓ Giảm dần'}
-        </button>
-        <button onClick={() => setEditing(!editing)} aria-expanded={editing}>Cài đặt cột</button>
-        {filters.some((f) => f.value) && <button onClick={() => setFilters([])}>Bỏ lọc</button>}
+      <div className="toolbar" role="toolbar" aria-label="Công cụ database">
+        <div role="tablist" aria-label="Kiểu xem" className="viewtabs">
+          {VIEWS.map(([id, label, icon]) => (
+            <button key={id} role="tab" aria-selected={current === id} className={current === id ? 'on' : ''} onClick={() => setView(id)}><Icon name={icon} /> {label}</button>
+          ))}
+        </div>
+        <div className="menuwrap">
+          <button aria-expanded={menu === 'sort'} onClick={() => pick('sort')}><Icon name="sort" /> Sắp xếp{sort ? ' (1)' : ''}</button>
+          {menu === 'sort' && (
+            <div className="popover" role="dialog" aria-label="Sắp xếp">
+              <select aria-label="Sắp xếp theo cột" value={sort?.column ?? ''} onChange={(e) => setSort(e.target.value ? { column: e.target.value, dir: sort?.dir ?? 'asc' } : null)}>
+                <option value="">Không sắp xếp</option>
+                {columns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <button disabled={!sort} onClick={() => sort && setSort({ ...sort, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}>{sort?.dir === 'desc' ? '↓ Giảm dần' : '↑ Tăng dần'}</button>
+            </div>
+          )}
+        </div>
+        {current === 'table' && (
+          <div className="menuwrap">
+            <button aria-expanded={menu === 'group'} onClick={() => pick('group')}><Icon name="group" /> Nhóm{groupBy ? ' (1)' : ''}</button>
+            {menu === 'group' && (
+              <div className="popover" role="dialog" aria-label="Nhóm">
+                <select aria-label="Nhóm theo cột" value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
+                  <option value="">Không nhóm</option>
+                  {selectCols.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
+            )}
+          </div>
+        )}
+        <div className="menuwrap">
+          <button aria-expanded={menu === 'cols'} onClick={() => pick('cols')}><Icon name="columns" /> Cột</button>
+          {menu === 'cols' && (
+            <div className="popover" role="dialog" aria-label="Hiện / ẩn cột">
+              {columns.map((c) => (
+                <label key={c.id}>
+                  <input type="checkbox" checked={!c.hidden} disabled={!c.hidden && visible.length === 1} onChange={() => run(() => window.api.updateSchema(path, columns.map((x) => (x.id === c.id ? { ...x, hidden: !x.hidden || undefined } : x))))} />
+                  <span>{c.name}</span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+        <label className="searchfield"><Icon name="search" /><input aria-label="Tìm trong database" placeholder="Tìm…" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <button onClick={() => run(async () => { const r = await window.api.exportCsv(path); if (r) setMsg(`Đã xuất ${r.rows} dòng ra ${r.file}`) })}><Icon name="download" /> Xuất CSV</button>
+        <button onClick={() => void window.api.revealDatabase(path)}><Icon name="folder" /> Mở thư mục</button>
+        <div className="menuwrap">
+          <button className="primary" aria-expanded={menu === 'new'} onClick={() => pick('new')}><Icon name="plus" /> Mới <Icon name="chevron" size={12} /></button>
+          {menu === 'new' && (
+            <div className="popover" role="menu" aria-label="Tạo dòng mới">
+              <button role="menuitem" onClick={() => { setMenu(null); void addRow('') }}>Dòng trống</button>
+              {templates.map((t) => <button key={t} role="menuitem" onClick={() => { setMenu(null); void addRow(t) }}>Từ mẫu “{t}”{t === db.schema.defaultTemplate ? ' (mặc định)' : ''}</button>)}
+              <button role="menuitem" onClick={() => { setMenu(null); void run(async () => { const r = await window.api.importCsv(path); if (r) setMsg(`Đã nhập ${r.rows} dòng${r.skipped.length ? `; bỏ qua cột không khớp: ${r.skipped.join(', ')}` : ''}`) }) }}>Nhập từ CSV…</button>
+            </div>
+          )}
+        </div>
+        <button aria-expanded={drawer} aria-label="Cài đặt database" onClick={() => setDrawer(!drawer)}><Icon name="settings" /></button>
       </div>
 
-      {editing && (
-        <ColumnEditor
-          initial={columns}
-          saveLabel="Lưu cột"
-          onCancel={() => setEditing(false)}
-          onSave={(cols) => run(async () => { await window.api.updateSchema(path, cols); setEditing(false) })}
-        />
+      {(sort || activeFilters.length > 0 || groupBy) && (
+        <div className="chips" aria-label="Đang áp dụng">
+          {sort && <span className="chip">Sắp xếp: {colName(sort.column)} {sort.dir === 'asc' ? '↑' : '↓'} <button aria-label="Bỏ sắp xếp" onClick={() => setSort(null)}><Icon name="x" size={10} /></button></span>}
+          {activeFilters.map((f) => (
+            <span key={f.column} className="chip">{describeFilter(columns.find((c) => c.id === f.column)!, f)} <button aria-label={`Bỏ lọc ${colName(f.column)}`} onClick={() => setFilters(filters.filter((x) => x.column !== f.column))}><Icon name="x" size={10} /></button></span>
+          ))}
+          {groupBy && <span className="chip">Nhóm: {colName(groupBy)} <button aria-label="Bỏ nhóm" onClick={() => setGroupBy('')}><Icon name="x" size={10} /></button></span>}
+          <button className="link" onClick={() => { setSort(null); setFilters([]); setGroupBy('') }}>Xoá tất cả</button>
+        </div>
       )}
 
-      <table>
-        <thead>
-          <tr>
-            {columns.map((c) => <th key={c.id} scope="col">{c.name}</th>)}
-            <th scope="col"><span className="sr">Thao tác</span></th>
-          </tr>
-          <tr className="filters">
-            {columns.map((c) => (
-              <td key={c.id}>
-                {c.type === 'checkbox' ? (
-                  <select aria-label={`Lọc ${c.name}`} value={filterValue(c.id)} onChange={(e) => setFilter(c.id, e.target.value)}>
-                    <option value="">Tất cả</option><option value="true">Đã chọn</option><option value="false">Chưa chọn</option>
-                  </select>
-                ) : c.type === 'select' ? (
-                  <select aria-label={`Lọc ${c.name}`} value={filterValue(c.id)} onChange={(e) => setFilter(c.id, e.target.value)}>
-                    <option value="">Tất cả</option>
-                    {c.options?.map((o) => <option key={o} value={o}>{o}</option>)}
-                  </select>
-                ) : (
-                  <input aria-label={`Lọc ${c.name}`} placeholder="Lọc…" type={c.type === 'number' ? 'number' : c.type === 'date' ? 'date' : 'text'} value={filterValue(c.id)} onChange={(e) => setFilter(c.id, e.target.value)} />
-                )}
-              </td>
-            ))}
-            <td />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.id}>
-              {columns.map((c) => {
-                const v = r.values[c.id]
-                const label = `${c.name} – ${r.id}`
-                const save = (val: unknown) => run(() => window.api.updateCell(path, r.id, c.id, val))
-                return (
-                  <td key={c.id}>
-                    {c.type === 'checkbox' ? (
-                      <input type="checkbox" aria-label={label} checked={Boolean(v)} onChange={(e) => save(e.target.checked)} />
-                    ) : c.type === 'select' ? (
-                      <select aria-label={label} value={String(v ?? '')} onChange={(e) => save(e.target.value)}>
-                        <option value="" />
-                        {c.options?.map((o) => <option key={o} value={o}>{o}</option>)}
-                      </select>
-                    ) : (
-                      <input
-                        aria-label={label}
-                        type={c.type === 'number' ? 'number' : c.type === 'date' ? 'date' : 'text'}
-                        defaultValue={String(v ?? '')}
-                        onBlur={(e) => { if (e.target.value !== String(v ?? '')) save(e.target.value) }}
-                      />
-                    )}
-                  </td>
-                )
-              })}
-              <td><button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={`Xoá dòng ${r.id}`}>Xoá</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <button onClick={() => run(() => window.api.addRow(path))}>+ Dòng mới</button>
-      <p className="status">
-        {rows.length === db.rows.length ? `${db.rows.length} dòng` : `${rows.length} / ${db.rows.length} dòng`} · mỗi dòng là một file .md trong thư mục “{db.path}”
+      {current === 'table' && table}
+      {current === 'kanban' && (selectCols.length
+        ? <Kanban columns={columns} rows={rows} by={selectCols.find((c) => c.id === groupBy) ?? selectCols[0]}
+            onMove={(id, v) => run(() => window.api.updateCell(path, id, (selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id, v))}
+            onAdd={(v) => addRow(undefined, { [(selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id]: v })} />
+        : <p className="status">Kanban cần một cột kiểu “Lựa chọn” (ví dụ Trạng thái). Thêm cột trong Cài đặt database › Thuộc tính.</p>)}
+      {current === 'calendar' && (dateCols.length
+        ? <Calendar columns={columns} rows={rows} by={dateCols[0]} onAdd={(d) => addRow(undefined, { [dateCols[0].id]: d })} />
+        : <p className="status">Lịch cần một cột kiểu “Ngày”. Thêm cột trong Cài đặt database › Thuộc tính.</p>)}
+      {current !== 'calendar' && empty}
+
+      <button onClick={() => addRow()}>+ Dòng mới</button>
+      <p className="status" role="status">
+        {hasQuery || rows.length !== total ? `${rows.length} / ${total} dòng` : `${total} dòng`} · mỗi dòng là một file .md trong thư mục “{db.path}”{msg ? ` · ${msg}` : ''}
       </p>
       {err && <p role="alert" className="status">{err}</p>}
+
+      {drawer && (
+        <DatabaseSettings db={db} path={path} templates={templates} onChanged={() => run(async () => undefined)} onClose={() => setDrawer(false)} onDeleted={onDeleted} />
+      )}
     </div>
   )
 }

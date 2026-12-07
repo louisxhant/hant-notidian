@@ -20,3 +20,34 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  installer:
+    # The NSIS installer can only be built on Windows (electron-builder needs wine elsewhere).
+    # If the repo becomes private, switch to: runs-on: [self-hosted, bitbucket-to-github, windows]
+    # (a Windows runner with that extra label; see docs/runner.md).
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build installer (signed only when the certificate secrets exist)
+        run: npm run dist
+        env:
+          # Empty on pull requests from forks and until the secrets are added: the installer is then
+          # built unsigned. See docs/signing.md.
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Check the installer exists
+        shell: bash
+        run: |
+          ls -l dist
+          test -n "$(ls dist/Notidian-Setup-*.exe)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notidian-installer
+          path: dist/Notidian-Setup-*.exe
+          if-no-files-found: error

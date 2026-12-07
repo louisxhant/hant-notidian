@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest'
 import { Editor as TipTap } from '@tiptap/core'
-import { makeExtensions, outlineOf, toMarkdown } from './Editor'
+import { makeExtensions, outlineOf, toMarkdown, filterCommands, GROUPS, setBlockType, blockTypeOf, addBelow } from './Editor'
+import { foldKey, isClosed } from './blocks'
+import { findAnchors, commentsKey } from './commentMarks'
+import { DEFAULT_KEYMAP, assignKey, type Keymap } from '../../main/keymap'
 import { resolveFromPage } from '../../main/linkpaths'
 
 const md = (e: TipTap) => (e.storage as any).markdown.getMarkdown() as string
@@ -104,5 +107,228 @@ describe('images never corrupt the surrounding markdown', () => {
     const e = make('x')
     e.chain().setImage({ src: 'a(1).png', alt: 'b[2]' }).run()
     expect(md(e)).toContain('![b\\[2\\]](a\\(1\\).png)')
+  })
+})
+
+describe('toggle, callout, formulas and underline', () => {
+  const roundTrip = (s: string) => md(make(s))
+  it('toggle survives a round trip as <details>', () => {
+    const src = '<details>\n<summary>Chi tiết</summary>\n\nnội dung **đậm**\n\n- một\n- hai\n\n</details>'
+    const e = make(src)
+    expect(e.state.doc.firstChild!.type.name).toBe('details')
+    expect(md(e)).toBe(src)
+    expect(roundTrip(md(e))).toBe(src)
+  })
+  it('callout is written as a GitHub alert and read back', () => {
+    const e = make('> [!WARNING]\n> cẩn thận\n\nsau')
+    expect(e.state.doc.firstChild!.type.name).toBe('callout')
+    expect(e.state.doc.firstChild!.attrs.type).toBe('warning')
+    const out = md(e)
+    expect(out).toContain('> [!WARNING]')
+    expect(out).toContain('> cẩn thận')
+    expect(roundTrip(out)).toBe(out)
+  })
+  it('a plain quote stays a quote', () => {
+    const e = make('> chỉ là trích dẫn')
+    expect(e.state.doc.firstChild!.type.name).toBe('blockquote')
+    expect(md(e)).toBe('> chỉ là trích dẫn')
+  })
+  it('block and inline formulas round trip', () => {
+    const src = 'công thức $E=mc^2$ trong dòng\n\n$$\n\\int_0^1 x\\,dx\n$$'
+    const e = make(src)
+    const types: string[] = []
+    e.state.doc.descendants((n) => { types.push(n.type.name) })
+    expect(types).toContain('mathInline')
+    expect(types).toContain('mathBlock')
+    expect(md(e)).toBe(src)
+  })
+  it('money is not a formula', () => {
+    const e = make('giá $5 và $10 thôi')
+    let math = 0
+    e.state.doc.descendants((n) => { if (n.type.name.startsWith('math')) math++ })
+    expect(math).toBe(0)
+    expect(md(e)).toContain('$5 và $10')
+  })
+  it('underline is written as <u> and read back', () => {
+    const e = make('chữ <u>gạch chân</u> đây')
+    expect(e.getHTML()).toContain('<u>gạch chân</u>')
+    expect(md(e)).toBe('chữ <u>gạch chân</u> đây')
+  })
+  it('other raw html is never parsed, it stays text', () => {
+    const e = make('x <img src=x onerror=alert(1)> y')
+    expect(e.getHTML()).not.toContain('<img')
+    expect(md(e)).toContain('&lt;img src=x onerror=alert(1)&gt;') // kept as visible, escaped text
+    expect(md(make(md(e)))).toBe(md(e)) // and stable on the next save
+  })
+  it('toggle and folding state: closing a toggle never changes the markdown', () => {
+    const src = '<details>\n<summary>Mở</summary>\n\nbên trong\n\n</details>'
+    const e = make(src)
+    e.view.dispatch(e.state.tr.setMeta(foldKey, 'd|Mở|0'))
+    expect(isClosed(e, 'd|Mở|0')).toBe(true)
+    expect(md(e).trimEnd()).toBe(src) // (the editor adds an empty paragraph after a last block, hence trimEnd)
+    expect(e.view.dom.querySelector('.is-closed')).not.toBeNull()
+  })
+  it('a closed heading hides the blocks up to the next heading of the same or higher level', () => {
+    const e = make('# A\n\na1\n\n## B\n\nb1\n\n# C\n\nc1')
+    e.view.dispatch(e.state.tr.setMeta(foldKey, 'h1|A|0'))
+    const hidden = [...e.view.dom.querySelectorAll('.folded')].map((n) => n.textContent)
+    expect(hidden).toEqual(['a1', 'B', 'b1'])
+  })
+  it('a closed list item hides only its nested list', () => {
+    const e = make('- cha\n  - con 1\n  - con 2\n- khác')
+    e.view.dispatch(e.state.tr.setMeta(foldKey, 'li|cha|0'))
+    const hidden = e.view.dom.querySelectorAll('.folded')
+    expect(hidden.length).toBe(1)
+    expect(hidden[0].textContent).toContain('con 1')
+    expect(md(e)).toContain('con 2')
+  })
+})
+
+describe('comment anchors', () => {
+  const th = (id: string, anchor: string, resolved = false) => ({ id, anchor, resolved, messages: [] })
+  it('finds the quoted text inside one block and ignores resolved or missing ones', () => {
+    const e = make('# Tiêu đề\n\nluồng dữ liệu chính\n\nđoạn khác')
+    const a = findAnchors(e.state.doc, [th('1', 'dữ liệu'), th('2', 'không có'), th('3', 'khác', true), th('4', '')])
+    expect(a.map((x) => x.id)).toEqual(['1'])
+    expect(e.state.doc.textBetween(a[0].from, a[0].to)).toBe('dữ liệu')
+  })
+  it('shows an anchored thread as a highlight in the page', () => {
+    const e = make('luồng dữ liệu chính')
+    e.view.dispatch(e.state.tr.setMeta(commentsKey, [th('t1', 'dữ liệu')]))
+    const m = e.view.dom.querySelector('.comment')
+    expect(m?.textContent).toBe('dữ liệu')
+    expect(m?.getAttribute('data-thread')).toBe('t1')
+    expect(md(e)).toBe('luồng dữ liệu chính') // highlights never reach the .md
+  })
+  it('anchors inside formatted text still match', () => {
+    const e = make('một **đậm** hai')
+    const a = findAnchors(e.state.doc, [th('1', 'đậm')])
+    expect(e.state.doc.textBetween(a[0].from, a[0].to)).toBe('đậm')
+  })
+})
+
+describe('user keymap', () => {
+  const key = (e: TipTap, k: string, mods: Partial<KeyboardEventInit> = { ctrlKey: true }) => {
+    const ev = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods })
+    return e.view.someProp('handleKeyDown', (f) => f(e.view, ev))
+  }
+  const withMap = (map: Keymap, content = 'chữ') => {
+    const e = track(new TipTap({ extensions: makeExtensions('', undefined, () => map), content }))
+    e.commands.selectAll()
+    return e
+  }
+  it('default keys format the selection', () => {
+    const e = withMap(DEFAULT_KEYMAP)
+    expect(key(e, 'b')).toBe(true)
+    expect(md(e)).toBe('**chữ**')
+    expect(key(e, 'u')).toBe(true)
+    expect(md(e)).toContain('<u>')
+  })
+  it('a rebound key works and the old key stops working', () => {
+    const map = { ...DEFAULT_KEYMAP, bold: 'Mod-Alt-b' }
+    const e = withMap(map)
+    key(e, 'b') // the old Ctrl B
+    expect(md(e)).toBe('chữ')
+    key(e, 'b', { ctrlKey: true, altKey: true })
+    expect(md(e)).toBe('**chữ**')
+  })
+  it('swapped keys trade jobs', () => {
+    const map = assignKey(DEFAULT_KEYMAP, 'bold', 'Mod-i', true)
+    const e = withMap(map)
+    key(e, 'i')
+    expect(md(e)).toBe('**chữ**')
+    key(e, 'b')
+    expect(md(e)).toBe('***chữ***')
+  })
+})
+
+describe('text colour, slash groups and block handles', () => {
+  it('colour round trips as a span and unknown colours are dropped to plain text', () => {
+    const e = make('một <span data-color="red">đỏ</span> hai')
+    expect(e.getHTML()).toContain('data-color="red"')
+    expect(md(e)).toBe('một <span data-color="red">đỏ</span> hai')
+    expect(md(make('x <span data-color="pink">hồng</span> y'))).not.toContain('data-color="pink">hồng</span> y</p>')
+    expect(md(make('lạc </span> chỗ'))).toContain('lạc')
+  })
+  it('colours the selection and takes it off again', () => {
+    const e = make('chữ')
+    e.commands.selectAll()
+    e.chain().setTextColor('blue').run()
+    expect(md(e)).toBe('<span data-color="blue">chữ</span>')
+    e.chain().unsetTextColor().run()
+    expect(md(e)).toBe('chữ')
+  })
+  it('slash commands come grouped in menu order', () => {
+    const all = filterCommands('')
+    const groups = all.map((c) => c.group)
+    expect(groups).toEqual([...groups].sort((a, b) => GROUPS.indexOf(a) - GROUPS.indexOf(b)))
+    expect(new Set(groups)).toEqual(new Set(GROUPS))
+    expect(filterCommands('bang').map((c) => c.label)).toEqual(['Bảng (database)'])
+    expect(filterCommands('cong thuc').length).toBe(2)
+  })
+  it('a quote can be typed with " and a toggle with >-', () => {
+    const typeThenSpace = (text: string) => {
+      const e = make('')
+      e.commands.insertContent({ type: 'text', text })
+      const at = e.state.selection.from
+      e.view.someProp('handleTextInput', (f) => f(e.view, at, at, ' ', () => e.state.tr))
+      return e.state.doc.firstChild!.type.name
+    }
+    expect(typeThenSpace('"')).toBe('blockquote')
+    expect(typeThenSpace('>-')).toBe('details')
+    expect(typeThenSpace('$$')).toBe('mathBlock')
+  })
+  it('changes the block type and adds a block below with a slash', () => {
+    const e = make('chữ')
+    setBlockType(e, 'h2')
+    expect(md(e).trimEnd()).toBe('## chữ')
+    expect(blockTypeOf(e)).toBe('h2')
+    setBlockType(e, 'bullet')
+    expect(md(e)).toContain('- chữ')
+    setBlockType(e, 'paragraph')
+    expect(md(e).trimEnd()).toBe('chữ')
+    const before = e.state.doc.childCount
+    addBelow(e, 0)
+    expect(e.state.doc.childCount).toBe(before + 1)
+    expect(e.state.doc.child(1).textContent).toBe('/')
+  })
+})
+
+describe('inline formula next to text', () => {
+  it('survives a reload when glued to letters, digits or another formula', () => {
+    const math = (latex: string) => ({ type: 'mathInline', attrs: { latex } })
+    const text = (t: string) => ({ type: 'text', text: t })
+    const e = make('')
+    e.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [text('a'), math('x'), text('2 '), math('y'), math('z')] }] })
+    const again = make(md(e))
+    expect(again.getJSON()).toEqual(e.getJSON())
+  })
+})
+
+describe('toggle title with a line break', () => {
+  it('survives a reload', () => {
+    const text = (t: string) => ({ type: 'text', text: t })
+    const e = make('')
+    e.commands.setContent({ type: 'doc', content: [{ type: 'details', content: [
+      { type: 'summary', content: [text('dòng một'), { type: 'hardBreak' }, text('dòng hai')] },
+      { type: 'paragraph', content: [text('bên trong')] }
+    ] }] })
+    const again = make(md(e))
+    expect(again.getJSON().content![0]).toEqual(e.getJSON().content![0])
+  })
+})
+
+describe('empty inline formula', () => {
+  it('does not swallow the text before a later display formula', () => {
+    const e = make('')
+    e.commands.setContent({ type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'mathInline', attrs: { latex: '' } }] },
+      { type: 'paragraph', content: [{ type: 'text', text: 'ở giữa' }] },
+      { type: 'mathBlock', attrs: { latex: 'x' } }
+    ] })
+    const again = make(md(e))
+    expect(again.getText()).toContain('ở giữa')
+    expect(md(again)).toContain('$$\nx\n$$')
+    expect(md(again).match(/\$\$/g)).toHaveLength(2)
   })
 })

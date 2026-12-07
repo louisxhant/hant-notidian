@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { pushRecent, addRecent, loadRecent, existingOnly } from './recent'
+import { existsSync } from 'fs'
+import { pushRecent, addRecent, loadRecent, existingOnly, removeRecent } from './recent'
 
 describe('recent workspaces', () => {
   it('puts newest first and dedupes ignoring case', () => {
@@ -25,5 +26,14 @@ describe('recent workspaces', () => {
   it('filters folders that vanished', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'rc-'))
     expect(await existingOnly([dir, join(dir, 'gone')])).toEqual([dir])
+  })
+  it('forgets a workspace without touching its folder', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rc-'))
+    const ws = mkdtempSync(join(tmpdir(), 'ws-'))
+    const f = join(dir, 'recent.json')
+    await addRecent(f, ws)
+    await addRecent(f, 'khác')
+    expect(await removeRecent(f, ws.toUpperCase())).toEqual(['khác'])
+    expect(existsSync(ws)).toBe(true)
   })
 })

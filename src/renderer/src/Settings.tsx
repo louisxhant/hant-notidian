@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react'
 import type { WorkspaceConfig } from '../../main/config'
 import type { SyncStatus } from '../../main/syncstatus'
+import { ACTIONS, DEFAULT_KEYMAP, eventToKey, reservedReason, conflictOf, assignKey, displayKey, type Action, type Keymap } from '../../main/keymap'
 
-export interface Appearance { accent: string; theme: 'light' | 'dark'; fontSize: number }
-export const DEFAULT_APPEARANCE: Appearance = { accent: '#2456B8', theme: 'light', fontSize: 14 }
-const ACCENTS = ['#2456B8', '#1F1E1C', '#0F766E', '#B4531B']
+export type ContentFont = 'sans' | 'serif' | 'mono'
+export type PageWidth = 'narrow' | 'normal' | 'wide' | 'full'
+export interface Appearance { accent: string; theme: 'light' | 'dark' | 'system'; fontSize: number; font: ContentFont; width: PageWidth; compact: boolean }
+export const DEFAULT_APPEARANCE: Appearance = { accent: '#5B3CC4', theme: 'light', fontSize: 14, font: 'sans', width: 'normal', compact: false }
+const FONTS: Record<ContentFont, string> = { sans: "'Inter Variable', Inter, system-ui, sans-serif", serif: "Georgia, 'Times New Roman', serif", mono: "'JetBrains Mono', ui-monospace, monospace" }
+const WIDTHS: Record<PageWidth, string> = { narrow: '640px', normal: '760px', wide: '960px', full: '100%' }
+/** [colour on a light page, colour on a dark page]: the dark one must stay readable as link/text colour */
+const ACCENTS: Record<string, string> = { '#5B3CC4': '#B9A6F5', '#2456B8': '#7BA2F0', '#1F1E1C': '#ECEBE8', '#0F766E': '#4FD1C5', '#B4531B': '#F0935A' }
 
 export function loadAppearance(): Appearance {
   try {
@@ -14,39 +20,54 @@ export function loadAppearance(): Appearance {
   }
 }
 
-export function applyAppearance(a: Appearance): void {
-  const r = document.documentElement
-  r.style.setProperty('--accent', a.accent)
-  r.style.setProperty('--fs', `${a.fontSize}px`)
-  r.dataset.theme = a.theme
+export const prefersDark = () => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches
+
+export function resolveTheme(a: Appearance, systemDark = prefersDark()): 'light' | 'dark' {
+  return a.theme === 'system' ? (systemDark ? 'dark' : 'light') : a.theme
 }
 
-const SHORTCUTS: [string, string][] = [
-  ['Tìm kiếm', 'Ctrl K'],
-  ['In đậm', 'Ctrl B'],
-  ['In nghiêng', 'Ctrl I'],
-  ['Gạch ngang', 'Ctrl Shift S'],
-  ['Code nội dòng', 'Ctrl E'],
+export function applyAppearance(a: Appearance, systemDark = prefersDark()): void {
+  const r = document.documentElement
+  const theme = resolveTheme(a, systemDark)
+  r.style.setProperty('--accent', theme === 'dark' ? (ACCENTS[a.accent] ?? a.accent) : a.accent)
+  r.style.setProperty('--fs', `${a.fontSize}px`)
+  r.style.setProperty('--content-font', FONTS[a.font] ?? FONTS.sans)
+  r.style.setProperty('--page-w', WIDTHS[a.width] ?? WIDTHS.normal)
+  if (a.compact) r.dataset.compact = ''
+  else delete r.dataset.compact
+  r.dataset.theme = theme
+}
+
+/** Shortcuts that cannot be changed (typing, undo, links). */
+const FIXED_SHORTCUTS: [string, string][] = [
   ['Mở menu chèn block', '/'],
   ['Mở liên kết hoặc [[trang]]', 'Ctrl + bấm'],
   ['Hoàn tác / Làm lại', 'Ctrl Z / Ctrl Shift Z']
 ]
+const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
-type Tab = 'appearance' | 'editor' | 'sync' | 'shortcuts' | 'data'
+export type Tab = 'appearance' | 'editor' | 'sync' | 'shortcuts' | 'data'
 const TABS: [Tab, string][] = [['appearance', 'Giao diện'], ['editor', 'Trình soạn thảo'], ['sync', 'Lưu trữ & đồng bộ'], ['shortcuts', 'Phím tắt'], ['data', 'Xuất / nhập dữ liệu']]
 
-export function Settings({ appearance, onAppearance, onConfig, onDataChanged, onOpenConflicts }: {
+export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onAppearance, onConfig, onDataChanged, onOpenConflicts }: {
+  initialTab?: Tab
+  onMove: () => void
+  keymap: Keymap
+  onKeymap: (k: Keymap) => void
   appearance: Appearance
   onAppearance: (a: Appearance) => void
   onConfig: (c: WorkspaceConfig) => void
   onDataChanged: () => void
   onOpenConflicts: () => void
 }) {
-  const [tab, setTab] = useState<Tab>('appearance')
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'appearance')
   const [cfg, setCfg] = useState<WorkspaceConfig | null>(null)
   const [msg, setMsg] = useState('')
   const [sync, setSync] = useState<SyncStatus | null>(null)
   const [syncErr, setSyncErr] = useState('')
+  const [capturing, setCapturing] = useState<Action | null>(null)
+  const [clash, setClash] = useState<{ action: Action; key: string; other: Action } | null>(null)
+  const [find, setFind] = useState('')
 
   useEffect(() => { window.api.readConfig().then(setCfg) }, [])
   useEffect(() => {
@@ -60,6 +81,28 @@ export function Settings({ appearance, onAppearance, onConfig, onDataChanged, on
       const c = await window.api.writeConfig({ ...cfg!, ...patch })
       setCfg(c); onConfig(c); setMsg('Đã lưu vào .workspace/config.json')
     } catch (e) { setMsg((e as Error).message) }
+  }
+
+  const saveKeys = async (next: Keymap) => {
+    try {
+      onKeymap(await window.api.writeKeymap(next))
+      setMsg('Đã lưu vào .workspace/keymap.json')
+    } catch (e) { setMsg((e as Error).message) }
+  }
+
+  const onCapture = (action: Action, ev: React.KeyboardEvent) => {
+    ev.preventDefault()
+    ev.stopPropagation()
+    if (ev.key === 'Escape') { setCapturing(null); setClash(null); return }
+    const key = eventToKey(ev.nativeEvent)
+    if (!key) return setMsg('Cần giữ Ctrl (hoặc Alt) cùng một phím khác, hoặc dùng F1–F12.')
+    const why = reservedReason(key)
+    if (why) return setMsg(why)
+    setMsg('')
+    const other = conflictOf(keymap, action, key)
+    if (other) { setClash({ action, key, other }); return }
+    setCapturing(null)
+    void saveKeys({ ...keymap, [action]: key })
   }
 
   const run = async (fn: () => Promise<string | null>) => {
@@ -80,16 +123,33 @@ export function Settings({ appearance, onAppearance, onConfig, onDataChanged, on
           <p>Giao diện lưu theo từng máy, không đồng bộ qua OneDrive.</p>
           <fieldset>
             <legend>Màu nhấn</legend>
-            {ACCENTS.map((c) => (
-              <button key={c} aria-label={`Màu ${c}`} aria-pressed={appearance.accent === c} className="swatch" style={{ background: c, outline: appearance.accent === c ? '2px solid #1F1E1C' : 'none' }} onClick={() => onAppearance({ ...appearance, accent: c })} />
+            {Object.keys(ACCENTS).map((c) => (
+              <button key={c} aria-label={`Màu ${c}`} aria-pressed={appearance.accent === c} className="swatch" style={{ background: c, outline: appearance.accent === c ? '2px solid var(--text)' : 'none' }} onClick={() => onAppearance({ ...appearance, accent: c })} />
             ))}
           </fieldset>
           <label>Chế độ{' '}
             <select value={appearance.theme} onChange={(e) => onAppearance({ ...appearance, theme: e.target.value as Appearance['theme'] })}>
               <option value="light">Sáng</option>
               <option value="dark">Tối</option>
+              <option value="system">Theo hệ thống</option>
             </select>
           </label>
+          <label>Font nội dung{' '}
+            <select value={appearance.font} onChange={(e) => onAppearance({ ...appearance, font: e.target.value as ContentFont })}>
+              <option value="sans">Sans (Inter)</option>
+              <option value="serif">Serif</option>
+              <option value="mono">Mono (JetBrains Mono)</option>
+            </select>
+          </label>
+          <label>Độ rộng trang{' '}
+            <select value={appearance.width} onChange={(e) => onAppearance({ ...appearance, width: e.target.value as PageWidth })}>
+              <option value="narrow">Hẹp</option>
+              <option value="normal">Vừa</option>
+              <option value="wide">Rộng</option>
+              <option value="full">Tràn màn hình</option>
+            </select>
+          </label>
+          <label><input type="checkbox" checked={appearance.compact} onChange={(e) => onAppearance({ ...appearance, compact: e.target.checked })} /> Thanh bên gọn</label>
           <label>Cỡ chữ ({appearance.fontSize}px){' '}
             <input type="range" min={12} max={20} value={appearance.fontSize} onChange={(e) => onAppearance({ ...appearance, fontSize: Number(e.target.value) })} />
           </label>
@@ -116,6 +176,7 @@ export function Settings({ appearance, onAppearance, onConfig, onDataChanged, on
 
       {tab === 'sync' && (
         <section>
+          <p className="status">App theo dõi thư mục workspace khi đang mở và báo ngay khi OneDrive tạo xung đột, đưa tệp lên đám mây hoặc tải về, hoặc có trang bị máy khác sửa. App không gọi API của OneDrive nên không biết tiến độ tải lên.</p>
           {syncErr && <p role="alert">{syncErr}</p>}
           {!sync && !syncErr && <p>Đang kiểm tra…</p>}
           {sync && (
@@ -126,6 +187,7 @@ export function Settings({ appearance, onAppearance, onConfig, onDataChanged, on
                   ? <>✓ Nằm trong OneDrive (<code>{sync.oneDrive.folder}</code>); OneDrive tự đồng bộ, app không gọi API của OneDrive.</>
                   : <>⚠ Thư mục này không nằm trong thư mục OneDrive nên sẽ không được đồng bộ lên đám mây.</>}
               </p>
+              <p><button onClick={onMove}>Di chuyển workspace…</button></p>
               <p><strong>Chỉ mục tìm kiếm:</strong> <code>{sync.indexDir}</code> (cục bộ, không đồng bộ).</p>
               <p>
                 <strong>Xung đột:</strong> {sync.conflicts === 0 ? 'không có' : `${sync.conflicts} trang`}{' '}
@@ -149,10 +211,40 @@ export function Settings({ appearance, onAppearance, onConfig, onDataChanged, on
       )}
 
       {tab === 'shortcuts' && (
-        <table>
-          <thead><tr><th scope="col">Thao tác</th><th scope="col">Phím</th></tr></thead>
-          <tbody>{SHORTCUTS.map(([a, k]) => <tr key={a}><td>{a}</td><td><kbd>{k}</kbd></td></tr>)}</tbody>
-        </table>
+        <section>
+          <p>Bấm “Đổi”, rồi nhấn tổ hợp phím mới (Esc để huỷ). Lưu trong .workspace/keymap.json nên mọi máy dùng chung.</p>
+          <label>Tìm phím tắt{' '}
+            <input aria-label="Tìm phím tắt" value={find} onChange={(e) => setFind(e.target.value)} placeholder="tên thao tác hoặc phím" />
+          </label>
+          <table>
+            <thead><tr><th scope="col">Thao tác</th><th scope="col">Phím</th><th scope="col"><span className="sr">Đổi</span></th></tr></thead>
+            <tbody>
+              {ACTIONS.filter((a) => `${a.label} ${displayKey(keymap[a.id], isMac)}`.toLowerCase().includes(find.toLowerCase())).map((a) => (
+                <tr key={a.id}>
+                  <td>{a.label}</td>
+                  <td>
+                    {capturing === a.id
+                      ? <input autoFocus readOnly aria-label={`Nhấn phím mới cho ${a.label}`} value="Nhấn tổ hợp phím…" onKeyDown={(e) => onCapture(a.id, e)} onBlur={() => { setCapturing(null); setClash(null) }} />
+                      : keymap[a.id] ? <kbd>{displayKey(keymap[a.id], isMac)}</kbd> : <span className="status">(chưa gán)</span>}
+                  </td>
+                  <td>
+                    <button onClick={() => { setCapturing(a.id); setClash(null); setMsg('') }}>Đổi</button>{' '}
+                    {keymap[a.id] !== DEFAULT_KEYMAP[a.id] && <button onClick={() => void saveKeys(assignKey(keymap, a.id, DEFAULT_KEYMAP[a.id], false))}>Mặc định</button>}
+                  </td>
+                </tr>
+              ))}
+              {FIXED_SHORTCUTS.filter(([a, k]) => `${a} ${k}`.toLowerCase().includes(find.toLowerCase())).map(([a, k]) => <tr key={a}><td>{a}</td><td><kbd>{k}</kbd></td><td /></tr>)}
+            </tbody>
+          </table>
+          {clash && (
+            <div role="alert" className="clash">
+              <kbd>{displayKey(clash.key, isMac)}</kbd> đang dùng cho “{ACTIONS.find((a) => a.id === clash.other)!.label}”. Hoán đổi để “{ACTIONS.find((a) => a.id === clash.action)!.label}” nhận phím này, còn “{ACTIONS.find((a) => a.id === clash.other)!.label}” nhận phím cũ?{' '}
+              <button onMouseDown={(e) => e.preventDefault()} onClick={() => { void saveKeys(assignKey(keymap, clash.action, clash.key, true)); setClash(null); setCapturing(null) }}>Hoán đổi</button>{' '}
+              <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setClash(null); setCapturing(null) }}>Giữ nguyên</button>
+            </div>
+          )}
+          <button onClick={() => void saveKeys(DEFAULT_KEYMAP)}>Khôi phục mặc định</button>
+        </section>
       )}
 
       {tab === 'data' && (

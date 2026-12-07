@@ -37,7 +37,7 @@ export function ColumnEditor({ initial, onSave, onCancel, saveLabel }: {
         {cols.map((c, i) => (
           <li key={c.id}>
             <input aria-label={`Tên cột ${i + 1}`} value={c.name} onChange={(e) => set(i, { name: e.target.value })} />
-            <select aria-label={`Kiểu cột ${i + 1}`} value={c.type} onChange={(e) => set(i, { type: e.target.value as ColumnType })}>
+            <select aria-label={`Kiểu cột ${i + 1}`} value={c.type} onChange={(e) => set(i, { type: e.target.value as ColumnType, ...(e.target.value === 'select' ? {} : { options: undefined }) })}>
               {TYPES.map(([t, l]) => <option key={t} value={t}>{l}</option>)}
             </select>
             {c.type === 'select' && (
@@ -48,6 +48,8 @@ export function ColumnEditor({ initial, onSave, onCancel, saveLabel }: {
                 onChange={(e) => set(i, { options: e.target.value.split(',').map((o) => o.trimStart()) })}
               />
             )}
+            <input aria-label={`Giá trị mặc định của cột ${i + 1}`} placeholder="Mặc định" value={c.default ?? ''} onChange={(e) => set(i, { default: e.target.value || undefined })} style={{ width: 110 }} />
+            <label><input type="checkbox" aria-label={`Ẩn cột ${i + 1}`} checked={!!c.hidden} onChange={(e) => set(i, { hidden: e.target.checked || undefined })} /> Ẩn</label>
             <button aria-label={`Đưa cột ${i + 1} lên`} onClick={() => move(i, -1)} disabled={i === 0}>↑</button>
             <button aria-label={`Đưa cột ${i + 1} xuống`} onClick={() => move(i, 1)} disabled={i === cols.length - 1}>↓</button>
             <button aria-label={`Xoá cột ${i + 1}`} onClick={() => setCols(cols.filter((_, j) => j !== i))}>Xoá</button>

@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { writePage } from './workspace'
-import { listThreads, addThread, reply, setResolved } from './comments'
+import { listThreads, addThread, reply, setResolved, parseMentions, knownPeople, handle } from './comments'
 
 let root: string
 beforeEach(async () => {
@@ -36,5 +36,22 @@ describe('comments', () => {
   })
   it('rejects page paths outside the workspace', async () => {
     await expect(listThreads(root, '../x.md')).rejects.toThrow()
+  })
+})
+
+describe('mentions', () => {
+  it('finds @names, including Vietnamese ones, once each', () => {
+    expect(parseMentions('Nhờ @Hà xem, @Bình-An và @Hà nữa. mail a@b.com không tính')).toEqual(['Hà', 'Bình-An'])
+    expect(parseMentions('hết câu @An.')).toEqual(['An'])
+    expect(parseMentions('không có ai')).toEqual([])
+  })
+  it('writes names with spaces so that a mention finds them again', () => {
+    expect(parseMentions(`nhờ @${handle('Jane Doe')} xem`)).toEqual([handle('Jane Doe')])
+  })
+  it('stores mentions with the message and suggests known people', async () => {
+    const [t] = await addThread(root, 'Dự án/Trang.md', 'đoạn', 'Nhờ @Hà xem', 'An')
+    const threads = await reply(root, 'Dự án/Trang.md', t.id, '@An ok, cc @Cường', 'Hà')
+    expect(threads[0].messages.map((m) => m.mentions)).toEqual([['Hà'], ['An', 'Cường']])
+    expect(knownPeople(threads)).toEqual(['An', 'Cường', 'Hà'])
   })
 })
