@@ -80,3 +80,13 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .trash li { display:flex; gap:8px; align-items:center; border:1px solid var(--line); border-radius:10px; padding:8px 12px }
 .trash li > span { flex:1; overflow-wrap:anywhere }
 .trash button { padding:6px 10px; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; font:inherit; cursor:pointer; min-height:34px }
+.dbview .toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:12px }
+.dbview .toolbar select, .newdb input, .coleditor input, .coleditor select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); min-height:36px }
+.dbview tr.filters td input, .dbview tr.filters td select { font-size:12px; color:var(--muted); border-color:var(--line) }
+.coleditor ul { list-style:none; padding:0; display:flex; flex-direction:column; gap:8px }
+.coleditor li { display:flex; gap:6px; align-items:center; flex-wrap:wrap }
+.coleditor button, .newdb button { padding:6px 10px; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; font:inherit; cursor:pointer; min-height:34px }
+.coleditor button.primary { background:var(--accent); border-color:var(--accent); color:#fff }
+.coleditor button:disabled { opacity:.5; cursor:default }
+.coleditor .row { display:flex; gap:8px; flex-wrap:wrap }
+.newdb label { display:flex; gap:8px; align-items:center }

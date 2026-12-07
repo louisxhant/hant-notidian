@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Column } from '../../main/databases'
 import { Editor } from './Editor'
 import { Settings, loadAppearance, applyAppearance, type Appearance } from './Settings'
 import { SearchBox } from './SearchBox'
 import { DatabaseView } from './DatabaseView'
 import { ConflictPanel, type Conflict } from './ConflictPanel'
+import { NewDatabase } from './NewDatabase'
 import { TrashView } from './TrashView'
 import { CommentsPanel } from './CommentsPanel'
 
@@ -31,7 +33,7 @@ function Tree({ nodes, active, onOpen }: { nodes: PageNode[]; active: string | n
   )
 }
 
-type View = 'page' | 'db' | 'settings' | 'conflicts' | 'trash'
+type View = 'page' | 'db' | 'settings' | 'conflicts' | 'trash' | 'newdb'
 
 export function App() {
   const [root, setRoot] = useState<string | null>(null)
@@ -107,24 +109,10 @@ export function App() {
     setOpenDb(null)
     setView(v)
   }
-  const newDb = async () => {
-    const name = window.prompt('Tên database mới')?.trim()
-    if (!name) return
-    try {
-      const path = await window.api.createDatabase({
-        name,
-        columns: [
-          { id: 'title', name: 'Tên', type: 'text' },
-          { id: 'status', name: 'Trạng thái', type: 'select', options: ['Chưa bắt đầu', 'Đang làm', 'Xong'] },
-          { id: 'due', name: 'Hạn', type: 'date' },
-          { id: 'done', name: 'Hoàn thành', type: 'checkbox' }
-        ]
-      })
-      await refresh()
-      await openDatabase(path)
-    } catch (e) {
-      setStatus((e as Error).message)
-    }
+  const createDb = async (name: string, columns: Column[]) => {
+    const path = await window.api.createDatabase({ name, columns })
+    await refresh()
+    await openDatabase(path)
   }
   const newPage = async () => {
     const name = window.prompt('Tên trang mới')?.trim()
@@ -239,7 +227,7 @@ export function App() {
         <button onClick={() => setSearching(true)}>Tìm kiếm <span style={{ float: 'right', color: 'var(--muted)' }}>Ctrl K</span></button>
         <button onClick={journal}>Nhật ký hôm nay</button>
         <button onClick={newPage}>+ Trang mới</button>
-        <button onClick={newDb}>+ Database mới</button>
+        <button onClick={() => go('newdb')}>+ Database mới</button>
         {conflicts.length > 0 && (
           <button onClick={() => go('conflicts')} style={{ background: '#FDF0E1', color: '#8A4A0B' }}>
             ⚠ {conflicts.length} xung đột cần xử lý
@@ -263,6 +251,8 @@ export function App() {
           <Settings appearance={appearance} onAppearance={setAppearance} onConfig={(c) => setDebounceMs(c.saveDebounceMs)} onDataChanged={refresh} />
         ) : view === 'conflicts' ? (
           <ConflictPanel conflicts={conflicts} onDone={refresh} />
+        ) : view === 'newdb' ? (
+          <NewDatabase onCreate={createDb} onCancel={() => setView('page')} />
         ) : view === 'trash' ? (
           <TrashView onChanged={refresh} />
         ) : view === 'db' && openDb ? (
