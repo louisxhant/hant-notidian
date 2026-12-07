@@ -59,7 +59,7 @@ describe('databases', () => {
     const r = await addRow(root, p)
     await deleteRow(root, p, r.id)
     expect((await readDatabase(root, p)).rows).toHaveLength(0)
-    expect(readdirSync(join(root, '.workspace', 'trash'))).toHaveLength(1)
+    expect(readdirSync(join(root, '.workspace', 'trash'))).toHaveLength(2) // the row + its sidecar
   })
   it('database folders do not show up as page folders', async () => {
     await createDatabase(root, schema)

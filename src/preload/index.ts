@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { TrashEntry } from '../main/trash'
 import type { Thread } from '../main/comments'
 import type { WorkspaceConfig } from '../main/config'
 import type { SearchHit } from '../main/search'
@@ -29,6 +30,14 @@ const api = {
   addThread: (page: string, anchor: string, text: string): Promise<Thread[]> => ipcRenderer.invoke('comments:add', page, anchor, text),
   replyThread: (page: string, id: string, text: string): Promise<Thread[]> => ipcRenderer.invoke('comments:reply', page, id, text),
   resolveThread: (page: string, id: string, r: boolean): Promise<Thread[]> => ipcRenderer.invoke('comments:resolve', page, id, r),
+  recentWorkspaces: (): Promise<string[]> => ipcRenderer.invoke('workspace:recent'),
+  openWorkspace: (ws: string): Promise<string> => ipcRenderer.invoke('workspace:open', ws),
+  reveal: (rel: string): Promise<void> => ipcRenderer.invoke('shell:reveal', rel),
+  deletePage: (rel: string): Promise<void> => ipcRenderer.invoke('pages:delete', rel),
+  listTrash: (): Promise<TrashEntry[]> => ipcRenderer.invoke('trash:list'),
+  restoreTrash: (id: string): Promise<string> => ipcRenderer.invoke('trash:restore', id),
+  purgeTrash: (id: string): Promise<void> => ipcRenderer.invoke('trash:purge', id),
+  openJournal: (): Promise<string> => ipcRenderer.invoke('journal:open'),
   createPage: (rel: string): Promise<void> => ipcRenderer.invoke('pages:create', rel)
 }
 contextBridge.exposeInMainWorld('api', api)

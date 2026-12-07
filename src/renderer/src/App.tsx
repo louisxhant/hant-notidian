@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Editor } from './Editor'
 import { Settings, loadAppearance, applyAppearance, type Appearance } from './Settings'
-import { CommentsPanel } from './CommentsPanel'
 import { SearchBox } from './SearchBox'
 import { DatabaseView } from './DatabaseView'
 import { ConflictPanel, type Conflict } from './ConflictPanel'
+import { TrashView } from './TrashView'
+import { CommentsPanel } from './CommentsPanel'
 
 interface PageNode { name: string; path: string; isDir: boolean; children?: PageNode[] }
 interface Page { path: string; data: Record<string, unknown>; body: string }
@@ -30,21 +31,25 @@ function Tree({ nodes, active, onOpen }: { nodes: PageNode[]; active: string | n
   )
 }
 
+type View = 'page' | 'db' | 'settings' | 'conflicts' | 'trash'
+
 export function App() {
   const [root, setRoot] = useState<string | null>(null)
+  const [recent, setRecent] = useState<string[]>([])
+  const [switcher, setSwitcher] = useState(false)
   const [tree, setTree] = useState<PageNode[]>([])
   const [page, setPage] = useState<Page | null>(null)
   const [status, setStatus] = useState('')
   const [conflicts, setConflicts] = useState<Conflict[]>([])
-  const [showConflicts, setShowConflicts] = useState(false)
   const [dbs, setDbs] = useState<{ path: string; name: string }[]>([])
-  const [showSettings, setShowSettings] = useState(false)
+  const [view, setView] = useState<View>('page')
   const [appearance, setAppearance] = useState<Appearance>(loadAppearance)
   const [debounceMs, setDebounceMs] = useState(1500)
   const [selection, setSelection] = useState('')
   const [searching, setSearching] = useState(false)
   const [openDb, setOpenDb] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
+  const pending = useRef<{ path: string; data: Record<string, unknown>; md: string } | null>(null)
 
   const refresh = useCallback(async () => {
     setTree(await window.api.listPages())
@@ -52,17 +57,55 @@ export function App() {
     setDbs(await window.api.listDatabases())
   }, [])
 
-  const choose = async () => {
-    const r = await window.api.chooseWorkspace()
-    if (!r) return
+  /** Write a not-yet-saved edit right now (used before switching page or workspace). */
+  const flush = useCallback(async () => {
+    window.clearTimeout(timer.current)
+    const p = pending.current
+    pending.current = null
+    if (p) await window.api.writePage(p.path, p.data, p.md)
+  }, [])
+
+  const enter = async (r: string) => {
     setDebounceMs((await window.api.readConfig()).saveDebounceMs)
     setRoot(r)
     setPage(null)
+    setOpenDb(null)
+    setView('page')
+    setSwitcher(false)
+    setRecent(await window.api.recentWorkspaces())
     await refresh()
   }
+  const choose = async () => {
+    await flush() // save the old workspace's pending edit before the root changes
+    const r = await window.api.chooseWorkspace()
+    if (r) await enter(r)
+  }
+  const switchTo = async (ws: string) => {
+    try {
+      await flush()
+      await enter(await window.api.openWorkspace(ws))
+    } catch (e) {
+      setStatus((e as Error).message)
+    }
+  }
   const open = async (p: string) => {
+    await flush()
     setPage(await window.api.readPage(p))
+    setOpenDb(null)
+    setView('page')
     setStatus('')
+  }
+  const openDatabase = async (path: string) => {
+    await flush()
+    setPage(null)
+    setOpenDb(path)
+    setView('db')
+  }
+  const go = async (v: View) => {
+    await flush()
+    setPage(null)
+    setOpenDb(null)
+    setView(v)
   }
   const newDb = async () => {
     const name = window.prompt('Tên database mới')?.trim()
@@ -78,7 +121,7 @@ export function App() {
         ]
       })
       await refresh()
-      setShowConflicts(false); setShowSettings(false); setPage(null); setOpenDb(path)
+      await openDatabase(path)
     } catch (e) {
       setStatus((e as Error).message)
     }
@@ -95,29 +138,48 @@ export function App() {
       setStatus((e as Error).message)
     }
   }
+  const journal = async () => {
+    try {
+      const rel = await window.api.openJournal()
+      await refresh()
+      await open(rel)
+    } catch (e) {
+      setStatus((e as Error).message)
+    }
+  }
+  const deletePage = async () => {
+    if (!page || !window.confirm(`Chuyển “${page.path}” vào thùng rác?`)) return
+    window.clearTimeout(timer.current)
+    pending.current = null
+    await window.api.deletePage(page.path)
+    setPage(null)
+    await refresh()
+  }
 
-  // Autosave 1.5s after typing stops (atomic write in main process)
+  // Autosave after typing stops (atomic write in main process)
   const onChange = useCallback(
     (md: string) => {
       if (!page) return
       setStatus('Đang soạn…')
       window.clearTimeout(timer.current)
+      pending.current = { path: page.path, data: page.data, md }
       timer.current = window.setTimeout(async () => {
         try {
-          await window.api.writePage(page.path, page.data, md)
+          await flush()
           setStatus('Đã lưu vào ổ đĩa')
         } catch (e) {
           setStatus('Lỗi lưu: ' + (e as Error).message)
         }
       }, debounceMs)
     },
-    [page, debounceMs]
+    [page, debounceMs, flush]
   )
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
   useEffect(() => {
     window.api.currentWorkspace().then(async (r) => {
+      setRecent(await window.api.recentWorkspaces())
       if (!r) return
       setRoot(r)
       setDebounceMs((await window.api.readConfig()).saveDebounceMs)
@@ -147,49 +209,72 @@ export function App() {
         <h1>Chọn thư mục workspace</h1>
         <p>Chọn một thư mục trong OneDrive để lưu ghi chú dạng Markdown.</p>
         <button onClick={choose}>Chọn thư mục…</button>
+        {recent.map((r) => <button key={r} className="link" onClick={() => switchTo(r)}>{r}</button>)}
+        {status && <p role="alert" className="status">{status}</p>}
       </div>
     )
+
+  const wsName = root.split(/[\\/]/).filter(Boolean).pop() ?? root
 
   return (
     <div className="app">
       <nav className="side" aria-label="Điều hướng workspace">
-        <div className="ws">{root}</div>
-        <button onClick={() => setSearching(true)}>Tìm kiếm <span style={{ float: 'right', color: '#5E5B56' }}>Ctrl K</span></button>
+        <div className="switcher">
+          <button className="wsbtn" aria-haspopup="menu" aria-expanded={switcher} onClick={() => setSwitcher(!switcher)}>
+            <span className="logo" aria-hidden="true">{wsName[0]?.toUpperCase()}</span>
+            <span className="wsname"><strong>{wsName}</strong><span className="ws">{root}</span></span>
+            <span aria-hidden="true">⇅</span>
+          </button>
+          {switcher && (
+            <div role="menu" className="menu" aria-label="Chuyển workspace">
+              {recent.map((r) => (
+                <button key={r} role="menuitem" onClick={() => switchTo(r)}>
+                  {r.toLowerCase() === root.toLowerCase() ? '✓ ' : ''}{r}
+                </button>
+              ))}
+              <button role="menuitem" onClick={choose}>+ Mở thư mục khác…</button>
+            </div>
+          )}
+        </div>
+        <button onClick={() => setSearching(true)}>Tìm kiếm <span style={{ float: 'right', color: 'var(--muted)' }}>Ctrl K</span></button>
+        <button onClick={journal}>Nhật ký hôm nay</button>
         <button onClick={newPage}>+ Trang mới</button>
         <button onClick={newDb}>+ Database mới</button>
-        <button onClick={() => { setPage(null); setOpenDb(null); setShowConflicts(false); setShowSettings(true) }}>Cài đặt</button>
-        <button onClick={choose}>Đổi workspace</button>
         {conflicts.length > 0 && (
-          <button onClick={() => setShowConflicts(true)} style={{ background: '#FDF0E1', color: '#8A4A0B' }}>
+          <button onClick={() => go('conflicts')} style={{ background: '#FDF0E1', color: '#8A4A0B' }}>
             ⚠ {conflicts.length} xung đột cần xử lý
           </button>
         )}
         <button onClick={refresh}>Làm mới</button>
         {dbs.length > 0 && <div className="ws">Database</div>}
         {dbs.map((d) => (
-          <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => { setShowConflicts(false); setShowSettings(false); setPage(null); setOpenDb(d.path) }}>
+          <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => openDatabase(d.path)}>
             ▦ {d.name}
           </button>
         ))}
-        <Tree nodes={tree} active={page?.path ?? null} onOpen={(p) => { setShowConflicts(false); setShowSettings(false); setOpenDb(null); open(p) }} />
+        <Tree nodes={tree} active={page?.path ?? null} onOpen={open} />
+        <div style={{ marginTop: 'auto' }} className="side-foot">
+          <button onClick={() => go('trash')}>Thùng rác</button>
+          <button onClick={() => go('settings')}>Cài đặt</button>
+        </div>
       </nav>
       <main className="main">
-        {showSettings ? (
+        {view === 'settings' ? (
           <Settings appearance={appearance} onAppearance={setAppearance} onConfig={(c) => setDebounceMs(c.saveDebounceMs)} onDataChanged={refresh} />
-        ) : showConflicts ? (
-          <ConflictPanel
-            conflicts={conflicts}
-            onDone={async () => {
-              await refresh()
-              setPage(null)
-            }}
-          />
-        ) : openDb ? (
+        ) : view === 'conflicts' ? (
+          <ConflictPanel conflicts={conflicts} onDone={refresh} />
+        ) : view === 'trash' ? (
+          <TrashView onChanged={refresh} />
+        ) : view === 'db' && openDb ? (
           <DatabaseView key={openDb} path={openDb} />
         ) : page ? (
           <div className="pagewrap">
             <div className="doc">
-              <div className="status" role="status">{status}</div>
+              <div className="pagebar">
+                <span className="status" role="status">{status}</span>
+                <button onClick={() => window.api.reveal(page.path)}>Mở trong Explorer</button>
+                <button onClick={deletePage}>Xoá trang</button>
+              </div>
               <Editor key={page.path} initial={page.body} onChange={onChange} onSelect={setSelection} />
             </div>
             <CommentsPanel key={page.path} page={page.path} selection={selection} />
@@ -198,12 +283,7 @@ export function App() {
           <div className="doc status">Chọn một trang ở thanh bên hoặc tạo trang mới. {status}</div>
         )}
       </main>
-      {searching && (
-        <SearchBox
-          onClose={() => setSearching(false)}
-          onOpen={(p) => { setSearching(false); setShowConflicts(false); setShowSettings(false); setOpenDb(null); open(p) }}
-        />
-      )}
+      {searching && <SearchBox onClose={() => setSearching(false)} onOpen={(p) => { setSearching(false); open(p) }} />}
     </div>
   )
 }
