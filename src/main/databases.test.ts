@@ -1,0 +1,68 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { mkdtempSync, readdirSync, readFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { createDatabase, readDatabase, addRow, updateCell, deleteRow, listDatabases, type Schema } from './databases'
+import { listPages } from './workspace'
+
+let root: string
+const schema: Schema = {
+  name: 'Công việc',
+  columns: [
+    { id: 'title', name: 'Tên', type: 'text' },
+    { id: 'done', name: 'Xong', type: 'checkbox' },
+    { id: 'points', name: 'Điểm', type: 'number' },
+    { id: 'status', name: 'Trạng thái', type: 'select', options: ['Mới', 'Đang làm'] }
+  ]
+}
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'db-')) })
+
+describe('databases', () => {
+  it('creates schema.json and lists the database', async () => {
+    const p = await createDatabase(root, schema)
+    expect(readdirSync(join(root, p))).toEqual(['schema.json'])
+    expect(await listDatabases(root)).toEqual([{ path: 'Công việc', name: 'Công việc' }])
+  })
+  it('refuses duplicates and bad schemas', async () => {
+    await createDatabase(root, schema)
+    await expect(createDatabase(root, schema)).rejects.toThrow()
+    await expect(createDatabase(root, { name: 'X', columns: [{ id: 'a b', name: 'a', type: 'text' }] })).rejects.toThrow()
+    await expect(createDatabase(root, { name: 'Y', columns: [{ id: 'a', name: 'a', type: 'text' }, { id: 'a', name: 'b', type: 'text' }] })).rejects.toThrow()
+  })
+  it('adds a row with defaults as one .md file', async () => {
+    const p = await createDatabase(root, schema)
+    const r = await addRow(root, p)
+    const db = await readDatabase(root, p)
+    expect(db.rows).toHaveLength(1)
+    expect(db.rows[0].values).toMatchObject({ title: '', done: false })
+    expect(readFileSync(join(root, p, `${r.id}.md`), 'utf8')).toContain('done: false')
+  })
+  it('updates and coerces cells', async () => {
+    const p = await createDatabase(root, schema)
+    const r = await addRow(root, p)
+    await updateCell(root, p, r.id, 'title', 'Viết test')
+    await updateCell(root, p, r.id, 'points', '5')
+    await updateCell(root, p, r.id, 'done', true)
+    await updateCell(root, p, r.id, 'status', 'Đang làm')
+    expect((await readDatabase(root, p)).rows[0].values).toMatchObject({ title: 'Viết test', points: 5, done: true, status: 'Đang làm' })
+  })
+  it('rejects invalid values and unknown columns', async () => {
+    const p = await createDatabase(root, schema)
+    const r = await addRow(root, p)
+    await expect(updateCell(root, p, r.id, 'points', 'abc')).rejects.toThrow()
+    await expect(updateCell(root, p, r.id, 'status', 'Khác')).rejects.toThrow()
+    await expect(updateCell(root, p, r.id, 'nope', 1)).rejects.toThrow()
+    await expect(updateCell(root, p, '../x', 'title', 'a')).rejects.toThrow()
+  })
+  it('moves deleted rows to .workspace/trash', async () => {
+    const p = await createDatabase(root, schema)
+    const r = await addRow(root, p)
+    await deleteRow(root, p, r.id)
+    expect((await readDatabase(root, p)).rows).toHaveLength(0)
+    expect(readdirSync(join(root, '.workspace', 'trash'))).toHaveLength(1)
+  })
+  it('database folders do not show up as page folders', async () => {
+    await createDatabase(root, schema)
+    expect(await listPages(root)).toEqual([])
+  })
+})

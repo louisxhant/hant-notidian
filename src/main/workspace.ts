@@ -32,6 +32,9 @@ export async function listPages(root: string, dir = ''): Promise<PageNode[]> {
     if (IGNORED(e.name)) continue
     const rel = dir ? `${dir}/${e.name}` : e.name
     if (e.isDirectory()) {
+      // a folder holding schema.json is a database, shown separately from pages
+      const isDb = await fs.access(join(root, rel, 'schema.json')).then(() => true, () => false)
+      if (isDb) continue
       nodes.push({ name: e.name, path: rel, isDir: true, children: await listPages(root, rel) })
     } else if (e.name.endsWith('.md')) {
       nodes.push({ name: e.name.replace(/\.md$/, ''), path: rel, isDir: false })
