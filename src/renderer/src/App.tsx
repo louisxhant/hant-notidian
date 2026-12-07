@@ -194,6 +194,12 @@ export function App() {
   useEffect(() => {
     applyAppearance(appearance)
     localStorage.setItem('appearance', JSON.stringify(appearance))
+    if (appearance.theme !== 'system' || typeof matchMedia !== 'function') return
+    // "Theo hệ thống": follow the OS when it switches between light and dark
+    const mq = matchMedia('(prefers-color-scheme: dark)')
+    const onChange = () => applyAppearance(appearance)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
   }, [appearance])
 
   useEffect(() => {
@@ -245,7 +251,7 @@ export function App() {
         <button onClick={newPage}>+ Trang mới</button>
         <button onClick={() => go('newdb')}>+ Database mới</button>
         {conflicts.length > 0 && (
-          <button onClick={() => go('conflicts')} style={{ background: '#FDF0E1', color: '#8A4A0B' }}>
+          <button className="warnbtn" onClick={() => go('conflicts')}>
             ⚠ {conflicts.length} xung đột cần xử lý
           </button>
         )}

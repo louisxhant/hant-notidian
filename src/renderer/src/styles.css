@@ -1,5 +1,5 @@
-:root { --text:#1F1E1C; --muted:#5E5B56; --side:#F4F3F0; --line:#E6E3DE; --accent:#2456B8; --bg:#FFFFFF; --hover:#E7E4DE; --sel:#EEF3FC; --fs:14px; }
-:root[data-theme=dark] { --text:#ECEBE8; --muted:#A8A49D; --side:#232220; --line:#3A3835; --bg:#1A1918; --hover:#34322F; --sel:#26334D; }
+:root { color-scheme:light; --text:#1F1E1C; --muted:#5E5B56; --side:#F4F3F0; --line:#E6E3DE; --accent:#2456B8; --on-accent:#fff; --bg:#FFFFFF; --hover:#E7E4DE; --sel:#EEF3FC; --fs:14px; --ok:#14563F; --ok-bg:#E9F2EE; --warn:#8A4A0B; --warn-bg:#FDF0E1; --danger:#A3361F; --danger-bg:#FBEAE6; --mark:var(--mark); --shadow:var(--shadow); --shadow-lg:var(--shadow-lg); --scrim:var(--scrim) }
+:root[data-theme=dark] { color-scheme:dark; --text:#ECEBE8; --muted:#A8A49D; --side:#232220; --line:#3A3835; --bg:#1A1918; --hover:#34322F; --sel:#26334D; --on-accent:#1A1918; --ok:#6FCF9F; --ok-bg:#16291F; --warn:#E8B070; --warn-bg:#33270F; --danger:#F08A75; --danger-bg:#35201B; --mark:#F2C14E; --shadow:rgba(0,0,0,.5); --shadow-lg:rgba(0,0,0,.6); --scrim:rgba(0,0,0,.6) }
 * { box-sizing: border-box }
 body { margin:0; font:var(--fs)/1.5 Inter, system-ui, sans-serif; color:var(--text); background:var(--bg) }
 .app { display:flex; height:100vh }
@@ -12,7 +12,7 @@ body { margin:0; font:var(--fs)/1.5 Inter, system-ui, sans-serif; color:var(--te
 .doc { max-width:760px; margin:0 auto }
 .status { font-size:12px; color:var(--muted); margin-bottom:12px }
 .empty { display:flex; height:100vh; align-items:center; justify-content:center; flex-direction:column; gap:12px }
-.empty button { padding:10px 16px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; font:inherit; cursor:pointer; min-height:44px }
+.empty button { padding:10px 16px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:var(--on-accent); font:inherit; cursor:pointer; min-height:44px }
 .ProseMirror { outline:none; min-height:300px }
 .ProseMirror h1 { font-size:40px; line-height:1.15; margin:0 0 12px }
 .ProseMirror h2 { font-size:26px }
@@ -30,8 +30,8 @@ body { margin:0; font:var(--fs)/1.5 Inter, system-ui, sans-serif; color:var(--te
 .dbview td input:focus, .dbview td select:focus { border-color:var(--accent); background:var(--bg) }
 .dbview button { padding:6px 12px; border:1px solid var(--line); background:var(--bg); border-radius:8px; font:inherit; cursor:pointer; min-height:36px }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0) }
-.overlay { position:fixed; inset:0; background:rgba(31,30,28,.35); display:flex; justify-content:center; align-items:flex-start; padding-top:12vh; z-index:10 }
-.searchbox { width:min(640px, 92vw); background:var(--bg); border-radius:12px; box-shadow:0 12px 40px rgba(31,30,28,.25); padding:12px; display:flex; flex-direction:column; gap:8px }
+.overlay { position:fixed; inset:0; background:var(--scrim); display:flex; justify-content:center; align-items:flex-start; padding-top:12vh; z-index:10 }
+.searchbox { width:min(640px, 92vw); background:var(--bg); border-radius:12px; box-shadow:0 12px 40px var(--shadow-lg); padding:12px; display:flex; flex-direction:column; gap:8px }
 .searchbox input { font:inherit; font-size:16px; padding:10px 12px; border:1px solid var(--line); border-radius:8px }
 .searchbox ul { list-style:none; margin:0; padding:0; max-height:50vh; overflow:auto }
 .searchbox li button { display:flex; flex-direction:column; align-items:flex-start; gap:2px; width:100%; border:0; background:transparent; font:inherit; text-align:left; padding:8px 10px; border-radius:8px; cursor:pointer; min-height:44px }
@@ -57,20 +57,20 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .comments textarea, .comments input { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); width:100% }
 .comments button { padding:6px 10px; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; font:inherit; cursor:pointer; min-height:34px }
 .thread { border:1px solid var(--line); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:6px }
-.thread blockquote { margin:0; padding-left:8px; border-left:2px solid #E0A100; color:var(--muted) }
+.thread blockquote { margin:0; padding-left:8px; border-left:2px solid var(--mark); color:var(--muted) }
 .thread p { margin:0 }
 .thread .row { display:flex; gap:6px; flex-wrap:wrap }
 .newc { display:flex; flex-direction:column; gap:6px }
-.slash { position:fixed; z-index:20; width:260px; max-height:300px; overflow:auto; background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(31,30,28,.18); padding:6px; display:flex; flex-direction:column }
+.slash { position:fixed; z-index:20; width:260px; max-height:300px; overflow:auto; background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px var(--shadow); padding:6px; display:flex; flex-direction:column }
 .slash button { display:flex; justify-content:space-between; gap:8px; border:0; background:transparent; color:var(--text); font:inherit; padding:6px 8px; border-radius:6px; min-height:36px; cursor:pointer; text-align:left }
 .slash button.sel { background:var(--sel) }
 .empty .link { background:transparent; color:var(--accent); border:0; min-height:32px; text-decoration:underline }
 .switcher { position:relative }
 .side .wsbtn { display:flex; align-items:center; gap:10px; min-height:44px; padding:8px }
-.logo { width:28px; height:28px; border-radius:6px; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; flex:none }
+.logo { width:28px; height:28px; border-radius:6px; background:var(--accent); color:var(--on-accent); display:flex; align-items:center; justify-content:center; font-weight:700; flex:none }
 .wsname { display:flex; flex-direction:column; flex:1; min-width:0 }
 .wsname .ws { padding:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.menu { position:absolute; left:0; right:0; top:100%; z-index:15; background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(31,30,28,.18); padding:6px; display:flex; flex-direction:column }
+.menu { position:absolute; left:0; right:0; top:100%; z-index:15; background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px var(--shadow); padding:6px; display:flex; flex-direction:column }
 .side .menu button { font:12px 'JetBrains Mono', monospace; overflow-wrap:anywhere }
 .side-foot { border-top:1px solid var(--line); padding-top:8px; display:flex; flex-direction:column; gap:2px }
 .pagebar { display:flex; gap:8px; align-items:center; margin-bottom:12px }
@@ -86,7 +86,7 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .coleditor ul { list-style:none; padding:0; display:flex; flex-direction:column; gap:8px }
 .coleditor li { display:flex; gap:6px; align-items:center; flex-wrap:wrap }
 .coleditor button, .newdb button { padding:6px 10px; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; font:inherit; cursor:pointer; min-height:34px }
-.coleditor button.primary { background:var(--accent); border-color:var(--accent); color:#fff }
+.coleditor button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent) }
 .coleditor button:disabled { opacity:.5; cursor:default }
 .coleditor .row { display:flex; gap:8px; flex-wrap:wrap }
 .newdb label { display:flex; gap:8px; align-items:center }
@@ -96,7 +96,7 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .toc h2 { font-size:14px; margin:0 0 4px }
 .toc button { border:0; background:transparent; color:var(--text); font:inherit; text-align:left; padding:3px 0; cursor:pointer; min-height:28px }
 .toc button:hover { text-decoration:underline }
-.fmtbar { position:fixed; z-index:20; display:flex; gap:2px; padding:4px; background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(31,30,28,.18) }
+.fmtbar { position:fixed; z-index:20; display:flex; gap:2px; padding:4px; background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px var(--shadow) }
 .fmtbar button { width:32px; height:32px; border:0; border-radius:6px; background:transparent; color:var(--text); font:600 13px Inter, sans-serif; cursor:pointer }
 .fmtbar button.on { background:var(--sel); color:var(--accent) }
 .fmtbar select { font:inherit; font-size:12px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text) }
@@ -111,7 +111,7 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .ProseMirror img { max-width:100%; height:auto; border-radius:8px }
 .ProseMirror img.ProseMirror-selectednode { outline:2px solid var(--accent) }
 .syncline { font-size:12px; color:var(--muted); padding:4px 10px }
-.history { width:min(860px, 94vw); max-height:80vh; overflow:auto; background:var(--bg); border-radius:12px; box-shadow:0 12px 40px rgba(31,30,28,.25); padding:16px; display:flex; flex-direction:column; gap:8px }
+.history { width:min(860px, 94vw); max-height:80vh; overflow:auto; background:var(--bg); border-radius:12px; box-shadow:0 12px 40px var(--shadow-lg); padding:16px; display:flex; flex-direction:column; gap:8px }
 .history header { display:flex; justify-content:space-between; align-items:center }
 .history h2 { margin:0; font-size:18px }
 .history header button { border:0; background:transparent; color:var(--text); font-size:16px; cursor:pointer; min-width:36px; min-height:36px }
@@ -120,7 +120,7 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .history li button { width:100%; text-align:left; border:0; background:transparent; color:var(--text); font:inherit; padding:8px; border-radius:8px; cursor:pointer; min-height:40px }
 .history li button.sel { background:var(--sel) }
 .history pre { background:var(--side); padding:12px; border-radius:8px; white-space:pre-wrap; max-height:40vh; overflow:auto; margin:0 0 8px }
-.history .primary { padding:8px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; font:inherit; cursor:pointer; min-height:40px }
+.history .primary { padding:8px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:var(--on-accent); font:inherit; cursor:pointer; min-height:40px }
 .history .primary:disabled { opacity:.5 }
 
 .fold { border:0; background:transparent; color:var(--muted); cursor:pointer; width:20px; height:20px; padding:0; margin-right:2px; font-size:11px; transform:rotate(90deg); vertical-align:middle; user-select:none }
@@ -147,3 +147,6 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .math.empty { color:var(--muted); font-style:italic }
 .math-src { font:13px 'JetBrains Mono', monospace; width:100%; padding:6px 8px; border:1px solid var(--accent); border-radius:8px; background:var(--bg); color:var(--text) }
 .math-inline .math-src { width:16em }
+
+.warnbtn { background:var(--warn-bg) !important; color:var(--warn) !important }
+.ProseMirror mark.comment { background:color-mix(in srgb, var(--mark) 35%, transparent); border-radius:2px }

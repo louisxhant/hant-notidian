@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import type { WorkspaceConfig } from '../../main/config'
 import type { SyncStatus } from '../../main/syncstatus'
 
-export interface Appearance { accent: string; theme: 'light' | 'dark'; fontSize: number }
+export interface Appearance { accent: string; theme: 'light' | 'dark' | 'system'; fontSize: number }
 export const DEFAULT_APPEARANCE: Appearance = { accent: '#2456B8', theme: 'light', fontSize: 14 }
-const ACCENTS = ['#2456B8', '#1F1E1C', '#0F766E', '#B4531B']
+/** [colour on a light page, colour on a dark page]: the dark one must stay readable as link/text colour */
+const ACCENTS: Record<string, string> = { '#2456B8': '#7BA2F0', '#1F1E1C': '#ECEBE8', '#0F766E': '#4FD1C5', '#B4531B': '#F0935A' }
 
 export function loadAppearance(): Appearance {
   try {
@@ -14,11 +15,18 @@ export function loadAppearance(): Appearance {
   }
 }
 
-export function applyAppearance(a: Appearance): void {
+export const prefersDark = () => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches
+
+export function resolveTheme(a: Appearance, systemDark = prefersDark()): 'light' | 'dark' {
+  return a.theme === 'system' ? (systemDark ? 'dark' : 'light') : a.theme
+}
+
+export function applyAppearance(a: Appearance, systemDark = prefersDark()): void {
   const r = document.documentElement
-  r.style.setProperty('--accent', a.accent)
+  const theme = resolveTheme(a, systemDark)
+  r.style.setProperty('--accent', theme === 'dark' ? (ACCENTS[a.accent] ?? a.accent) : a.accent)
   r.style.setProperty('--fs', `${a.fontSize}px`)
-  r.dataset.theme = a.theme
+  r.dataset.theme = theme
 }
 
 const SHORTCUTS: [string, string][] = [
@@ -80,14 +88,15 @@ export function Settings({ appearance, onAppearance, onConfig, onDataChanged, on
           <p>Giao diện lưu theo từng máy, không đồng bộ qua OneDrive.</p>
           <fieldset>
             <legend>Màu nhấn</legend>
-            {ACCENTS.map((c) => (
-              <button key={c} aria-label={`Màu ${c}`} aria-pressed={appearance.accent === c} className="swatch" style={{ background: c, outline: appearance.accent === c ? '2px solid #1F1E1C' : 'none' }} onClick={() => onAppearance({ ...appearance, accent: c })} />
+            {Object.keys(ACCENTS).map((c) => (
+              <button key={c} aria-label={`Màu ${c}`} aria-pressed={appearance.accent === c} className="swatch" style={{ background: c, outline: appearance.accent === c ? '2px solid var(--text)' : 'none' }} onClick={() => onAppearance({ ...appearance, accent: c })} />
             ))}
           </fieldset>
           <label>Chế độ{' '}
             <select value={appearance.theme} onChange={(e) => onAppearance({ ...appearance, theme: e.target.value as Appearance['theme'] })}>
               <option value="light">Sáng</option>
               <option value="dark">Tối</option>
+              <option value="system">Theo hệ thống</option>
             </select>
           </label>
           <label>Cỡ chữ ({appearance.fontSize}px){' '}
