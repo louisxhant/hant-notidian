@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { WorkspaceConfig } from '../../main/config'
+import type { SyncStatus } from '../../main/syncstatus'
 
 export interface Appearance { accent: string; theme: 'light' | 'dark'; fontSize: number }
 export const DEFAULT_APPEARANCE: Appearance = { accent: '#2456B8', theme: 'light', fontSize: 14 }
@@ -31,20 +32,28 @@ const SHORTCUTS: [string, string][] = [
   ['Hoàn tác / Làm lại', 'Ctrl Z / Ctrl Shift Z']
 ]
 
-type Tab = 'appearance' | 'editor' | 'shortcuts' | 'data'
-const TABS: [Tab, string][] = [['appearance', 'Giao diện'], ['editor', 'Trình soạn thảo'], ['shortcuts', 'Phím tắt'], ['data', 'Xuất / nhập dữ liệu']]
+type Tab = 'appearance' | 'editor' | 'sync' | 'shortcuts' | 'data'
+const TABS: [Tab, string][] = [['appearance', 'Giao diện'], ['editor', 'Trình soạn thảo'], ['sync', 'Lưu trữ & đồng bộ'], ['shortcuts', 'Phím tắt'], ['data', 'Xuất / nhập dữ liệu']]
 
-export function Settings({ appearance, onAppearance, onConfig, onDataChanged }: {
+export function Settings({ appearance, onAppearance, onConfig, onDataChanged, onOpenConflicts }: {
   appearance: Appearance
   onAppearance: (a: Appearance) => void
   onConfig: (c: WorkspaceConfig) => void
   onDataChanged: () => void
+  onOpenConflicts: () => void
 }) {
   const [tab, setTab] = useState<Tab>('appearance')
   const [cfg, setCfg] = useState<WorkspaceConfig | null>(null)
   const [msg, setMsg] = useState('')
+  const [sync, setSync] = useState<SyncStatus | null>(null)
+  const [syncErr, setSyncErr] = useState('')
 
   useEffect(() => { window.api.readConfig().then(setCfg) }, [])
+  useEffect(() => {
+    if (tab !== 'sync') return
+    setSync(null); setSyncErr('')
+    window.api.syncStatus().then(setSync, (e) => setSyncErr((e as Error).message))
+  }, [tab])
 
   const saveCfg = async (patch: Partial<WorkspaceConfig>) => {
     try {
@@ -102,6 +111,40 @@ export function Settings({ appearance, onAppearance, onConfig, onDataChanged }: 
           <label>Tự lưu sau khi ngừng gõ ({cfg.saveDebounceMs} ms){' '}
             <input type="range" min={300} max={10000} step={100} value={cfg.saveDebounceMs} onChange={(e) => setCfg({ ...cfg, saveDebounceMs: Number(e.target.value) })} onMouseUp={() => saveCfg({})} onKeyUp={() => saveCfg({})} />
           </label>
+        </section>
+      )}
+
+      {tab === 'sync' && (
+        <section>
+          {syncErr && <p role="alert">{syncErr}</p>}
+          {!sync && !syncErr && <p>Đang kiểm tra…</p>}
+          {sync && (
+            <>
+              <p><strong>Workspace:</strong> <code>{sync.root}</code></p>
+              <p>
+                {sync.oneDrive.inOneDrive
+                  ? <>✓ Nằm trong OneDrive (<code>{sync.oneDrive.folder}</code>); OneDrive tự đồng bộ, app không gọi API của OneDrive.</>
+                  : <>⚠ Thư mục này không nằm trong thư mục OneDrive nên sẽ không được đồng bộ lên đám mây.</>}
+              </p>
+              <p><strong>Chỉ mục tìm kiếm:</strong> <code>{sync.indexDir}</code> (cục bộ, không đồng bộ).</p>
+              <p>
+                <strong>Xung đột:</strong> {sync.conflicts === 0 ? 'không có' : `${sync.conflicts} trang`}{' '}
+                {sync.conflicts > 0 && <button onClick={onOpenConflicts}>Xử lý ngay</button>}
+              </p>
+              <div>
+                <strong>Đường dẫn quá dài (trên 240 ký tự, Windows giới hạn 260):</strong>{' '}
+                {sync.longPaths.length === 0 ? 'không có' : `${sync.longPaths.length} mục`}
+                <ul>{sync.longPaths.slice(0, 20).map((l) => <li key={l.path}><code>{l.path}</code> · {l.length}</li>)}</ul>
+                {sync.longPaths.length > 0 && <p className="status">Rút ngắn tên thư mục/trang, hoặc bật “long path” của Windows.</p>}
+              </div>
+              <div>
+                <strong>Tệp chỉ có trên đám mây (Files On-Demand):</strong>{' '}
+                {sync.onlineOnly.length === 0 ? 'không có' : `${sync.onlineOnly.length} tệp`}
+                <ul>{sync.onlineOnly.slice(0, 20).map((f) => <li key={f}><code>{f}</code></li>)}</ul>
+                {sync.onlineOnly.length > 0 && <p className="status">Tìm kiếm không đọc được nội dung các tệp này. Chuột phải thư mục trong Explorer → “Luôn giữ trên thiết bị này”.</p>}
+              </div>
+            </>
+          )}
         </section>
       )}
 

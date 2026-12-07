@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Column } from '../../main/databases'
 import { Editor, type OutlineItem } from './Editor'
+import { HistoryPanel } from './HistoryPanel'
 import { TocPanel } from './TocPanel'
 import { BacklinksPanel } from './BacklinksPanel'
 import type { Editor as TipTapEditor } from '@tiptap/react'
@@ -55,6 +56,8 @@ export function App() {
   const [tiptap, setTiptap] = useState<TipTapEditor | null>(null)
   const [linkStyle, setLinkStyle] = useState<'wiki' | 'markdown'>('wiki')
   const [picker, setPicker] = useState<((path: string) => void) | null>(null)
+  const [showHistory, setShowHistory] = useState(false)
+  const [inOneDrive, setInOneDrive] = useState<boolean | null>(null)
   const [searching, setSearching] = useState(false)
   const [openDb, setOpenDb] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -64,6 +67,7 @@ export function App() {
     setTree(await window.api.listPages())
     setConflicts(await window.api.listConflicts())
     setDbs(await window.api.listDatabases())
+    setInOneDrive((await window.api.oneDrive()).inOneDrive)
   }, [])
 
   /** Write a not-yet-saved edit right now (used before switching page or workspace). */
@@ -254,13 +258,16 @@ export function App() {
         ))}
         <Tree nodes={tree} active={page?.path ?? null} onOpen={open} />
         <div style={{ marginTop: 'auto' }} className="side-foot">
+          {inOneDrive !== null && (
+            <div className="syncline" role="status">{inOneDrive ? '✓ Trong thư mục OneDrive' : '⚠ Không nằm trong OneDrive'}</div>
+          )}
           <button onClick={() => go('trash')}>Thùng rác</button>
           <button onClick={() => go('settings')}>Cài đặt</button>
         </div>
       </nav>
       <main className="main">
         {view === 'settings' ? (
-          <Settings appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} />
+          <Settings appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
         ) : view === 'conflicts' ? (
           <ConflictPanel conflicts={conflicts} onDone={refresh} />
         ) : view === 'newdb' ? (
@@ -274,6 +281,7 @@ export function App() {
             <div className="doc">
               <div className="pagebar">
                 <span className="status" role="status">{status}</span>
+                <button onClick={() => setShowHistory(true)}>Lịch sử phiên bản</button>
                 <button onClick={() => window.api.reveal(page.path)}>Mở trong Explorer</button>
                 <button onClick={deletePage}>Xoá trang</button>
               </div>
@@ -289,6 +297,19 @@ export function App() {
           <div className="doc status">Chọn một trang ở thanh bên hoặc tạo trang mới. {status}</div>
         )}
       </main>
+      {showHistory && page && (
+        <HistoryPanel
+          page={page.path}
+          onClose={() => setShowHistory(false)}
+          onRestore={async (id) => {
+            await flush()
+            await window.api.restoreVersion(page.path, id)
+            setShowHistory(false)
+            setPage(null) // remount the editor with the restored text
+            await open(page.path)
+          }}
+        />
+      )}
       {searching && (
         <SearchBox
           onClose={() => { setSearching(false); setPicker(null) }}

@@ -15,6 +15,6 @@ Tech stack (đề xuất cho issue #2): Electron + Vite + React + TypeScript, so
 
 ## Trạng thái
 
-Đã có: chọn workspace, cây trang, soạn Markdown với tự lưu nguyên tử, slash menu `/`, bình luận (lưu ở `.workspace/comments/`), database dạng bảng, tìm kiếm Ctrl K (SQLite FTS5 ở `%LOCALAPPDATA%`), phát hiện và gộp xung đột OneDrive, màn Cài đặt (giao diện, editor, phím tắt, xuất/nhập).
+Đã có: chọn và chuyển workspace, cây trang, soạn Markdown với tự lưu nguyên tử, slash menu `/`, thanh định dạng nổi, việc cần làm, ảnh/file đính kèm, liên kết `[[trang]]` và backlinks, mục lục, bình luận (`.workspace/comments/`), database dạng bảng (cột, sắp xếp, lọc), tìm kiếm Ctrl K (SQLite FTS5 ở `%LOCALAPPDATA%`), phát hiện và gộp xung đột OneDrive, thùng rác, lịch sử phiên bản (`.workspace/history/`), nhật ký hôm nay, kiểm tra đồng bộ (đường dẫn dài, tệp chỉ có trên đám mây), màn Cài đặt, CI.
 
-Chưa có: xem issue [#9](https://github.com/louisxhant/hant-notidian/issues/9).
+Chưa có: xem issue [#17](https://github.com/louisxhant/hant-notidian/issues/17).
