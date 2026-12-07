@@ -35,10 +35,15 @@ function installSyntax(md: MD): void {
   md.__notidian = true
   const lineOf = (state: MD, n: number): string => state.src.slice(state.bMarks[n] + state.tShift[n], state.eMarks[n])
 
-  md.block.ruler.before('paragraph', 'details', (state: MD, start: number, _end: number, silent: boolean) => {
+  md.block.ruler.before('paragraph', 'details', (state: MD, start: number, end: number, silent: boolean) => {
     if (state.sCount[start] - state.blkIndent >= 4) return false
-    const line = lineOf(state, start).trim()
-    const sum = /^<summary>(.*)<\/summary>$/.exec(line)
+    let line = lineOf(state, start).trim()
+    let last = start
+    // a title with a line break (Shift+Enter) spans several lines, up to the closing tag
+    if (line.startsWith('<summary>')) {
+      while (!line.endsWith('</summary>') && last + 1 < end && lineOf(state, last + 1).trim() !== '') line += '\n' + lineOf(state, ++last).trim()
+    }
+    const sum = /^<summary>([\s\S]*)<\/summary>$/.exec(line)
     const type = line === '<details>' ? 'details_open' : line === '</details>' ? 'details_close' : sum ? 'summary' : null
     if (!type) return false
     if (silent) return true
@@ -51,7 +56,7 @@ function installSyntax(md: MD): void {
     } else {
       state.push(type, 'details', type === 'details_open' ? 1 : -1).block = true
     }
-    state.line = start + 1
+    state.line = last + 1
     return true
   }, { alt: ['paragraph', 'reference', 'blockquote', 'list'] })
   md.renderer.rules.details_open = () => '<details>\n'

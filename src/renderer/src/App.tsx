@@ -112,6 +112,7 @@ export function App() {
     setLinkStyle(cfg.linkStyle)
     setKeymap(await window.api.readKeymap())
     setRoot(r)
+    setNotices([])
     setPage(null)
     setOpenDb(null)
     setView('page')

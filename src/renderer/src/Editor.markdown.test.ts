@@ -304,3 +304,16 @@ describe('inline formula next to text', () => {
     expect(again.getJSON()).toEqual(e.getJSON())
   })
 })
+
+describe('toggle title with a line break', () => {
+  it('survives a reload', () => {
+    const text = (t: string) => ({ type: 'text', text: t })
+    const e = make('')
+    e.commands.setContent({ type: 'doc', content: [{ type: 'details', content: [
+      { type: 'summary', content: [text('dòng một'), { type: 'hardBreak' }, text('dòng hai')] },
+      { type: 'paragraph', content: [text('bên trong')] }
+    ] }] })
+    const again = make(md(e))
+    expect(again.getJSON().content![0]).toEqual(e.getJSON().content![0])
+  })
+})
