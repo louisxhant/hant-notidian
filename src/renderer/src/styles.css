@@ -90,3 +90,21 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .coleditor button:disabled { opacity:.5; cursor:default }
 .coleditor .row { display:flex; gap:8px; flex-wrap:wrap }
 .newdb label { display:flex; gap:8px; align-items:center }
+.rightcol { flex:1 1 280px; max-width:340px; display:flex; flex-direction:column; gap:20px }
+.rightcol .comments { max-width:none; flex:none }
+.toc { font-size:13px; display:flex; flex-direction:column; gap:4px }
+.toc h2 { font-size:14px; margin:0 0 4px }
+.toc button { border:0; background:transparent; color:var(--text); font:inherit; text-align:left; padding:3px 0; cursor:pointer; min-height:28px }
+.toc button:hover { text-decoration:underline }
+.fmtbar { position:fixed; z-index:20; display:flex; gap:2px; padding:4px; background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(31,30,28,.18) }
+.fmtbar button { width:32px; height:32px; border:0; border-radius:6px; background:transparent; color:var(--text); font:600 13px Inter, sans-serif; cursor:pointer }
+.fmtbar button.on { background:var(--sel); color:var(--accent) }
+.fmtbar select { font:inherit; font-size:12px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text) }
+.ProseMirror ul[data-type=taskList] { list-style:none; padding-left:4px }
+.ProseMirror ul[data-type=taskList] li { display:flex; gap:8px; align-items:flex-start }
+.ProseMirror ul[data-type=taskList] li > label { flex:none; margin-top:3px }
+.ProseMirror ul[data-type=taskList] li > div { flex:1 }
+.ProseMirror ul[data-type=taskList] li[data-checked=true] > div { color:var(--muted); text-decoration:line-through }
+.ProseMirror pre { background:var(--side); padding:12px 14px; border-radius:10px; overflow-x:auto }
+.ProseMirror pre code { background:transparent; padding:0 }
+.ProseMirror a { color:var(--accent) }

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Column } from '../../main/databases'
-import { Editor } from './Editor'
+import { Editor, type OutlineItem } from './Editor'
+import { TocPanel } from './TocPanel'
+import type { Editor as TipTapEditor } from '@tiptap/react'
 import { Settings, loadAppearance, applyAppearance, type Appearance } from './Settings'
 import { SearchBox } from './SearchBox'
 import { DatabaseView } from './DatabaseView'
@@ -48,6 +50,8 @@ export function App() {
   const [appearance, setAppearance] = useState<Appearance>(loadAppearance)
   const [debounceMs, setDebounceMs] = useState(1500)
   const [selection, setSelection] = useState('')
+  const [outline, setOutline] = useState<OutlineItem[]>([])
+  const [tiptap, setTiptap] = useState<TipTapEditor | null>(null)
   const [searching, setSearching] = useState(false)
   const [openDb, setOpenDb] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -92,6 +96,7 @@ export function App() {
   }
   const open = async (p: string) => {
     await flush()
+    setOutline([])
     setPage(await window.api.readPage(p))
     setOpenDb(null)
     setView('page')
@@ -265,9 +270,12 @@ export function App() {
                 <button onClick={() => window.api.reveal(page.path)}>Mở trong Explorer</button>
                 <button onClick={deletePage}>Xoá trang</button>
               </div>
-              <Editor key={page.path} initial={page.body} onChange={onChange} onSelect={setSelection} />
+              <Editor key={page.path} initial={page.body} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
-            <CommentsPanel key={page.path} page={page.path} selection={selection} />
+            <div className="rightcol">
+              <TocPanel items={outline} onJump={(pos) => tiptap?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()} />
+              <CommentsPanel key={page.path} page={page.path} selection={selection} />
+            </div>
           </div>
         ) : (
           <div className="doc status">Chọn một trang ở thanh bên hoặc tạo trang mới. {status}</div>
