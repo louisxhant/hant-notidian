@@ -1,11 +1,15 @@
 import { useRef, useState } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import type { Editor as TipTapEditor } from '@tiptap/react'
+import { mergeAttributes } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
+import Image from '@tiptap/extension-image'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Markdown } from 'tiptap-markdown'
+import { resolveFromPage, relFromPage, findPage, wikiLinkAt } from '../../main/linkpaths'
 
-interface Cmd { label: string; hint: string; run: (e: TipTapEditor) => void }
+interface Ctx { pickFile: (kind: 'image' | 'file') => void; pickPage: () => void }
+interface Cmd { label: string; hint: string; run: (e: TipTapEditor, ctx: Ctx) => void }
 
 const COMMANDS: Cmd[] = [
   { label: 'Văn bản', hint: '', run: (e) => e.chain().focus().setParagraph().run() },
@@ -17,7 +21,10 @@ const COMMANDS: Cmd[] = [
   { label: 'Việc cần làm', hint: '[]', run: (e) => e.chain().focus().toggleTaskList().run() },
   { label: 'Trích dẫn', hint: '>', run: (e) => e.chain().focus().toggleBlockquote().run() },
   { label: 'Khối code', hint: '```', run: (e) => e.chain().focus().toggleCodeBlock().run() },
-  { label: 'Đường kẻ', hint: '---', run: (e) => e.chain().focus().setHorizontalRule().run() }
+  { label: 'Đường kẻ', hint: '---', run: (e) => e.chain().focus().setHorizontalRule().run() },
+  { label: 'Ảnh', hint: '', run: (_e, c) => c.pickFile('image') },
+  { label: 'File đính kèm', hint: '', run: (_e, c) => c.pickFile('file') },
+  { label: 'Liên kết tới trang', hint: '[[', run: (_e, c) => c.pickPage() }
 ]
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase()
@@ -33,9 +40,50 @@ export function filterCommands(q: string): Cmd[] {
   return COMMANDS.filter((c) => fold(c.label).includes(f))
 }
 
-/** Extensions shared by the editor and its tests. Underline is left out: Markdown has no underline. */
-export function makeExtensions() {
-  return [StarterKit.configure({ underline: false }), TaskList, TaskItem.configure({ nested: true }), Markdown.configure({ tightLists: true })]
+/** Where an image written in `pagePath` as `src` can be loaded from. */
+export function assetUrl(pagePath: string, src: string): string {
+  const rel = resolveFromPage(pagePath, src)
+  return rel ? `notidian-asset://f/${rel.split('/').map(encodeURIComponent).join('/')}` : src
+}
+
+/**
+ * Extensions shared by the editor and its tests. Underline is left out
+ * (Markdown has none). Image `src` stays relative in the document and in the
+ * .md file; only the DOM gets the loadable URL.
+ */
+export function makeExtensions(pagePath = '') {
+  // Block-level image with its own serializer: tiptap-markdown's inline-image output can
+  // merge the surrounding paragraph into the previous heading, so images are written as
+  // their own block followed by a blank line.
+  const Img = Image.extend({
+    renderHTML({ HTMLAttributes }) {
+      return ['img', mergeAttributes(HTMLAttributes, { src: assetUrl(pagePath, String(HTMLAttributes.src ?? '')) })]
+    },
+    addStorage() {
+      return {
+        markdown: {
+          serialize(state: any, node: any) {
+            const alt = String(node.attrs.alt ?? '').replace(/[[\]]/g, '\\$&')
+            const src = String(node.attrs.src ?? '').replace(/[()]/g, '\\$&')
+            state.write(`![${alt}](${src})`)
+            state.closeBlock(node)
+          },
+          parse: {}
+        }
+      }
+    }
+  })
+  return [StarterKit.configure({ underline: false }), Img, TaskList, TaskItem.configure({ nested: true }), Markdown.configure({ tightLists: true })]
+}
+
+/**
+ * Markdown for the document. The serializer escapes brackets, which would turn
+ * [[wiki links]] into \[\[...\]\]; put them back so other tools see real links.
+ */
+export function toMarkdown(e: TipTapEditor): string {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const md = (e.storage as any).markdown.getMarkdown() as string
+  return md.replace(/\\\[\\\[([^\]\n]+?)\\\]\\\]/g, '[[$1]]')
 }
 
 export interface OutlineItem { level: number; text: string; pos: number }
@@ -50,32 +98,81 @@ export function outlineOf(e: TipTapEditor): OutlineItem[] {
 
 const LANGS = ['', 'javascript', 'typescript', 'json', 'html', 'css', 'python', 'bash', 'sql', 'yaml', 'markdown']
 
-export function Editor({ initial, onChange, onSelect, onOutline, onEditor }: {
+export function Editor({ initial, pagePath, linkStyle, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
   initial: string
+  pagePath: string
+  linkStyle: 'wiki' | 'markdown'
   onChange: (md: string) => void
   onSelect?: (text: string) => void
   onOutline?: (items: OutlineItem[]) => void
   onEditor?: (e: TipTapEditor) => void
+  onNavigate?: (path: string) => void
+  onPickPage?: (insert: (path: string) => void) => void
+  onMessage?: (msg: string) => void
 }) {
   const [menu, setMenu] = useState<{ q: string; x: number; y: number } | null>(null)
   const [sel, setSel] = useState(0)
   const [bar, setBar] = useState<{ x: number; y: number } | null>(null)
-  // handleKeyDown is created once, so it reads the latest menu state through refs
+  // handlers inside useEditor are created once, so they read the latest state through refs
   const menuRef = useRef(menu)
   const selRef = useRef(sel)
   menuRef.current = menu
   selRef.current = sel
   const editorRef = useRef<TipTapEditor | null>(null)
+  const props = useRef({ pagePath, linkStyle, onNavigate, onPickPage, onMessage })
+  props.current = { pagePath, linkStyle, onNavigate, onPickPage, onMessage }
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [accept, setAccept] = useState('image/*')
+
+  const attach = async (files: File[]) => {
+    const e = editorRef.current
+    if (!e) return
+    for (const f of files) {
+      try {
+        const a = await window.api.saveAttachment(props.current.pagePath, f.name || 'ảnh.png', await f.arrayBuffer())
+        if (a.image) e.chain().focus().setImage({ src: a.href, alt: a.name }).run()
+        else e.chain().focus().insertContent({ type: 'text', text: a.name, marks: [{ type: 'link', attrs: { href: a.href } }] }).run()
+      } catch (err) {
+        props.current.onMessage?.((err as Error).message)
+      }
+    }
+  }
+
+  const ctx: Ctx = {
+    pickFile: (kind) => {
+      setAccept(kind === 'image' ? 'image/*' : '')
+      setTimeout(() => fileInput.current?.click(), 0)
+    },
+    pickPage: () => {
+      props.current.onPickPage?.((path) => {
+        const e = editorRef.current
+        if (!e) return
+        const name = path.split('/').pop()!.replace(/\.md$/, '')
+        if (props.current.linkStyle === 'wiki') e.chain().focus().insertContent(`[[${name}]]`).run()
+        else e.chain().focus().insertContent({ type: 'text', text: name, marks: [{ type: 'link', attrs: { href: relFromPage(props.current.pagePath, path) } }] }).run()
+      })
+    }
+  }
 
   const apply = (e: TipTapEditor, cmd: Cmd) => {
     const { $from } = e.state.selection
     e.chain().focus().deleteRange({ from: $from.start(), to: $from.pos }).run()
-    cmd.run(e)
+    cmd.run(e, ctx)
     setMenu(null)
   }
 
+  const open = async (href: string | null, wiki: string | null) => {
+    const p = props.current
+    if (href && /^https?:\/\//i.test(href)) return window.api.openExternal(href)
+    const pages = await window.api.allPages()
+    const target = wiki !== null ? findPage(wiki, pages, p.pagePath) : href ? resolveFromPage(p.pagePath, href) : null
+    if (!target) return p.onMessage?.(wiki !== null ? `Không tìm thấy trang “${wiki}”` : 'Liên kết không hợp lệ')
+    if (target.endsWith('.md')) p.onNavigate?.(target)
+    else await window.api.openFile(target).catch((e) => p.onMessage?.((e as Error).message))
+  }
+
   const editor = useEditor({
-    extensions: makeExtensions(),
+    extensions: makeExtensions(pagePath),
     content: initial,
     onCreate: ({ editor: e }) => {
       onEditor?.(e)
@@ -92,11 +189,33 @@ export function Editor({ initial, onChange, onSelect, onOutline, onEditor }: {
         if (ev.key === 'ArrowUp') { setSel((selRef.current - 1 + items.length) % items.length); return true }
         if (ev.key === 'Enter') { const e = editorRef.current; if (e) apply(e, items[selRef.current % items.length]); return true }
         return false
+      },
+      // Ctrl+click follows a link (a plain click keeps editing the text)
+      handleClick: (view, pos, ev) => {
+        if (!(ev.ctrlKey || ev.metaKey)) return false
+        const a = (ev.target as HTMLElement).closest('a')
+        if (a) { ev.preventDefault(); void open(a.getAttribute('href'), null); return true }
+        const $pos = view.state.doc.resolve(pos)
+        const name = wikiLinkAt($pos.parent.textContent, $pos.parentOffset)
+        if (name) { void open(null, name); return true }
+        return false
+      },
+      handlePaste: (_view, ev) => {
+        const files = [...(ev.clipboardData?.files ?? [])]
+        if (!files.length) return false
+        void attach(files)
+        return true
+      },
+      handleDrop: (_view, ev) => {
+        const files = [...(ev.dataTransfer?.files ?? [])]
+        if (!files.length) return false
+        ev.preventDefault()
+        void attach(files)
+        return true
       }
     },
     onUpdate: ({ editor: e }) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      onChange((e.storage as any).markdown.getMarkdown())
+      onChange(toMarkdown(e))
       onOutline?.(outlineOf(e))
       const { $from, empty } = e.state.selection
       const q = empty ? slashQuery($from.parent.textContent) : null
@@ -136,6 +255,15 @@ export function Editor({ initial, onChange, onSelect, onOutline, onEditor }: {
   return (
     <>
       <EditorContent editor={editor} />
+      <input
+        ref={fileInput}
+        type="file"
+        hidden
+        multiple
+        accept={accept}
+        aria-label="Chọn tệp đính kèm"
+        onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = '' }}
+      />
       {editor && bar && (
         <div role="toolbar" aria-label="Định dạng văn bản" className="fmtbar" style={{ left: bar.x, top: bar.y }}>
           {fmt('B', 'In đậm (Ctrl B)', editor.isActive('bold'), () => editor.chain().focus().toggleBold().run())}

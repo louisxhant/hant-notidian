@@ -1,0 +1,68 @@
+import { describe, it, expect } from 'vitest'
+import { normalizeRel, resolveFromPage, relFromPage, findPage, extractLinks, wikiLinkAt } from './linkpaths'
+
+describe('normalizeRel / resolveFromPage', () => {
+  it('collapses dots and refuses to escape the root', () => {
+    expect(normalizeRel('a/./b/../c')).toBe('a/c')
+    expect(normalizeRel('../x')).toBeNull()
+    expect(normalizeRel('a/../../x')).toBeNull()
+  })
+  it('resolves relative hrefs against the page folder', () => {
+    expect(resolveFromPage('Dự án/Trang.md', '../assets/a%20b.png')).toBe('assets/a b.png')
+    expect(resolveFromPage('Trang.md', 'assets/x.png#frag')).toBe('assets/x.png')
+  })
+  it('ignores urls, absolute paths and escapes', () => {
+    expect(resolveFromPage('a.md', 'https://x.com/a.md')).toBeNull()
+    expect(resolveFromPage('a.md', 'mailto:x@y.z')).toBeNull()
+    expect(resolveFromPage('a.md', '/etc/passwd')).toBeNull()
+    expect(resolveFromPage('a.md', '../../x.md')).toBeNull()
+  })
+})
+
+describe('relFromPage', () => {
+  it('goes up and down as needed, URL-encoded', () => {
+    expect(relFromPage('Dự án/Trang.md', 'assets/a b.png')).toBe('../assets/a%20b.png')
+    expect(relFromPage('Trang.md', 'assets/x.png')).toBe('assets/x.png')
+    expect(relFromPage('a/b/P.md', 'a/c/Q.md')).toBe('../c/Q.md')
+    expect(relFromPage('a/P.md', 'a/Q.md')).toBe('Q.md')
+  })
+  it('round-trips with resolveFromPage', () => {
+    for (const [page, target] of [['Dự án/Trang.md', 'assets/ảnh 1.png'], ['a/b/P.md', 'a/c/Q đ.md'], ['P.md', 'x/y.md']]) {
+      expect(resolveFromPage(page, relFromPage(page, target))).toBe(target)
+    }
+  })
+})
+
+describe('findPage', () => {
+  const paths = ['Kế hoạch.md', 'Dự án/Kiến trúc.md', 'Dự án/Họp.md', 'Cá nhân/Họp.md']
+  it('matches name ignoring case and diacritics', () => {
+    expect(findPage('ke hoach', paths)).toBe('Kế hoạch.md')
+    expect(findPage('KIẾN TRÚC', paths)).toBe('Dự án/Kiến trúc.md')
+    expect(findPage('Dự án/Họp', paths)).toBe('Dự án/Họp.md')
+  })
+  it('prefers the page next to the current one when ambiguous', () => {
+    expect(findPage('Họp', paths, 'Cá nhân/x.md')).toBe('Cá nhân/Họp.md')
+    expect(findPage('Họp', paths, 'Dự án/y.md')).toBe('Dự án/Họp.md')
+  })
+  it('returns null for unknown or empty names', () => {
+    expect(findPage('Không có', paths)).toBeNull()
+    expect(findPage('  ', paths)).toBeNull()
+  })
+})
+
+describe('extractLinks / wikiLinkAt', () => {
+  it('finds wiki and markdown links but not images', () => {
+    const t = 'Xem [[Kế hoạch]] và [[Họp|buổi họp]], [bài](Dự%20án/Họp.md), ![ảnh](assets/a.png)'
+    expect(extractLinks(t)).toEqual([
+      { kind: 'wiki', target: 'Kế hoạch' },
+      { kind: 'wiki', target: 'Họp' },
+      { kind: 'md', target: 'Dự%20án/Họp.md' }
+    ])
+  })
+  it('finds the wiki link under an offset', () => {
+    const t = 'a [[Trang]] b'
+    expect(wikiLinkAt(t, 5)).toBe('Trang')
+    expect(wikiLinkAt(t, 0)).toBeNull()
+    expect(wikiLinkAt(t, 12)).toBeNull()
+  })
+})

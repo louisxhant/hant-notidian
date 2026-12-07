@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Column } from '../../main/databases'
 import { Editor, type OutlineItem } from './Editor'
 import { TocPanel } from './TocPanel'
+import { BacklinksPanel } from './BacklinksPanel'
 import type { Editor as TipTapEditor } from '@tiptap/react'
 import { Settings, loadAppearance, applyAppearance, type Appearance } from './Settings'
 import { SearchBox } from './SearchBox'
@@ -52,6 +53,8 @@ export function App() {
   const [selection, setSelection] = useState('')
   const [outline, setOutline] = useState<OutlineItem[]>([])
   const [tiptap, setTiptap] = useState<TipTapEditor | null>(null)
+  const [linkStyle, setLinkStyle] = useState<'wiki' | 'markdown'>('wiki')
+  const [picker, setPicker] = useState<((path: string) => void) | null>(null)
   const [searching, setSearching] = useState(false)
   const [openDb, setOpenDb] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -72,7 +75,9 @@ export function App() {
   }, [])
 
   const enter = async (r: string) => {
-    setDebounceMs((await window.api.readConfig()).saveDebounceMs)
+    const cfg = await window.api.readConfig()
+    setDebounceMs(cfg.saveDebounceMs)
+    setLinkStyle(cfg.linkStyle)
     setRoot(r)
     setPage(null)
     setOpenDb(null)
@@ -175,7 +180,9 @@ export function App() {
       setRecent(await window.api.recentWorkspaces())
       if (!r) return
       setRoot(r)
-      setDebounceMs((await window.api.readConfig()).saveDebounceMs)
+      const cfg = await window.api.readConfig()
+      setDebounceMs(cfg.saveDebounceMs)
+      setLinkStyle(cfg.linkStyle)
       await refresh()
     })
   }, [refresh])
@@ -253,7 +260,7 @@ export function App() {
       </nav>
       <main className="main">
         {view === 'settings' ? (
-          <Settings appearance={appearance} onAppearance={setAppearance} onConfig={(c) => setDebounceMs(c.saveDebounceMs)} onDataChanged={refresh} />
+          <Settings appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} />
         ) : view === 'conflicts' ? (
           <ConflictPanel conflicts={conflicts} onDone={refresh} />
         ) : view === 'newdb' ? (
@@ -270,10 +277,11 @@ export function App() {
                 <button onClick={() => window.api.reveal(page.path)}>Mở trong Explorer</button>
                 <button onClick={deletePage}>Xoá trang</button>
               </div>
-              <Editor key={page.path} initial={page.body} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
+              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             <div className="rightcol">
               <TocPanel items={outline} onJump={(pos) => tiptap?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()} />
+              <BacklinksPanel key={'b' + page.path} page={page.path} onOpen={open} />
               <CommentsPanel key={page.path} page={page.path} selection={selection} />
             </div>
           </div>
@@ -281,7 +289,15 @@ export function App() {
           <div className="doc status">Chọn một trang ở thanh bên hoặc tạo trang mới. {status}</div>
         )}
       </main>
-      {searching && <SearchBox onClose={() => setSearching(false)} onOpen={(p) => { setSearching(false); open(p) }} />}
+      {searching && (
+        <SearchBox
+          onClose={() => { setSearching(false); setPicker(null) }}
+          onOpen={(p) => {
+            setSearching(false)
+            if (picker) { picker(p); setPicker(null) } else open(p)
+          }}
+        />
+      )}
     </div>
   )
 }

@@ -4,7 +4,10 @@ import { readConfig, writeConfig, exportWorkspace, importFolder, type WorkspaceC
 import { userInfo } from 'os'
 import { listThreads, addThread, reply, setResolved } from './comments'
 import { SearchIndex } from './search'
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, protocol, net } from 'electron'
+import { pathToFileURL } from 'url'
+import { extname } from 'path'
+import { saveAttachment, allPages, backlinks, isImage } from './attachments'
 import { addRecent, loadRecent, existingOnly } from './recent'
 import { moveToTrash, listTrash, restore, purge } from './trash'
 import { journalPath } from './journal'
@@ -13,6 +16,9 @@ import { join } from 'path'
 import { listPages, readPage, writePage, createPage, readRaw } from './workspace'
 import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, updateSchema, type Schema, type Column } from './databases'
 import { listConflicts, resolveConflict, type Conflict, type Resolution } from './conflicts'
+
+// Pasted/attached images are shown through this scheme (the page itself cannot load file:// URLs).
+protocol.registerSchemesAsPrivileged([{ scheme: 'notidian-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
 let root: string | null = null
 let index: SearchIndex | null = null
@@ -44,6 +50,14 @@ function createWindow(): void {
     height: 820,
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false }
   })
+  // never let a link replace the app: external links open in the browser, everything else is blocked
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url !== win.webContents.getURL()) e.preventDefault()
+  })
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
   if (process.env['ELECTRON_RENDERER_URL']) win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   else win.loadFile(join(__dirname, '../renderer/index.html'))
 }
@@ -62,6 +76,27 @@ app.whenReady().then(async () => {
       index = openIndex(last)
     }
   }
+  protocol.handle('notidian-asset', (req) => {
+    const rel = decodeURIComponent(new URL(req.url).pathname).replace(/^\/+/, '')
+    if (!isImage(rel)) return new Response('Not allowed', { status: 403 })
+    try {
+      return net.fetch(pathToFileURL(safeJoin(need(), rel)).toString())
+    } catch {
+      return new Response('Not found', { status: 404 })
+    }
+  })
+  ipcMain.handle('attach:save', (_e, page: string, name: string, bytes: ArrayBuffer) => saveAttachment(need(), page, name, new Uint8Array(bytes)))
+  ipcMain.handle('links:pages', () => allPages(need()))
+  ipcMain.handle('links:backlinks', (_e, page: string) => backlinks(need(), page))
+  ipcMain.handle('shell:openExternal', (_e, url: string) => {
+    if (!/^https?:\/\//i.test(url)) throw new Error('Chỉ mở được liên kết http/https')
+    return shell.openExternal(url)
+  })
+  ipcMain.handle('shell:openFile', (_e, rel: string) => {
+    // only open documents/images from the workspace, never programs or scripts
+    if (!/\.(png|jpe?g|gif|webp|svg|pdf|txt|csv|zip|docx|xlsx|pptx)$/i.test(extname(rel))) throw new Error('Không mở loại tệp này')
+    return shell.openPath(safeJoin(need(), rel))
+  })
   ipcMain.handle('workspace:current', () => root)
   ipcMain.handle('workspace:recent', async () => existingOnly(await loadRecent(recentFile())))
   ipcMain.handle('workspace:open', async (_e, ws: string) => {

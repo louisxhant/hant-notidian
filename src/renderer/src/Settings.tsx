@@ -27,6 +27,7 @@ const SHORTCUTS: [string, string][] = [
   ['Gạch ngang', 'Ctrl Shift S'],
   ['Code nội dòng', 'Ctrl E'],
   ['Mở menu chèn block', '/'],
+  ['Mở liên kết hoặc [[trang]]', 'Ctrl + bấm'],
   ['Hoàn tác / Làm lại', 'Ctrl Z / Ctrl Shift Z']
 ]
 

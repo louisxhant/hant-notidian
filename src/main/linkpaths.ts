@@ -1,0 +1,71 @@
+// Pure path helpers shared by main and renderer: no imports, so they work in both.
+
+/** Collapse "." and ".." in a '/' separated path; null if it climbs out of the root. */
+export function normalizeRel(p: string): string | null {
+  const out: string[] = []
+  for (const part of p.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (!out.length) return null
+      out.pop()
+    } else out.push(part)
+  }
+  return out.join('/')
+}
+
+const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
+
+/** Root-relative path that an href written inside `pageRel` points to. */
+export function resolveFromPage(pageRel: string, href: string): string | null {
+  let h = href
+  try { h = decodeURI(href) } catch { /* keep as written */ }
+  h = h.split('#')[0].split('?')[0]
+  if (!h || /^[a-z][a-z0-9+.-]*:/i.test(h) || h.startsWith('/') || h.startsWith('\\')) return null
+  const dir = dirOf(pageRel)
+  return normalizeRel(dir ? `${dir}/${h}` : h)
+}
+
+/** href (relative to the page's folder) for a root-relative target, URL-encoded. */
+export function relFromPage(pageRel: string, targetRel: string): string {
+  const from = dirOf(pageRel).split('/').filter(Boolean)
+  const to = targetRel.split('/').filter(Boolean)
+  let i = 0
+  while (i < from.length && i < to.length - 1 && from[i] === to[i]) i++
+  const parts = [...from.slice(i).map(() => '..'), ...to.slice(i)]
+  return parts.map(encodeURIComponent).join('/')
+}
+
+const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase()
+const baseName = (p: string) => (p.split('/').pop() ?? p).replace(/\.md$/i, '')
+
+/**
+ * Page a [[wiki link]] means: exact path or file name, ignoring case and
+ * diacritics. Several matches: the one next to the current page, else the shallowest.
+ */
+export function findPage(name: string, paths: string[], fromPage = ''): string | null {
+  const target = fold(name.trim().replace(/\.md$/i, ''))
+  if (!target) return null
+  const hits = paths.filter((p) => fold(p.replace(/\.md$/i, '')) === target || fold(baseName(p)) === target)
+  if (!hits.length) return null
+  const here = dirOf(fromPage)
+  return [...hits].sort((a, b) => Number(dirOf(a) !== here) - Number(dirOf(b) !== here) || a.split('/').length - b.split('/').length || a.localeCompare(b))[0]
+}
+
+export interface FoundLink { kind: 'wiki' | 'md'; target: string }
+
+/** Every [[wiki]] and [text](href) link in a Markdown text (images excluded). */
+export function extractLinks(text: string): FoundLink[] {
+  const out: FoundLink[] = []
+  for (const m of text.matchAll(/\[\[([^\]\n|]+)(?:\|[^\]\n]*)?\]\]/g)) out.push({ kind: 'wiki', target: m[1].trim() })
+  for (const m of text.matchAll(/(?<!!)\[[^\]\n]*\]\(([^)\s]+)\)/g)) out.push({ kind: 'md', target: m[1] })
+  return out
+}
+
+/** Wiki link under a text offset, e.g. cursor inside "[[Trang]]" -> "Trang". */
+export function wikiLinkAt(text: string, offset: number): string | null {
+  for (const m of text.matchAll(/\[\[([^\]\n|]+)(?:\|[^\]\n]*)?\]\]/g)) {
+    const start = m.index ?? 0
+    if (offset >= start && offset <= start + m[0].length) return m[1].trim()
+  }
+  return null
+}
