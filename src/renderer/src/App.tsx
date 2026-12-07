@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Editor } from './Editor'
+import { Settings, loadAppearance, applyAppearance, type Appearance } from './Settings'
 import { SearchBox } from './SearchBox'
 import { DatabaseView } from './DatabaseView'
 import { ConflictPanel, type Conflict } from './ConflictPanel'
@@ -36,6 +37,9 @@ export function App() {
   const [conflicts, setConflicts] = useState<Conflict[]>([])
   const [showConflicts, setShowConflicts] = useState(false)
   const [dbs, setDbs] = useState<{ path: string; name: string }[]>([])
+  const [showSettings, setShowSettings] = useState(false)
+  const [appearance, setAppearance] = useState<Appearance>(loadAppearance)
+  const [debounceMs, setDebounceMs] = useState(1500)
   const [searching, setSearching] = useState(false)
   const [openDb, setOpenDb] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -49,6 +53,7 @@ export function App() {
   const choose = async () => {
     const r = await window.api.chooseWorkspace()
     if (!r) return
+    setDebounceMs((await window.api.readConfig()).saveDebounceMs)
     setRoot(r)
     setPage(null)
     await refresh()
@@ -71,7 +76,7 @@ export function App() {
         ]
       })
       await refresh()
-      setShowConflicts(false); setPage(null); setOpenDb(path)
+      setShowConflicts(false); setShowSettings(false); setPage(null); setOpenDb(path)
     } catch (e) {
       setStatus((e as Error).message)
     }
@@ -102,12 +107,17 @@ export function App() {
         } catch (e) {
           setStatus('Lỗi lưu: ' + (e as Error).message)
         }
-      }, 1500)
+      }, debounceMs)
     },
-    [page]
+    [page, debounceMs]
   )
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
+
+  useEffect(() => {
+    applyAppearance(appearance)
+    localStorage.setItem('appearance', JSON.stringify(appearance))
+  }, [appearance])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -136,6 +146,7 @@ export function App() {
         <button onClick={() => setSearching(true)}>Tìm kiếm <span style={{ float: 'right', color: '#5E5B56' }}>Ctrl K</span></button>
         <button onClick={newPage}>+ Trang mới</button>
         <button onClick={newDb}>+ Database mới</button>
+        <button onClick={() => { setPage(null); setOpenDb(null); setShowConflicts(false); setShowSettings(true) }}>Cài đặt</button>
         <button onClick={choose}>Đổi workspace</button>
         {conflicts.length > 0 && (
           <button onClick={() => setShowConflicts(true)} style={{ background: '#FDF0E1', color: '#8A4A0B' }}>
@@ -145,14 +156,16 @@ export function App() {
         <button onClick={refresh}>Làm mới</button>
         {dbs.length > 0 && <div className="ws">Database</div>}
         {dbs.map((d) => (
-          <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => { setShowConflicts(false); setPage(null); setOpenDb(d.path) }}>
+          <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => { setShowConflicts(false); setShowSettings(false); setPage(null); setOpenDb(d.path) }}>
             ▦ {d.name}
           </button>
         ))}
-        <Tree nodes={tree} active={page?.path ?? null} onOpen={(p) => { setShowConflicts(false); setOpenDb(null); open(p) }} />
+        <Tree nodes={tree} active={page?.path ?? null} onOpen={(p) => { setShowConflicts(false); setShowSettings(false); setOpenDb(null); open(p) }} />
       </nav>
       <main className="main">
-        {showConflicts ? (
+        {showSettings ? (
+          <Settings appearance={appearance} onAppearance={setAppearance} onConfig={(c) => setDebounceMs(c.saveDebounceMs)} onDataChanged={refresh} />
+        ) : showConflicts ? (
           <ConflictPanel
             conflicts={conflicts}
             onDone={async () => {
@@ -174,7 +187,7 @@ export function App() {
       {searching && (
         <SearchBox
           onClose={() => setSearching(false)}
-          onOpen={(p) => { setSearching(false); setShowConflicts(false); setOpenDb(null); open(p) }}
+          onOpen={(p) => { setSearching(false); setShowConflicts(false); setShowSettings(false); setOpenDb(null); open(p) }}
         />
       )}
     </div>

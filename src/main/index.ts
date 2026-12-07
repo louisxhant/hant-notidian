@@ -1,5 +1,6 @@
 import { createHash } from 'crypto'
 import { mkdirSync } from 'fs'
+import { readConfig, writeConfig, exportWorkspace, importFolder, type WorkspaceConfig } from './config'
 import { SearchIndex } from './search'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { join } from 'path'
@@ -58,6 +59,18 @@ app.whenReady().then(() => {
     if (!index) throw new Error('Chưa chọn workspace')
     await index.reindex(need())
     return index.search(q)
+  })
+  ipcMain.handle('config:read', () => readConfig(need()))
+  ipcMain.handle('config:write', (_e, c: Partial<WorkspaceConfig>) => writeConfig(need(), c))
+  ipcMain.handle('data:export', async () => {
+    const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: 'Chọn nơi lưu bản xuất' })
+    if (r.canceled || !r.filePaths[0]) return null
+    return { dest: r.filePaths[0], files: await exportWorkspace(need(), r.filePaths[0]) }
+  })
+  ipcMain.handle('data:import', async () => {
+    const r = await dialog.showOpenDialog({ properties: ['openDirectory'], title: 'Chọn thư mục Markdown cần nhập' })
+    if (r.canceled || !r.filePaths[0]) return null
+    return importFolder(need(), r.filePaths[0])
   })
   createWindow()
 })
