@@ -34,5 +34,6 @@ describe('workspace operations', () => {
     expect(existsSync(join(root, 'Dự án', 'A.md'))).toBe(true)
     await expect(copyWorkspace(root, dest)).rejects.toThrow(/Đã có/)
     await expect(copyWorkspace(root, join(root, 'Dự án'))).rejects.toThrow(/nằm trong/)
+    await expect(copyWorkspace(root, join(root, '..backup'))).rejects.toThrow(/nằm trong/)
   })
 })

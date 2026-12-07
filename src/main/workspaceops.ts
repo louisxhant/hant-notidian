@@ -1,5 +1,5 @@
 import { promises as fs } from 'fs'
-import { join, resolve, relative, isAbsolute, basename } from 'path'
+import { join, resolve, relative, isAbsolute, basename, sep } from 'path'
 import { copyTree, exists } from './config'
 
 /** OneDrive folders Windows announces in the environment (personal, business), without duplicates. */
@@ -25,7 +25,8 @@ export async function createWorkspace(parent: string, name: string): Promise<str
  */
 export async function copyWorkspace(root: string, destParent: string): Promise<string> {
   const rel = relative(resolve(root), resolve(destParent))
-  if (!rel.startsWith('..') && !isAbsolute(rel)) throw new Error('Thư mục đích không được nằm trong workspace')
+  // only a real ".." step leaves the workspace: "..backup" is a folder inside it
+  if (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) throw new Error('Thư mục đích không được nằm trong workspace')
   const target = join(destParent, basename(root))
   if (await exists(target)) throw new Error(`Đã có “${basename(root)}” trong thư mục đích`)
   await fs.mkdir(target, { recursive: true })
