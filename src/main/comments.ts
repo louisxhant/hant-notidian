@@ -1,0 +1,72 @@
+import { promises as fs } from 'fs'
+import { join } from 'path'
+import { safeJoin } from './workspace'
+
+export interface Message {
+  who: string
+  when: string // ISO time
+  text: string
+}
+
+export interface Thread {
+  id: string
+  anchor: string // quoted text, or '' for the whole page
+  resolved: boolean
+  messages: Message[]
+}
+
+/**
+ * Comments are kept out of the page's .md file (so pages stay clean) in
+ * .workspace/comments/<page path with / replaced by __>.json
+ */
+function fileFor(root: string, page: string): string {
+  safeJoin(root, page) // validates the page path stays inside the workspace
+  return join(root, '.workspace', 'comments', `${page.replace(/\.md$/, '').split('/').join('__')}.json`)
+}
+
+export async function listThreads(root: string, page: string): Promise<Thread[]> {
+  try {
+    return JSON.parse(await fs.readFile(fileFor(root, page), 'utf8')) as Thread[]
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw e
+  }
+}
+
+async function save(root: string, page: string, threads: Thread[]): Promise<void> {
+  const f = fileFor(root, page)
+  await fs.mkdir(join(f, '..'), { recursive: true })
+  const tmp = `${f}.${process.pid}.tmp`
+  await fs.writeFile(tmp, JSON.stringify(threads, null, 2) + '\n', 'utf8')
+  await fs.rename(tmp, f)
+}
+
+const clean = (t: string) => t.trim()
+
+export async function addThread(root: string, page: string, anchor: string, text: string, who: string): Promise<Thread[]> {
+  if (!clean(text)) throw new Error('Bình luận không được để trống')
+  const threads = await listThreads(root, page)
+  const id = `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+  threads.push({ id, anchor: anchor.trim().slice(0, 200), resolved: false, messages: [{ who, when: new Date().toISOString(), text: clean(text) }] })
+  await save(root, page, threads)
+  return threads
+}
+
+export async function reply(root: string, page: string, id: string, text: string, who: string): Promise<Thread[]> {
+  if (!clean(text)) throw new Error('Bình luận không được để trống')
+  const threads = await listThreads(root, page)
+  const t = threads.find((x) => x.id === id)
+  if (!t) throw new Error('Không tìm thấy luồng bình luận')
+  t.messages.push({ who, when: new Date().toISOString(), text: clean(text) })
+  await save(root, page, threads)
+  return threads
+}
+
+export async function setResolved(root: string, page: string, id: string, resolved: boolean): Promise<Thread[]> {
+  const threads = await listThreads(root, page)
+  const t = threads.find((x) => x.id === id)
+  if (!t) throw new Error('Không tìm thấy luồng bình luận')
+  t.resolved = resolved
+  await save(root, page, threads)
+  return threads
+}
