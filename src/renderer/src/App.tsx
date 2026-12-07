@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Editor } from './Editor'
+import { DatabaseView } from './DatabaseView'
 import { ConflictPanel, type Conflict } from './ConflictPanel'
 
 interface PageNode { name: string; path: string; isDir: boolean; children?: PageNode[] }
@@ -33,11 +34,14 @@ export function App() {
   const [status, setStatus] = useState('')
   const [conflicts, setConflicts] = useState<Conflict[]>([])
   const [showConflicts, setShowConflicts] = useState(false)
+  const [dbs, setDbs] = useState<{ path: string; name: string }[]>([])
+  const [openDb, setOpenDb] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
 
   const refresh = useCallback(async () => {
     setTree(await window.api.listPages())
     setConflicts(await window.api.listConflicts())
+    setDbs(await window.api.listDatabases())
   }, [])
 
   const choose = async () => {
@@ -50,6 +54,25 @@ export function App() {
   const open = async (p: string) => {
     setPage(await window.api.readPage(p))
     setStatus('')
+  }
+  const newDb = async () => {
+    const name = window.prompt('Tên database mới')?.trim()
+    if (!name) return
+    try {
+      const path = await window.api.createDatabase({
+        name,
+        columns: [
+          { id: 'title', name: 'Tên', type: 'text' },
+          { id: 'status', name: 'Trạng thái', type: 'select', options: ['Chưa bắt đầu', 'Đang làm', 'Xong'] },
+          { id: 'due', name: 'Hạn', type: 'date' },
+          { id: 'done', name: 'Hoàn thành', type: 'checkbox' }
+        ]
+      })
+      await refresh()
+      setShowConflicts(false); setPage(null); setOpenDb(path)
+    } catch (e) {
+      setStatus((e as Error).message)
+    }
   }
   const newPage = async () => {
     const name = window.prompt('Tên trang mới')?.trim()
@@ -98,6 +121,7 @@ export function App() {
       <nav className="side" aria-label="Điều hướng workspace">
         <div className="ws">{root}</div>
         <button onClick={newPage}>+ Trang mới</button>
+        <button onClick={newDb}>+ Database mới</button>
         <button onClick={choose}>Đổi workspace</button>
         {conflicts.length > 0 && (
           <button onClick={() => setShowConflicts(true)} style={{ background: '#FDF0E1', color: '#8A4A0B' }}>
@@ -105,7 +129,13 @@ export function App() {
           </button>
         )}
         <button onClick={refresh}>Làm mới</button>
-        <Tree nodes={tree} active={page?.path ?? null} onOpen={(p) => { setShowConflicts(false); open(p) }} />
+        {dbs.length > 0 && <div className="ws">Database</div>}
+        {dbs.map((d) => (
+          <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => { setShowConflicts(false); setPage(null); setOpenDb(d.path) }}>
+            ▦ {d.name}
+          </button>
+        ))}
+        <Tree nodes={tree} active={page?.path ?? null} onOpen={(p) => { setShowConflicts(false); setOpenDb(null); open(p) }} />
       </nav>
       <main className="main">
         {showConflicts ? (
@@ -116,6 +146,8 @@ export function App() {
               setPage(null)
             }}
           />
+        ) : openDb ? (
+          <DatabaseView key={openDb} path={openDb} />
         ) : page ? (
           <div className="doc">
             <div className="status" role="status">{status}</div>

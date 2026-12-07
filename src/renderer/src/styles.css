@@ -22,3 +22,10 @@ body { margin:0; font:14px/1.5 Inter, system-ui, sans-serif; color:var(--text) }
 .conflict button { padding:8px 12px; border:1px solid var(--line); background:#fff; border-radius:8px; font:inherit; cursor:pointer; min-height:36px; margin-top:8px }
 .conflict .cols { display:grid; grid-template-columns:1fr 1fr; gap:16px }
 .conflict pre { background:var(--side); padding:12px; border-radius:8px; white-space:pre-wrap; max-height:260px; overflow:auto }
+.dbview table { width:100%; border-collapse:collapse; margin-bottom:12px }
+.dbview th { text-align:left; font-size:12px; color:var(--muted); font-weight:600; border-bottom:1px solid var(--line); padding:6px }
+.dbview td { border-bottom:1px solid var(--line); padding:2px 4px }
+.dbview td input[type=text], .dbview td input[type=number], .dbview td input[type=date], .dbview td select { width:100%; font:inherit; padding:6px; border:1px solid transparent; border-radius:6px; background:transparent; min-height:36px }
+.dbview td input:focus, .dbview td select:focus { border-color:var(--accent); background:#fff }
+.dbview button { padding:6px 12px; border:1px solid var(--line); background:#fff; border-radius:8px; font:inherit; cursor:pointer; min-height:36px }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0) }

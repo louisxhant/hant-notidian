@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { join } from 'path'
 import { listPages, readPage, writePage, createPage, readRaw } from './workspace'
+import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, type Schema } from './databases'
 import { listConflicts, resolveConflict, type Conflict, type Resolution } from './conflicts'
 
 let root: string | null = null
@@ -33,6 +34,12 @@ app.whenReady().then(() => {
   ipcMain.handle('pages:readRaw', (_e, rel: string) => readRaw(need(), rel))
   ipcMain.handle('conflicts:list', () => listConflicts(need()))
   ipcMain.handle('conflicts:resolve', (_e, c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged))
+  ipcMain.handle('db:list', () => listDatabases(need()))
+  ipcMain.handle('db:create', (_e, schema: Schema) => createDatabase(need(), schema))
+  ipcMain.handle('db:read', (_e, rel: string) => readDatabase(need(), rel))
+  ipcMain.handle('db:addRow', (_e, rel: string) => addRow(need(), rel))
+  ipcMain.handle('db:updateCell', (_e, rel: string, id: string, col: string, v: unknown) => updateCell(need(), rel, id, col, v))
+  ipcMain.handle('db:deleteRow', (_e, rel: string, id: string) => deleteRow(need(), rel, id))
   createWindow()
 })
 
