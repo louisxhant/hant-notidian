@@ -317,3 +317,18 @@ describe('toggle title with a line break', () => {
     expect(again.getJSON().content![0]).toEqual(e.getJSON().content![0])
   })
 })
+
+describe('empty inline formula', () => {
+  it('does not swallow the text before a later display formula', () => {
+    const e = make('')
+    e.commands.setContent({ type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'mathInline', attrs: { latex: '' } }] },
+      { type: 'paragraph', content: [{ type: 'text', text: 'ở giữa' }] },
+      { type: 'mathBlock', attrs: { latex: 'x' } }
+    ] })
+    const again = make(md(e))
+    expect(again.getText()).toContain('ở giữa')
+    expect(md(again)).toContain('$$\nx\n$$')
+    expect(md(again).match(/\$\$/g)).toHaveLength(2)
+  })
+})

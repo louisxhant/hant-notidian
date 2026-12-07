@@ -399,6 +399,7 @@ function mathNode(name: string, inline: boolean) {
           serialize(state: any, node: any, parent: any, index: number) {
             const latex = String(node.attrs.latex ?? '')
             if (inline) {
+              if (!latex.trim()) return // a bare $$ would open a display formula on reload
               const prev = parent.maybeChild(index - 1)
               const next = parent.maybeChild(index + 1)
               const glued = /[\p{L}\p{N}]$/u.test(prev?.text ?? '') || /^\d/.test(next?.text ?? '') || prev?.type === node.type
