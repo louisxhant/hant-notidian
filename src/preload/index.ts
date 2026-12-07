@@ -9,6 +9,7 @@ import type { SearchHit } from '../main/search'
 import type { Schema, Column, Database } from '../main/databases'
 import type { Conflict, Resolution } from '../main/conflicts'
 import type { Keymap } from '../main/keymap'
+import type { SyncEvent } from '../main/syncwatch'
 
 const api = {
   currentWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:current'),
@@ -55,6 +56,11 @@ const api = {
   readVersion: (rel: string, id: string): Promise<string> => ipcRenderer.invoke('history:read', rel, id),
   restoreVersion: (rel: string, id: string): Promise<void> => ipcRenderer.invoke('history:restore', rel, id),
   oneDrive: (): Promise<OneDriveInfo> => ipcRenderer.invoke('sync:onedrive'),
+  onSyncEvent: (cb: (e: SyncEvent) => void): (() => void) => {
+    const h = (_e: unknown, ev: SyncEvent) => cb(ev)
+    ipcRenderer.on('sync:event', h)
+    return () => { ipcRenderer.removeListener('sync:event', h) }
+  },
   syncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:status'),
   createPage: (rel: string): Promise<void> => ipcRenderer.invoke('pages:create', rel)
 }

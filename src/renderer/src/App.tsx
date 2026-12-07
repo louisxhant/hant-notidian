@@ -13,6 +13,7 @@ import { NewDatabase } from './NewDatabase'
 import { TrashView } from './TrashView'
 import { CommentsPanel } from './CommentsPanel'
 import type { Thread } from '../../main/comments'
+import { describeSync, type Notice } from './syncNotice'
 import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
 interface PageNode { name: string; path: string; isDir: boolean; children?: PageNode[] }
@@ -69,6 +70,10 @@ export function App() {
   const [focusThread, setFocusThread] = useState<string | null>(null)
   const [compose, setCompose] = useState(0)
   const [keymap, setKeymap] = useState<Keymap>(DEFAULT_KEYMAP)
+  const [notices, setNotices] = useState<(Notice & { id: number })[]>([])
+  const noticeId = useRef(0)
+  const pageRef = useRef<Page | null>(null)
+  pageRef.current = page
   const timer = useRef<number | undefined>(undefined)
   const pending = useRef<{ path: string; data: Record<string, unknown>; md: string } | null>(null)
 
@@ -188,6 +193,18 @@ export function App() {
   )
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
+  // OneDrive changes noticed while the app is open: refresh the lists and tell the user
+  useEffect(() => {
+    if (!root) return
+    return window.api.onSyncEvent((e) => {
+      const n = describeSync(e, pageRef.current?.path ?? null, pending.current !== null)
+      void refresh()
+      if (!n) return
+      const id = ++noticeId.current
+      setNotices((l) => [...l.slice(-3), { ...n, id }])
+      window.setTimeout(() => setNotices((l) => l.filter((x) => x.id !== id)), n.warn ? 20000 : 8000)
+    })
+  }, [root, refresh])
   useEffect(() => { window.api.whoami().then(setMe, () => undefined) }, [])
   useEffect(() => {
     setThreads([]); setFocusThread(null)
@@ -332,6 +349,17 @@ export function App() {
           }}
         />
       )}
+      <div className="toasts" role="status" aria-live="polite">
+        {notices.map((n) => (
+          <div key={n.id} className={'toast' + (n.warn ? ' warn' : '')}>
+            <span>{n.text}</span>
+            {n.action === 'conflicts' && <button onClick={() => { setNotices([]); void go('conflicts') }}>Xem</button>}
+            {n.action === 'settings' && <button onClick={() => { setNotices([]); void go('settings') }}>Mở cài đặt</button>}
+            {n.action === 'reload' && <button onClick={() => { setNotices([]); setPage(null); void open(n.path!) }}>Tải lại</button>}
+            <button aria-label="Đóng thông báo" onClick={() => setNotices((l) => l.filter((x) => x.id !== n.id))}>✕</button>
+          </div>
+        ))}
+      </div>
       {searching && (
         <SearchBox
           onClose={() => { setSearching(false); setPicker(null) }}

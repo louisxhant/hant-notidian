@@ -150,6 +150,7 @@ export function Settings({ keymap, onKeymap, appearance, onAppearance, onConfig,
 
       {tab === 'sync' && (
         <section>
+          <p className="status">App theo dõi thư mục workspace khi đang mở và báo ngay khi OneDrive tạo xung đột, đưa tệp lên đám mây hoặc tải về, hoặc có trang bị máy khác sửa. App không gọi API của OneDrive nên không biết tiến độ tải lên.</p>
           {syncErr && <p role="alert">{syncErr}</p>}
           {!sync && !syncErr && <p>Đang kiểm tra…</p>}
           {sync && (

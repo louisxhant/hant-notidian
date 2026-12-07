@@ -10,6 +10,7 @@ import { pathToFileURL } from 'url'
 import { extname } from 'path'
 import { snapshotBefore, listVersions, readVersion, restoreVersion } from './history'
 import { syncStatus, oneDriveInfo } from './syncstatus'
+import { startSyncWatch, type SyncWatch } from './syncwatch'
 import { saveAttachment, allPages, backlinks, isImage } from './attachments'
 import { addRecent, loadRecent, existingOnly } from './recent'
 import { moveToTrash, listTrash, restore, purge } from './trash'
@@ -25,13 +26,28 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'notidian-asset', privileges: { 
 
 let root: string | null = null
 let index: SearchIndex | null = null
+let win: BrowserWindow | null = null
+let watch: SyncWatch | null = null
 const dataDir = () => join(process.env['LOCALAPPDATA'] ?? app.getPath('userData'), 'notidian')
 const recentFile = () => join(dataDir(), 'recent.json')
+
+/** Follow the workspace folder and tell the window when OneDrive changes something. */
+function watchRoot(): void {
+  watch?.stop()
+  watch = null
+  if (!root) return
+  watch = startSyncWatch(root, {
+    indexDir: join(dataDir(), 'index'),
+    pollMs: 60_000,
+    onEvent: (e) => win?.webContents.send('sync:event', e)
+  })
+}
 
 async function useWorkspace(ws: string): Promise<void> {
   root = ws
   index?.close()
   index = openIndex(ws)
+  watchRoot()
   await addRecent(recentFile(), ws)
 }
 
@@ -48,21 +64,23 @@ const need = (): string => {
 }
 
 function createWindow(): void {
-  const win = new BrowserWindow({
+  win = new BrowserWindow({
     width: 1280,
     height: 820,
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false }
   })
   // never let a link replace the app: external links open in the browser, everything else is blocked
-  win.webContents.on('will-navigate', (e, url) => {
-    if (url !== win.webContents.getURL()) e.preventDefault()
+  const w = win
+  w.on('closed', () => { win = null })
+  w.webContents.on('will-navigate', (e, url) => {
+    if (url !== w.webContents.getURL()) e.preventDefault()
   })
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  w.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
-  if (process.env['ELECTRON_RENDERER_URL']) win.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  else win.loadFile(join(__dirname, '../renderer/index.html'))
+  if (process.env['ELECTRON_RENDERER_URL']) w.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  else w.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
 app.whenReady().then(async () => {
@@ -71,12 +89,14 @@ app.whenReady().then(async () => {
   if (preset) {
     root = preset
     index = openIndex(root)
+    watchRoot()
   } else {
     // reopen the last workspace if it still exists
     const last = (await existingOnly(await loadRecent(recentFile())))[0]
     if (last) {
       root = last
       index = openIndex(last)
+      watchRoot()
     }
   }
   protocol.handle('notidian-asset', (req) => {
@@ -108,7 +128,7 @@ app.whenReady().then(async () => {
     return ws
   })
   ipcMain.handle('shell:reveal', (_e, rel: string) => shell.showItemInFolder(safeJoin(need(), rel)))
-  ipcMain.handle('pages:delete', (_e, rel: string) => moveToTrash(need(), rel))
+  ipcMain.handle('pages:delete', (_e, rel: string) => { watch?.ownWrite(rel); return moveToTrash(need(), rel) })
   ipcMain.handle('trash:list', () => listTrash(need()))
   ipcMain.handle('trash:restore', (_e, id: string) => restore(need(), id))
   ipcMain.handle('trash:purge', (_e, id: string) => purge(need(), id))
@@ -131,14 +151,15 @@ app.whenReady().then(async () => {
   ipcMain.handle('pages:read', (_e, rel: string) => readPage(need(), rel))
   ipcMain.handle('pages:write', async (_e, rel: string, data: Record<string, unknown>, body: string) => {
     await snapshotBefore(need(), rel).catch(() => false) // history must never block saving
+    watch?.ownWrite(rel)
     await writePage(need(), rel, data, body)
   })
   ipcMain.handle('history:list', (_e, rel: string) => listVersions(need(), rel))
   ipcMain.handle('history:read', (_e, rel: string, id: string) => readVersion(need(), rel, id))
-  ipcMain.handle('history:restore', (_e, rel: string, id: string) => restoreVersion(need(), rel, id))
+  ipcMain.handle('history:restore', (_e, rel: string, id: string) => { watch?.ownWrite(rel); return restoreVersion(need(), rel, id) })
   ipcMain.handle('sync:onedrive', () => oneDriveInfo(need()))
   ipcMain.handle('sync:status', () => syncStatus(need(), join(dataDir(), 'index')))
-  ipcMain.handle('pages:create', (_e, rel: string) => createPage(need(), rel))
+  ipcMain.handle('pages:create', (_e, rel: string) => { watch?.ownWrite(rel); return createPage(need(), rel) })
   ipcMain.handle('pages:readRaw', (_e, rel: string) => readRaw(need(), rel))
   ipcMain.handle('conflicts:list', () => listConflicts(need()))
   ipcMain.handle('conflicts:resolve', (_e, c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged))
@@ -178,6 +199,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
+  watch?.stop()
   index?.close()
   app.quit()
 })
