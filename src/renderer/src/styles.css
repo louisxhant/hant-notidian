@@ -1,0 +1,20 @@
+:root { --text:#1F1E1C; --muted:#5E5B56; --side:#F4F3F0; --line:#E6E3DE; --accent:#2456B8; }
+* { box-sizing: border-box }
+body { margin:0; font:14px/1.5 Inter, system-ui, sans-serif; color:var(--text) }
+.app { display:flex; height:100vh }
+.side { width:260px; background:var(--side); border-right:1px solid var(--line); padding:12px 10px; overflow:auto; display:flex; flex-direction:column; gap:8px }
+.side button, .node { border:0; background:transparent; font:inherit; text-align:left; padding:6px 10px; border-radius:6px; min-height:32px; cursor:pointer; color:#3D3B38; width:100% }
+.node:hover, .side button:hover { background:#E7E4DE }
+.node.active { background:#E7E4DE; font-weight:600 }
+.ws { font:12px 'JetBrains Mono', monospace; color:var(--muted); overflow-wrap:anywhere; padding:0 10px }
+.main { flex:1; overflow:auto; padding:48px 32px }
+.doc { max-width:760px; margin:0 auto }
+.status { font-size:12px; color:var(--muted); margin-bottom:12px }
+.empty { display:flex; height:100vh; align-items:center; justify-content:center; flex-direction:column; gap:12px }
+.empty button { padding:10px 16px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; font:inherit; cursor:pointer; min-height:44px }
+.ProseMirror { outline:none; min-height:300px }
+.ProseMirror h1 { font-size:40px; line-height:1.15; margin:0 0 12px }
+.ProseMirror h2 { font-size:26px }
+.ProseMirror h3 { font-size:20px }
+.ProseMirror code { font-family:'JetBrains Mono', monospace; background:var(--side); padding:1px 5px; border-radius:4px }
+.ProseMirror blockquote { border-left:3px solid var(--text); margin:4px 0; padding-left:16px }

@@ -1,0 +1,70 @@
+import { promises as fs } from 'fs'
+import { join, relative, resolve, isAbsolute } from 'path'
+import matter from 'gray-matter'
+
+export interface PageNode {
+  name: string
+  path: string // relative to workspace root, '/' separated
+  isDir: boolean
+  children?: PageNode[]
+}
+
+export interface PageContent {
+  path: string
+  data: Record<string, unknown>
+  body: string
+}
+
+const IGNORED = (n: string) => n.startsWith('.') || n === 'assets'
+
+/** Resolve a relative page path inside root; reject anything escaping root. */
+export function safeJoin(root: string, rel: string): string {
+  const full = resolve(root, rel)
+  const r = relative(resolve(root), full)
+  if (!r || r.startsWith('..') || isAbsolute(r)) throw new Error('Đường dẫn nằm ngoài workspace')
+  return full
+}
+
+export async function listPages(root: string, dir = ''): Promise<PageNode[]> {
+  const entries = await fs.readdir(join(root, dir), { withFileTypes: true })
+  const nodes: PageNode[] = []
+  for (const e of entries) {
+    if (IGNORED(e.name)) continue
+    const rel = dir ? `${dir}/${e.name}` : e.name
+    if (e.isDirectory()) {
+      nodes.push({ name: e.name, path: rel, isDir: true, children: await listPages(root, rel) })
+    } else if (e.name.endsWith('.md')) {
+      nodes.push({ name: e.name.replace(/\.md$/, ''), path: rel, isDir: false })
+    }
+  }
+  return nodes.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, 'vi'))
+}
+
+export async function readPage(root: string, rel: string): Promise<PageContent> {
+  const raw = await fs.readFile(safeJoin(root, rel), 'utf8')
+  const parsed = matter(raw)
+  return { path: rel, data: parsed.data, body: parsed.content }
+}
+
+/** Atomic write: temp file then rename over the original. */
+export async function writePage(root: string, rel: string, data: Record<string, unknown>, body: string): Promise<void> {
+  const target = safeJoin(root, rel)
+  await fs.mkdir(join(target, '..'), { recursive: true })
+  const text = Object.keys(data).length ? matter.stringify(body, data) : body
+  const tmp = `${target}.${process.pid}.tmp`
+  await fs.writeFile(tmp, text, 'utf8')
+  await fs.rename(tmp, target)
+}
+
+export async function createPage(root: string, rel: string): Promise<void> {
+  const target = safeJoin(root, rel)
+  try {
+    await fs.access(target)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    const title = rel.split('/').pop()!.replace(/\.md$/, '')
+    await writePage(root, rel, {}, `# ${title}\n`)
+    return
+  }
+  throw new Error('Trang đã tồn tại')
+}

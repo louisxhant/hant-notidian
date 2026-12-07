@@ -1,0 +1,110 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Editor } from './Editor'
+
+interface PageNode { name: string; path: string; isDir: boolean; children?: PageNode[] }
+interface Page { path: string; data: Record<string, unknown>; body: string }
+
+function Tree({ nodes, active, onOpen }: { nodes: PageNode[]; active: string | null; onOpen: (p: string) => void }) {
+  return (
+    <>
+      {nodes.map((n) =>
+        n.isDir ? (
+          <details key={n.path} open>
+            <summary className="node">{n.name}</summary>
+            <div style={{ paddingLeft: 16 }}>
+              <Tree nodes={n.children ?? []} active={active} onOpen={onOpen} />
+            </div>
+          </details>
+        ) : (
+          <button key={n.path} className={'node' + (n.path === active ? ' active' : '')} onClick={() => onOpen(n.path)}>
+            {n.name}
+          </button>
+        )
+      )}
+    </>
+  )
+}
+
+export function App() {
+  const [root, setRoot] = useState<string | null>(null)
+  const [tree, setTree] = useState<PageNode[]>([])
+  const [page, setPage] = useState<Page | null>(null)
+  const [status, setStatus] = useState('')
+  const timer = useRef<number | undefined>(undefined)
+
+  const refresh = useCallback(async () => setTree(await window.api.listPages()), [])
+
+  const choose = async () => {
+    const r = await window.api.chooseWorkspace()
+    if (!r) return
+    setRoot(r)
+    setPage(null)
+    await refresh()
+  }
+  const open = async (p: string) => {
+    setPage(await window.api.readPage(p))
+    setStatus('')
+  }
+  const newPage = async () => {
+    const name = window.prompt('Tên trang mới')?.trim()
+    if (!name) return
+    const rel = `${name}.md`
+    try {
+      await window.api.createPage(rel)
+      await refresh()
+      await open(rel)
+    } catch (e) {
+      setStatus((e as Error).message)
+    }
+  }
+
+  // Autosave 1.5s after typing stops (atomic write in main process)
+  const onChange = useCallback(
+    (md: string) => {
+      if (!page) return
+      setStatus('Đang soạn…')
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(async () => {
+        try {
+          await window.api.writePage(page.path, page.data, md)
+          setStatus('Đã lưu vào ổ đĩa')
+        } catch (e) {
+          setStatus('Lỗi lưu: ' + (e as Error).message)
+        }
+      }, 1500)
+    },
+    [page]
+  )
+
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+
+  if (!root)
+    return (
+      <div className="empty">
+        <h1>Chọn thư mục workspace</h1>
+        <p>Chọn một thư mục trong OneDrive để lưu ghi chú dạng Markdown.</p>
+        <button onClick={choose}>Chọn thư mục…</button>
+      </div>
+    )
+
+  return (
+    <div className="app">
+      <nav className="side" aria-label="Điều hướng workspace">
+        <div className="ws">{root}</div>
+        <button onClick={newPage}>+ Trang mới</button>
+        <button onClick={choose}>Đổi workspace</button>
+        <Tree nodes={tree} active={page?.path ?? null} onOpen={open} />
+      </nav>
+      <main className="main">
+        {page ? (
+          <div className="doc">
+            <div className="status" role="status">{status}</div>
+            <Editor key={page.path} initial={page.body} onChange={onChange} />
+          </div>
+        ) : (
+          <div className="doc status">Chọn một trang ở thanh bên hoặc tạo trang mới. {status}</div>
+        )}
+      </main>
+    </div>
+  )
+}
