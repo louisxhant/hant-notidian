@@ -75,6 +75,8 @@ export function sanitizeKeymap(input: unknown): Keymap {
     if (used.has(map[id])) map[id] = ''
     used.add(map[id])
   }
+  // "" is a choice too: the user took the key away from this action
+  for (const { id } of ACTIONS) if (raw[id] === '') map[id] = ''
   return map
 }
 

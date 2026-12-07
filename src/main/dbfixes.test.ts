@@ -70,6 +70,10 @@ describe('database review fixes', () => {
     expect((await readDatabase(root, path)).rows).toEqual([])
   })
 
+  it('keeps a shortcut the user left unassigned', () => {
+    expect(sanitizeKeymap({ italic: '' }).italic).toBe('')
+  })
+
   it('takes today from the local calendar', () => {
     expect(localToday(new Date(2026, 11, 8, 0, 30))).toBe('2026-12-08')
   })
