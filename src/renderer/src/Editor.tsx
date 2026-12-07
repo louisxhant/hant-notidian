@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import type { Editor as TipTapEditor } from '@tiptap/react'
 import { mergeAttributes } from '@tiptap/core'
+import { NodeSelection } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
@@ -11,29 +12,31 @@ import { CommentMarks, commentsKey } from './commentMarks'
 import type { Thread } from '../../main/comments'
 import { Keys } from './keys'
 import { DEFAULT_KEYMAP, type Keymap } from '../../main/keymap'
-import { Syntax, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
+import { Syntax, TextColor, TEXT_COLORS, QuoteRule, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
 
-interface Ctx { pickFile: (kind: 'image' | 'file') => void; pickPage: () => void }
-interface Cmd { label: string; hint: string; run: (e: TipTapEditor, ctx: Ctx) => void }
+interface Ctx { pickFile: (kind: 'image' | 'file') => void; pickPage: () => void; newDatabase: () => void }
+export const GROUPS = ['Cơ bản', 'Code & phương tiện', 'Nâng cao'] as const
+interface Cmd { label: string; hint: string; group: (typeof GROUPS)[number]; run: (e: TipTapEditor, ctx: Ctx) => void }
 
 const COMMANDS: Cmd[] = [
-  { label: 'Văn bản', hint: '', run: (e) => e.chain().focus().setParagraph().run() },
-  { label: 'Tiêu đề 1', hint: '#', run: (e) => e.chain().focus().setHeading({ level: 1 }).run() },
-  { label: 'Tiêu đề 2', hint: '##', run: (e) => e.chain().focus().setHeading({ level: 2 }).run() },
-  { label: 'Tiêu đề 3', hint: '###', run: (e) => e.chain().focus().setHeading({ level: 3 }).run() },
-  { label: 'Danh sách chấm', hint: '-', run: (e) => e.chain().focus().toggleBulletList().run() },
-  { label: 'Danh sách số', hint: '1.', run: (e) => e.chain().focus().toggleOrderedList().run() },
-  { label: 'Việc cần làm', hint: '[]', run: (e) => e.chain().focus().toggleTaskList().run() },
-  { label: 'Trích dẫn', hint: '>', run: (e) => e.chain().focus().toggleBlockquote().run() },
-  { label: 'Khối code', hint: '```', run: (e) => e.chain().focus().toggleCodeBlock().run() },
-  { label: 'Đường kẻ', hint: '---', run: (e) => e.chain().focus().setHorizontalRule().run() },
-  { label: 'Toggle (thu gọn được)', hint: '>-', run: (e) => e.chain().focus().setDetails().run() },
-  ...Object.entries(CALLOUTS).map(([type, name]): Cmd => ({ label: `Callout: ${name}`, hint: '', run: (e) => e.chain().focus().setCallout(type).run() })),
-  { label: 'Công thức (khối)', hint: '$$', run: (e) => e.chain().focus().insertContent({ type: 'mathBlock', attrs: { latex: '' } }).run() },
-  { label: 'Công thức (trong dòng)', hint: '$', run: (e) => e.chain().focus().insertContent({ type: 'mathInline', attrs: { latex: '' } }).run() },
-  { label: 'Ảnh', hint: '', run: (_e, c) => c.pickFile('image') },
-  { label: 'File đính kèm', hint: '', run: (_e, c) => c.pickFile('file') },
-  { label: 'Liên kết tới trang', hint: '[[', run: (_e, c) => c.pickPage() }
+  { label: 'Văn bản', hint: '', group: 'Cơ bản', run: (e) => e.chain().focus().setParagraph().run() },
+  { label: 'Tiêu đề 1', hint: '#', group: 'Cơ bản', run: (e) => e.chain().focus().setHeading({ level: 1 }).run() },
+  { label: 'Tiêu đề 2', hint: '##', group: 'Cơ bản', run: (e) => e.chain().focus().setHeading({ level: 2 }).run() },
+  { label: 'Tiêu đề 3', hint: '###', group: 'Cơ bản', run: (e) => e.chain().focus().setHeading({ level: 3 }).run() },
+  { label: 'Danh sách chấm', hint: '-', group: 'Cơ bản', run: (e) => e.chain().focus().toggleBulletList().run() },
+  { label: 'Danh sách số', hint: '1.', group: 'Cơ bản', run: (e) => e.chain().focus().toggleOrderedList().run() },
+  { label: 'Việc cần làm', hint: '[]', group: 'Cơ bản', run: (e) => e.chain().focus().toggleTaskList().run() },
+  { label: 'Trích dẫn', hint: '> hoặc "', group: 'Cơ bản', run: (e) => e.chain().focus().toggleBlockquote().run() },
+  { label: 'Khối code', hint: '```', group: 'Code & phương tiện', run: (e) => e.chain().focus().toggleCodeBlock().run() },
+  { label: 'Đường kẻ', hint: '---', group: 'Cơ bản', run: (e) => e.chain().focus().setHorizontalRule().run() },
+  { label: 'Toggle (thu gọn được)', hint: '>-', group: 'Cơ bản', run: (e) => e.chain().focus().setDetails().run() },
+  ...Object.entries(CALLOUTS).map(([type, name]): Cmd => ({ label: `Callout: ${name}`, hint: '', group: 'Cơ bản', run: (e) => e.chain().focus().setCallout(type).run() })),
+  { label: 'Công thức (khối)', hint: '$$', group: 'Code & phương tiện', run: (e) => e.chain().focus().insertContent({ type: 'mathBlock', attrs: { latex: '' } }).run() },
+  { label: 'Công thức (trong dòng)', hint: '$', group: 'Code & phương tiện', run: (e) => e.chain().focus().insertContent({ type: 'mathInline', attrs: { latex: '' } }).run() },
+  { label: 'Ảnh', hint: '', group: 'Code & phương tiện', run: (_e, c) => c.pickFile('image') },
+  { label: 'File đính kèm', hint: '', group: 'Code & phương tiện', run: (_e, c) => c.pickFile('file') },
+  { label: 'Liên kết tới trang', hint: '[[', group: 'Nâng cao', run: (_e, c) => c.pickPage() },
+  { label: 'Bảng (database)', hint: '', group: 'Nâng cao', run: (_e, c) => c.newDatabase() }
 ]
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase()
@@ -44,9 +47,10 @@ export function slashQuery(blockText: string): string | null {
   return m ? m[1] : null
 }
 
+/** Commands matching the typed text, ordered by menu group (the order is the keyboard order too). */
 export function filterCommands(q: string): Cmd[] {
   const f = fold(q)
-  return COMMANDS.filter((c) => fold(c.label).includes(f))
+  return COMMANDS.filter((c) => fold(c.label).includes(f)).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group))
 }
 
 /** Where an image written in `pagePath` as `src` can be loaded from. */
@@ -85,7 +89,7 @@ export function makeExtensions(pagePath = '', onThread: (id: string) => void = (
   })
   return [
     StarterKit.configure({ underline: false }), UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
-    Syntax, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath), CommentMarks(onThread), Keys(getKeymap),
+    Syntax, TextColor, QuoteRule, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath), CommentMarks(onThread), Keys(getKeymap),
     Markdown.configure({ tightLists: true, html: false })
   ]
 }
@@ -110,9 +114,90 @@ export function outlineOf(e: TipTapEditor): OutlineItem[] {
   return items
 }
 
+/** Top-level block under the pointer: where to draw the handle, and the block's position. */
+function blockAt(e: TipTapEditor, x: number, y: number, wrap: HTMLElement | null): { top: number; left: number; pos: number } | null {
+  const hit = e.view.posAtCoords({ left: Math.max(x, e.view.dom.getBoundingClientRect().left + 4), top: y })
+  if (!hit || !wrap) return null
+  const $p = e.state.doc.resolve(hit.pos)
+  if ($p.depth === 0) return null
+  const pos = $p.before(1)
+  const dom = e.view.nodeDOM(pos) as HTMLElement | null
+  if (!dom || !dom.getBoundingClientRect) return null
+  const r = dom.getBoundingClientRect()
+  const w = wrap.getBoundingClientRect()
+  return { top: r.top - w.top, left: -48, pos }
+}
+
+/** Empty paragraph after the block at `pos`, with a "/" typed so the insert menu opens. */
+export function addBelow(e: TipTapEditor, pos: number): void {
+  const node = e.state.doc.nodeAt(pos)
+  if (!node) return
+  e.chain().focus().insertContentAt(pos + node.nodeSize, { type: 'paragraph', content: [{ type: 'text', text: '/' }] }).run()
+}
+
+function dragBlock(e: TipTapEditor, pos: number, ev: DragEvent): void {
+  const node = e.state.doc.nodeAt(pos)
+  if (!node || !ev.dataTransfer) return
+  e.view.dispatch(e.state.tr.setSelection(NodeSelection.create(e.state.doc, pos)))
+  const slice = e.state.selection.content()
+  const { dom, text } = e.view.serializeForClipboard(slice)
+  ev.dataTransfer.clearData()
+  ev.dataTransfer.setData('text/html', dom.innerHTML)
+  ev.dataTransfer.setData('text/plain', text)
+  ev.dataTransfer.effectAllowed = 'copyMove'
+  const el = e.view.nodeDOM(pos) as HTMLElement | null
+  if (el) ev.dataTransfer.setDragImage(el, 0, 0)
+  // ProseMirror treats this as its own drag, so dropping moves the block instead of copying it
+  ;(e.view as unknown as { dragging: unknown }).dragging = { slice, move: true }
+}
+
+export const BLOCK_TYPES: [string, string][] = [
+  ['paragraph', 'Văn bản'], ['h1', 'Tiêu đề 1'], ['h2', 'Tiêu đề 2'], ['h3', 'Tiêu đề 3'],
+  ['bullet', 'Danh sách chấm'], ['ordered', 'Danh sách số'], ['task', 'Việc cần làm'], ['quote', 'Trích dẫn'], ['code', 'Khối code']
+]
+
+export function blockTypeOf(e: TipTapEditor): string {
+  if (e.isActive('heading', { level: 1 })) return 'h1'
+  if (e.isActive('heading', { level: 2 })) return 'h2'
+  if (e.isActive('heading', { level: 3 })) return 'h3'
+  if (e.isActive('taskList')) return 'task'
+  if (e.isActive('bulletList')) return 'bullet'
+  if (e.isActive('orderedList')) return 'ordered'
+  if (e.isActive('blockquote')) return 'quote'
+  if (e.isActive('codeBlock')) return 'code'
+  return 'paragraph'
+}
+
+/** Turn the current block into another type (lists and quotes are lifted out first). */
+export function setBlockType(e: TipTapEditor, type: string): void {
+  const c = e.chain().focus()
+  const lift = () => { for (const l of ['taskList', 'bulletList', 'orderedList'] as const) if (e.isActive(l)) c.liftListItem(l === 'taskList' ? 'taskItem' : 'listItem'); if (e.isActive('blockquote')) c.lift('blockquote') }
+  lift()
+  switch (type) {
+    case 'h1': case 'h2': case 'h3': c.setHeading({ level: Number(type[1]) as 1 | 2 | 3 }); break
+    case 'bullet': c.toggleBulletList(); break
+    case 'ordered': c.toggleOrderedList(); break
+    case 'task': c.toggleTaskList(); break
+    case 'quote': c.setParagraph().toggleBlockquote(); break
+    case 'code': c.setCodeBlock(); break
+    default: c.setParagraph()
+  }
+  c.run()
+}
+
+async function copyCode(e: TipTapEditor, say?: (m: string) => void): Promise<void> {
+  const { $from } = e.state.selection
+  try {
+    await navigator.clipboard.writeText($from.parent.textContent)
+    say?.('Đã sao chép khối code')
+  } catch {
+    say?.('Không sao chép được vào clipboard')
+  }
+}
+
 const LANGS = ['', 'javascript', 'typescript', 'json', 'html', 'css', 'python', 'bash', 'sql', 'yaml', 'markdown']
 
-export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread, onComment, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
+export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread, onComment, onNewDatabase, onOpenDatabase, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
   initial: string
   pagePath: string
   linkStyle: 'wiki' | 'markdown'
@@ -120,6 +205,8 @@ export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread
   threads?: Thread[]
   onThread?: (id: string) => void
   onComment?: () => void
+  onNewDatabase?: (insert: (dbPath: string, name: string) => void) => void
+  onOpenDatabase?: (path: string) => void
   onChange: (md: string) => void
   onSelect?: (text: string) => void
   onOutline?: (items: OutlineItem[]) => void
@@ -131,14 +218,16 @@ export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread
   const [menu, setMenu] = useState<{ q: string; x: number; y: number } | null>(null)
   const [sel, setSel] = useState(0)
   const [bar, setBar] = useState<{ x: number; y: number } | null>(null)
+  const [handle, setHandle] = useState<{ top: number; left: number; pos: number } | null>(null)
+  const wrap = useRef<HTMLDivElement>(null)
   // handlers inside useEditor are created once, so they read the latest state through refs
   const menuRef = useRef(menu)
   const selRef = useRef(sel)
   menuRef.current = menu
   selRef.current = sel
   const editorRef = useRef<TipTapEditor | null>(null)
-  const props = useRef({ pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment })
-  props.current = { pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment }
+  const props = useRef({ pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment, onNewDatabase, onOpenDatabase })
+  props.current = { pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment, onNewDatabase, onOpenDatabase }
   const fileInput = useRef<HTMLInputElement>(null)
   const [accept, setAccept] = useState('image/*')
 
@@ -169,6 +258,14 @@ export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread
         if (props.current.linkStyle === 'wiki') e.chain().focus().insertContent(`[[${name}]]`).run()
         else e.chain().focus().insertContent({ type: 'text', text: name, marks: [{ type: 'link', attrs: { href: relFromPage(props.current.pagePath, path) } }] }).run()
       })
+    },
+    // a database is a folder: the page gets a link to it, and Ctrl+click opens the table
+    newDatabase: () => {
+      props.current.onNewDatabase?.((dbPath, name) => {
+        const e = editorRef.current
+        if (!e) return
+        e.chain().focus().insertContent({ type: 'text', text: `▦ ${name}`, marks: [{ type: 'link', attrs: { href: relFromPage(props.current.pagePath, dbPath) } }] }).run()
+      })
     }
   }
 
@@ -186,6 +283,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread
     const target = wiki !== null ? findPage(wiki, pages, p.pagePath) : href ? resolveFromPage(p.pagePath, href) : null
     if (!target) return p.onMessage?.(wiki !== null ? `Không tìm thấy trang “${wiki}”` : 'Liên kết không hợp lệ')
     if (target.endsWith('.md')) p.onNavigate?.(target)
+    else if ((await window.api.listDatabases()).some((d) => d.path === target)) p.onOpenDatabase?.(target)
     else await window.api.openFile(target).catch((e) => p.onMessage?.((e as Error).message))
   }
 
@@ -276,7 +374,15 @@ export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread
 
   return (
     <>
-      <EditorContent editor={editor} />
+      <div ref={wrap} className="editorwrap" onMouseMove={(ev) => { if (editor && !editor.isDestroyed) setHandle(blockAt(editor, ev.clientX, ev.clientY, wrap.current)) }} onMouseLeave={() => setHandle(null)}>
+        <EditorContent editor={editor} />
+        {editor && handle && editor.isEditable && (
+          <div className="handle" style={{ top: handle.top, left: handle.left }}>
+            <button aria-label="Thêm block bên dưới" title="Thêm block bên dưới" onMouseDown={(ev) => { ev.preventDefault(); addBelow(editor, handle.pos) }}>+</button>
+            <button aria-label="Kéo để di chuyển block" title="Kéo để di chuyển" draggable onDragStart={(ev) => dragBlock(editor, handle.pos, ev.nativeEvent)}>⋮⋮</button>
+          </div>
+        )}
+      </div>
       <input
         ref={fileInput}
         type="file"
@@ -288,12 +394,19 @@ export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread
       />
       {editor && bar && (
         <div role="toolbar" aria-label="Định dạng văn bản" className="fmtbar" style={{ left: bar.x, top: bar.y }}>
+          <select aria-label="Loại block" value={blockTypeOf(editor)} onChange={(ev) => setBlockType(editor, ev.target.value)}>
+            {BLOCK_TYPES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
           {fmt('B', 'In đậm (Ctrl B)', editor.isActive('bold'), () => editor.chain().focus().toggleBold().run())}
           {fmt('I', 'In nghiêng (Ctrl I)', editor.isActive('italic'), () => editor.chain().focus().toggleItalic().run())}
           {fmt('U', 'Gạch chân (Ctrl U)', editor.isActive('underline'), () => editor.chain().focus().toggleUnderline().run())}
           {fmt('S', 'Gạch ngang', editor.isActive('strike'), () => editor.chain().focus().toggleStrike().run())}
           {fmt('</>', 'Code nội dòng (Ctrl E)', editor.isActive('code'), () => editor.chain().focus().toggleCode().run())}
           {fmt('↗', 'Liên kết', editor.isActive('link'), setLink)}
+          <select aria-label="Màu chữ" value={(editor.getAttributes('textColor').color as string) ?? ''} onChange={(ev) => (ev.target.value ? editor.chain().focus().setTextColor(ev.target.value).run() : editor.chain().focus().unsetTextColor().run())}>
+            <option value="">Màu chữ</option>
+            {Object.entries(TEXT_COLORS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
           {onComment && fmt('💬', 'Bình luận về đoạn này', false, onComment)}
           {editor.isActive('callout') && (
             <select
@@ -304,6 +417,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread
               {Object.entries(CALLOUTS).map(([t, n]) => <option key={t} value={t}>{n}</option>)}
             </select>
           )}
+          {editor.isActive('codeBlock') && <button aria-label="Sao chép khối code" onMouseDown={(ev) => { ev.preventDefault(); void copyCode(editor, props.current.onMessage) }}>⧉</button>}
           {editor.isActive('codeBlock') && (
             <select
               aria-label="Ngôn ngữ khối code"
@@ -319,8 +433,9 @@ export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread
         <div role="listbox" aria-label="Chèn block" className="slash" style={{ left: menu.x, top: menu.y }}>
           {items.length === 0 && <div className="status" style={{ padding: 8 }}>Không có lệnh phù hợp</div>}
           {items.map((c, i) => (
+            <Fragment key={c.label}>
+              {(i === 0 || items[i - 1].group !== c.group) && <div className="slash-group" aria-hidden="true">{c.group}</div>}
             <button
-              key={c.label}
               role="option"
               aria-selected={i === sel % items.length}
               className={i === sel % items.length ? 'sel' : ''}
@@ -330,6 +445,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread
               <span>{c.label}</span>
               <span className="path">{c.hint}</span>
             </button>
+            </Fragment>
           ))}
         </div>
       )}

@@ -66,6 +66,7 @@ export function App() {
   const [outline, setOutline] = useState<OutlineItem[]>([])
   const [tiptap, setTiptap] = useState<TipTapEditor | null>(null)
   const [linkStyle, setLinkStyle] = useState<'wiki' | 'markdown'>('wiki')
+  const [newDbFor, setNewDbFor] = useState<((dbPath: string, name: string) => void) | null>(null)
   const [picker, setPicker] = useState<((path: string) => void) | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const [inOneDrive, setInOneDrive] = useState<boolean | null>(null)
@@ -385,7 +386,7 @@ export function App() {
                 <button onClick={() => window.api.reveal(page.path)}>Mở trong Explorer</button>
                 <button onClick={deletePage}>Xoá trang</button>
               </div>
-              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} keymap={keymap} threads={threads} onThread={setFocusThread} onComment={() => setCompose((n) => n + 1)} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
+              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={setFocusThread} onComment={() => setCompose((n) => n + 1)} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             <div className="rightcol">
               <TocPanel items={outline} onJump={(pos) => tiptap?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()} />
@@ -409,6 +410,21 @@ export function App() {
             await open(page.path)
           }}
         />
+      )}
+      {newDbFor && (
+        <div className="overlay" role="dialog" aria-modal="true" aria-label="Tạo database">
+          <div className="history">
+            <NewDatabase
+              onCancel={() => setNewDbFor(null)}
+              onCreate={async (name, cols) => {
+                const path = await window.api.createDatabase({ name, columns: cols })
+                newDbFor(path, name)
+                setNewDbFor(null)
+                await refresh()
+              }}
+            />
+          </div>
+        </div>
       )}
       <div className="toasts" role="status" aria-live="polite">
         {notices.map((n) => (

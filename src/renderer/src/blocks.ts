@@ -1,4 +1,4 @@
-import { Node, Extension, InputRule, mergeAttributes } from '@tiptap/core'
+import { Node, Mark, Extension, InputRule, mergeAttributes } from '@tiptap/core'
 import type { Editor } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
@@ -9,6 +9,7 @@ import katex from 'katex'
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
     details: { setDetails: () => ReturnType }
+    textColor: { setTextColor: (color: string) => ReturnType; unsetTextColor: () => ReturnType }
     callout: { setCallout: (type: string) => ReturnType }
   }
 }
@@ -116,6 +117,23 @@ function installSyntax(md: MD): void {
     state.pos += m[0].length
     return true
   })
+  md.inline.ruler.push('text_color', (state: MD, silent: boolean) => {
+    const rest: string = state.src.slice(state.pos, state.pos + 40)
+    const open = /^<span data-color="(red|orange|green|blue|purple|gray)">/.exec(rest)
+    if (open) {
+      if (!silent) { const t = state.push('color_open', 'span', 1); t.attrSet('data-color', open[1]); state.env.__colors = (state.env.__colors ?? 0) + 1 }
+      state.pos += open[0].length
+      return true
+    }
+    if (rest.startsWith('</span>') && (state.env.__colors ?? 0) > 0) {
+      if (!silent) { state.push('color_close', 'span', -1); state.env.__colors-- }
+      state.pos += 7
+      return true
+    }
+    return false
+  })
+  md.renderer.rules.color_open = (tokens: MD[], i: number) => `<span data-color="${tokens[i].attrGet('data-color')}">`
+  md.renderer.rules.color_close = () => '</span>'
   md.renderer.rules.u_open = () => '<u>'
   md.renderer.rules.u_close = () => '</u>'
 
@@ -147,6 +165,43 @@ export const Syntax = Extension.create({
 export const UnderlineMd = Underline.extend({
   addStorage() {
     return { markdown: { serialize: { open: '<u>', close: '</u>', mixable: true, expelEnclosingWhitespace: true }, parse: {} } }
+  }
+})
+
+/* ------------------------------------------------------------------ text colour */
+
+export const TEXT_COLORS: Record<string, string> = { red: 'Đỏ', orange: 'Cam', green: 'Xanh lá', blue: 'Xanh dương', purple: 'Tím', gray: 'Xám' }
+
+/** Text colour, written as <span data-color="red">…</span> (Markdown has no colour). */
+export const TextColor = Mark.create({
+  name: 'textColor',
+  addAttributes() {
+    return { color: { default: 'red' } }
+  },
+  parseHTML: () => [{ tag: 'span[data-color]', getAttrs: (el) => { const c = (el as HTMLElement).getAttribute('data-color') ?? ''; return c in TEXT_COLORS ? { color: c } : false } }],
+  renderHTML: ({ HTMLAttributes }) => ['span', mergeAttributes(HTMLAttributes, { 'data-color': HTMLAttributes.color }), 0],
+  addCommands() {
+    return {
+      setTextColor: (color: string) => ({ commands }) => commands.setMark('textColor', { color }),
+      unsetTextColor: () => ({ commands }) => commands.unsetMark('textColor')
+    }
+  },
+  addStorage() {
+    return {
+      markdown: {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        serialize: { open: (_s: any, mark: any) => `<span data-color="${mark.attrs.color}">`, close: '</span>', mixable: true, expelEnclosingWhitespace: true },
+        parse: {}
+      }
+    }
+  }
+})
+
+/** `"` + space turns the line into a quote (same as `>`). */
+export const QuoteRule = Extension.create({
+  name: 'quoteRule',
+  addInputRules() {
+    return [new InputRule({ find: /^"\s$/, handler: ({ range, chain }) => { chain().deleteRange(range).toggleBlockquote().run() } })]
   }
 })
 

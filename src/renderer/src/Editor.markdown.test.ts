@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest'
 import { Editor as TipTap } from '@tiptap/core'
-import { makeExtensions, outlineOf, toMarkdown } from './Editor'
+import { makeExtensions, outlineOf, toMarkdown, filterCommands, GROUPS, setBlockType, blockTypeOf, addBelow } from './Editor'
 import { foldKey, isClosed } from './blocks'
 import { findAnchors, commentsKey } from './commentMarks'
 import { DEFAULT_KEYMAP, assignKey, type Keymap } from '../../main/keymap'
@@ -239,5 +239,57 @@ describe('user keymap', () => {
     expect(md(e)).toBe('**chữ**')
     key(e, 'b')
     expect(md(e)).toBe('***chữ***')
+  })
+})
+
+describe('text colour, slash groups and block handles', () => {
+  it('colour round trips as a span and unknown colours are dropped to plain text', () => {
+    const e = make('một <span data-color="red">đỏ</span> hai')
+    expect(e.getHTML()).toContain('data-color="red"')
+    expect(md(e)).toBe('một <span data-color="red">đỏ</span> hai')
+    expect(md(make('x <span data-color="pink">hồng</span> y'))).not.toContain('data-color="pink">hồng</span> y</p>')
+    expect(md(make('lạc </span> chỗ'))).toContain('lạc')
+  })
+  it('colours the selection and takes it off again', () => {
+    const e = make('chữ')
+    e.commands.selectAll()
+    e.chain().setTextColor('blue').run()
+    expect(md(e)).toBe('<span data-color="blue">chữ</span>')
+    e.chain().unsetTextColor().run()
+    expect(md(e)).toBe('chữ')
+  })
+  it('slash commands come grouped in menu order', () => {
+    const all = filterCommands('')
+    const groups = all.map((c) => c.group)
+    expect(groups).toEqual([...groups].sort((a, b) => GROUPS.indexOf(a) - GROUPS.indexOf(b)))
+    expect(new Set(groups)).toEqual(new Set(GROUPS))
+    expect(filterCommands('bang').map((c) => c.label)).toEqual(['Bảng (database)'])
+    expect(filterCommands('cong thuc').length).toBe(2)
+  })
+  it('a quote can be typed with " and a toggle with >-', () => {
+    const typeThenSpace = (text: string) => {
+      const e = make('')
+      e.commands.insertContent({ type: 'text', text })
+      const at = e.state.selection.from
+      e.view.someProp('handleTextInput', (f) => f(e.view, at, at, ' ', () => e.state.tr))
+      return e.state.doc.firstChild!.type.name
+    }
+    expect(typeThenSpace('"')).toBe('blockquote')
+    expect(typeThenSpace('>-')).toBe('details')
+    expect(typeThenSpace('$$')).toBe('mathBlock')
+  })
+  it('changes the block type and adds a block below with a slash', () => {
+    const e = make('chữ')
+    setBlockType(e, 'h2')
+    expect(md(e).trimEnd()).toBe('## chữ')
+    expect(blockTypeOf(e)).toBe('h2')
+    setBlockType(e, 'bullet')
+    expect(md(e)).toContain('- chữ')
+    setBlockType(e, 'paragraph')
+    expect(md(e).trimEnd()).toBe('chữ')
+    const before = e.state.doc.childCount
+    addBelow(e, 0)
+    expect(e.state.doc.childCount).toBe(before + 1)
+    expect(e.state.doc.child(1).textContent).toBe('/')
   })
 })
