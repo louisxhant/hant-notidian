@@ -13,6 +13,7 @@ import { NewDatabase } from './NewDatabase'
 import { TrashView } from './TrashView'
 import { CommentsPanel } from './CommentsPanel'
 import type { Thread } from '../../main/comments'
+import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
 interface PageNode { name: string; path: string; isDir: boolean; children?: PageNode[] }
 interface Page { path: string; data: Record<string, unknown>; body: string }
@@ -37,6 +38,8 @@ function Tree({ nodes, active, onOpen }: { nodes: PageNode[]; active: string | n
     </>
   )
 }
+
+const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
 type View = 'page' | 'db' | 'settings' | 'conflicts' | 'trash' | 'newdb'
 
@@ -65,6 +68,7 @@ export function App() {
   const [me, setMe] = useState('')
   const [focusThread, setFocusThread] = useState<string | null>(null)
   const [compose, setCompose] = useState(0)
+  const [keymap, setKeymap] = useState<Keymap>(DEFAULT_KEYMAP)
   const timer = useRef<number | undefined>(undefined)
   const pending = useRef<{ path: string; data: Record<string, unknown>; md: string } | null>(null)
 
@@ -87,6 +91,7 @@ export function App() {
     const cfg = await window.api.readConfig()
     setDebounceMs(cfg.saveDebounceMs)
     setLinkStyle(cfg.linkStyle)
+    setKeymap(await window.api.readKeymap())
     setRoot(r)
     setPage(null)
     setOpenDb(null)
@@ -197,6 +202,7 @@ export function App() {
       const cfg = await window.api.readConfig()
       setDebounceMs(cfg.saveDebounceMs)
       setLinkStyle(cfg.linkStyle)
+      setKeymap(await window.api.readKeymap())
       await refresh()
     })
   }, [refresh])
@@ -214,14 +220,14 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (keymap.search && eventToKey(e) === keymap.search) {
         e.preventDefault()
         setSearching((s) => !s)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [keymap.search])
 
   if (!root)
     return (
@@ -256,7 +262,7 @@ export function App() {
             </div>
           )}
         </div>
-        <button onClick={() => setSearching(true)}>Tìm kiếm <span style={{ float: 'right', color: 'var(--muted)' }}>Ctrl K</span></button>
+        <button onClick={() => setSearching(true)}>Tìm kiếm <span style={{ float: 'right', color: 'var(--muted)' }}>{keymap.search ? displayKey(keymap.search, isMac) : ''}</span></button>
         <button onClick={journal}>Nhật ký hôm nay</button>
         <button onClick={newPage}>+ Trang mới</button>
         <button onClick={() => go('newdb')}>+ Database mới</button>
@@ -283,7 +289,7 @@ export function App() {
       </nav>
       <main className="main">
         {view === 'settings' ? (
-          <Settings appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
+          <Settings keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
         ) : view === 'conflicts' ? (
           <ConflictPanel conflicts={conflicts} onDone={refresh} />
         ) : view === 'newdb' ? (
@@ -301,7 +307,7 @@ export function App() {
                 <button onClick={() => window.api.reveal(page.path)}>Mở trong Explorer</button>
                 <button onClick={deletePage}>Xoá trang</button>
               </div>
-              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} threads={threads} onThread={setFocusThread} onComment={() => setCompose((n) => n + 1)} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
+              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} keymap={keymap} threads={threads} onThread={setFocusThread} onComment={() => setCompose((n) => n + 1)} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             <div className="rightcol">
               <TocPanel items={outline} onJump={(pos) => tiptap?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()} />

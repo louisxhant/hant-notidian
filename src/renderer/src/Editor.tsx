@@ -9,6 +9,8 @@ import { Markdown } from 'tiptap-markdown'
 import { resolveFromPage, relFromPage, findPage, wikiLinkAt } from '../../main/linkpaths'
 import { CommentMarks, commentsKey } from './commentMarks'
 import type { Thread } from '../../main/comments'
+import { Keys } from './keys'
+import { DEFAULT_KEYMAP, type Keymap } from '../../main/keymap'
 import { Syntax, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
 
 interface Ctx { pickFile: (kind: 'image' | 'file') => void; pickPage: () => void }
@@ -59,7 +61,7 @@ export function assetUrl(pagePath: string, src: string): string {
  * in a page is never parsed (it stays visible text). Image `src` stays relative in the document and in the
  * .md file; only the DOM gets the loadable URL.
  */
-export function makeExtensions(pagePath = '', onThread: (id: string) => void = () => {}) {
+export function makeExtensions(pagePath = '', onThread: (id: string) => void = () => {}, getKeymap: () => Keymap = () => DEFAULT_KEYMAP) {
   // Block-level image with its own serializer: tiptap-markdown's inline-image output can
   // merge the surrounding paragraph into the previous heading, so images are written as
   // their own block followed by a blank line.
@@ -83,7 +85,7 @@ export function makeExtensions(pagePath = '', onThread: (id: string) => void = (
   })
   return [
     StarterKit.configure({ underline: false }), UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
-    Syntax, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath), CommentMarks(onThread),
+    Syntax, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath), CommentMarks(onThread), Keys(getKeymap),
     Markdown.configure({ tightLists: true, html: false })
   ]
 }
@@ -110,10 +112,11 @@ export function outlineOf(e: TipTapEditor): OutlineItem[] {
 
 const LANGS = ['', 'javascript', 'typescript', 'json', 'html', 'css', 'python', 'bash', 'sql', 'yaml', 'markdown']
 
-export function Editor({ initial, pagePath, linkStyle, threads, onThread, onComment, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
+export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread, onComment, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
   initial: string
   pagePath: string
   linkStyle: 'wiki' | 'markdown'
+  keymap?: Keymap
   threads?: Thread[]
   onThread?: (id: string) => void
   onComment?: () => void
@@ -134,8 +137,8 @@ export function Editor({ initial, pagePath, linkStyle, threads, onThread, onComm
   menuRef.current = menu
   selRef.current = sel
   const editorRef = useRef<TipTapEditor | null>(null)
-  const props = useRef({ pagePath, linkStyle, onNavigate, onPickPage, onMessage, onThread, onComment })
-  props.current = { pagePath, linkStyle, onNavigate, onPickPage, onMessage, onThread, onComment }
+  const props = useRef({ pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment })
+  props.current = { pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment }
   const fileInput = useRef<HTMLInputElement>(null)
   const [accept, setAccept] = useState('image/*')
 
@@ -187,7 +190,7 @@ export function Editor({ initial, pagePath, linkStyle, threads, onThread, onComm
   }
 
   const editor = useEditor({
-    extensions: makeExtensions(pagePath, (id) => props.current.onThread?.(id)),
+    extensions: makeExtensions(pagePath, (id) => props.current.onThread?.(id), () => props.current.keymap ?? DEFAULT_KEYMAP),
     content: initial,
     onCreate: ({ editor: e }) => {
       onEditor?.(e)

@@ -4,6 +4,7 @@ import { Editor as TipTap } from '@tiptap/core'
 import { makeExtensions, outlineOf, toMarkdown } from './Editor'
 import { foldKey, isClosed } from './blocks'
 import { findAnchors, commentsKey } from './commentMarks'
+import { DEFAULT_KEYMAP, assignKey, type Keymap } from '../../main/keymap'
 import { resolveFromPage } from '../../main/linkpaths'
 
 const md = (e: TipTap) => (e.storage as any).markdown.getMarkdown() as string
@@ -203,5 +204,40 @@ describe('comment anchors', () => {
     const e = make('một **đậm** hai')
     const a = findAnchors(e.state.doc, [th('1', 'đậm')])
     expect(e.state.doc.textBetween(a[0].from, a[0].to)).toBe('đậm')
+  })
+})
+
+describe('user keymap', () => {
+  const key = (e: TipTap, k: string, mods: Partial<KeyboardEventInit> = { ctrlKey: true }) => {
+    const ev = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods })
+    return e.view.someProp('handleKeyDown', (f) => f(e.view, ev))
+  }
+  const withMap = (map: Keymap, content = 'chữ') => {
+    const e = track(new TipTap({ extensions: makeExtensions('', undefined, () => map), content }))
+    e.commands.selectAll()
+    return e
+  }
+  it('default keys format the selection', () => {
+    const e = withMap(DEFAULT_KEYMAP)
+    expect(key(e, 'b')).toBe(true)
+    expect(md(e)).toBe('**chữ**')
+    expect(key(e, 'u')).toBe(true)
+    expect(md(e)).toContain('<u>')
+  })
+  it('a rebound key works and the old key stops working', () => {
+    const map = { ...DEFAULT_KEYMAP, bold: 'Mod-Alt-b' }
+    const e = withMap(map)
+    key(e, 'b') // the old Ctrl B
+    expect(md(e)).toBe('chữ')
+    key(e, 'b', { ctrlKey: true, altKey: true })
+    expect(md(e)).toBe('**chữ**')
+  })
+  it('swapped keys trade jobs', () => {
+    const map = assignKey(DEFAULT_KEYMAP, 'bold', 'Mod-i', true)
+    const e = withMap(map)
+    key(e, 'i')
+    expect(md(e)).toBe('**chữ**')
+    key(e, 'b')
+    expect(md(e)).toBe('***chữ***')
   })
 })

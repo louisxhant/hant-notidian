@@ -159,3 +159,5 @@ kbd { font:12px 'JetBrains Mono', monospace; background:var(--side); padding:2px
 .comments .link { border:0; background:transparent; color:var(--accent); text-decoration:underline; min-height:0; padding:0 }
 .thread.focus { border-color:var(--mark); box-shadow:0 0 0 2px var(--mark) }
 .ProseMirror .comment { cursor:pointer }
+.clash { border:1px solid var(--warn); background:var(--warn-bg); color:var(--warn); border-radius:10px; padding:10px 12px }
+.clash button { padding:4px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; cursor:pointer; min-height:32px }

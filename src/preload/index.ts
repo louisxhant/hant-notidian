@@ -8,6 +8,7 @@ import type { WorkspaceConfig } from '../main/config'
 import type { SearchHit } from '../main/search'
 import type { Schema, Column, Database } from '../main/databases'
 import type { Conflict, Resolution } from '../main/conflicts'
+import type { Keymap } from '../main/keymap'
 
 const api = {
   currentWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:current'),
@@ -26,6 +27,8 @@ const api = {
   updateCell: (rel: string, id: string, col: string, v: unknown): Promise<void> => ipcRenderer.invoke('db:updateCell', rel, id, col, v),
   deleteRow: (rel: string, id: string): Promise<void> => ipcRenderer.invoke('db:deleteRow', rel, id),
   search: (q: string): Promise<SearchHit[]> => ipcRenderer.invoke('search:query', q),
+  readKeymap: (): Promise<Keymap> => ipcRenderer.invoke('keymap:read'),
+  writeKeymap: (m: Keymap): Promise<Keymap> => ipcRenderer.invoke('keymap:write', m),
   readConfig: (): Promise<WorkspaceConfig> => ipcRenderer.invoke('config:read'),
   writeConfig: (c: Partial<WorkspaceConfig>): Promise<WorkspaceConfig> => ipcRenderer.invoke('config:write', c),
   exportData: (): Promise<{ dest: string; files: number } | null> => ipcRenderer.invoke('data:export'),

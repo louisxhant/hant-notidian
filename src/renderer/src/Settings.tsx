@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { WorkspaceConfig } from '../../main/config'
 import type { SyncStatus } from '../../main/syncstatus'
+import { ACTIONS, DEFAULT_KEYMAP, eventToKey, reservedReason, conflictOf, assignKey, displayKey, type Action, type Keymap } from '../../main/keymap'
 
 export interface Appearance { accent: string; theme: 'light' | 'dark' | 'system'; fontSize: number }
 export const DEFAULT_APPEARANCE: Appearance = { accent: '#2456B8', theme: 'light', fontSize: 14 }
@@ -29,21 +30,20 @@ export function applyAppearance(a: Appearance, systemDark = prefersDark()): void
   r.dataset.theme = theme
 }
 
-const SHORTCUTS: [string, string][] = [
-  ['Tìm kiếm', 'Ctrl K'],
-  ['In đậm', 'Ctrl B'],
-  ['In nghiêng', 'Ctrl I'],
-  ['Gạch ngang', 'Ctrl Shift S'],
-  ['Code nội dòng', 'Ctrl E'],
+/** Shortcuts that cannot be changed (typing, undo, links). */
+const FIXED_SHORTCUTS: [string, string][] = [
   ['Mở menu chèn block', '/'],
   ['Mở liên kết hoặc [[trang]]', 'Ctrl + bấm'],
   ['Hoàn tác / Làm lại', 'Ctrl Z / Ctrl Shift Z']
 ]
+const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
 type Tab = 'appearance' | 'editor' | 'sync' | 'shortcuts' | 'data'
 const TABS: [Tab, string][] = [['appearance', 'Giao diện'], ['editor', 'Trình soạn thảo'], ['sync', 'Lưu trữ & đồng bộ'], ['shortcuts', 'Phím tắt'], ['data', 'Xuất / nhập dữ liệu']]
 
-export function Settings({ appearance, onAppearance, onConfig, onDataChanged, onOpenConflicts }: {
+export function Settings({ keymap, onKeymap, appearance, onAppearance, onConfig, onDataChanged, onOpenConflicts }: {
+  keymap: Keymap
+  onKeymap: (k: Keymap) => void
   appearance: Appearance
   onAppearance: (a: Appearance) => void
   onConfig: (c: WorkspaceConfig) => void
@@ -55,6 +55,9 @@ export function Settings({ appearance, onAppearance, onConfig, onDataChanged, on
   const [msg, setMsg] = useState('')
   const [sync, setSync] = useState<SyncStatus | null>(null)
   const [syncErr, setSyncErr] = useState('')
+  const [capturing, setCapturing] = useState<Action | null>(null)
+  const [clash, setClash] = useState<{ action: Action; key: string; other: Action } | null>(null)
+  const [find, setFind] = useState('')
 
   useEffect(() => { window.api.readConfig().then(setCfg) }, [])
   useEffect(() => {
@@ -68,6 +71,28 @@ export function Settings({ appearance, onAppearance, onConfig, onDataChanged, on
       const c = await window.api.writeConfig({ ...cfg!, ...patch })
       setCfg(c); onConfig(c); setMsg('Đã lưu vào .workspace/config.json')
     } catch (e) { setMsg((e as Error).message) }
+  }
+
+  const saveKeys = async (next: Keymap) => {
+    try {
+      onKeymap(await window.api.writeKeymap(next))
+      setMsg('Đã lưu vào .workspace/keymap.json')
+    } catch (e) { setMsg((e as Error).message) }
+  }
+
+  const onCapture = (action: Action, ev: React.KeyboardEvent) => {
+    ev.preventDefault()
+    ev.stopPropagation()
+    if (ev.key === 'Escape') { setCapturing(null); setClash(null); return }
+    const key = eventToKey(ev.nativeEvent)
+    if (!key) return setMsg('Cần giữ Ctrl (hoặc Alt) cùng một phím khác, hoặc dùng F1–F12.')
+    const why = reservedReason(key)
+    if (why) return setMsg(why)
+    setMsg('')
+    const other = conflictOf(keymap, action, key)
+    if (other) { setClash({ action, key, other }); return }
+    setCapturing(null)
+    void saveKeys({ ...keymap, [action]: key })
   }
 
   const run = async (fn: () => Promise<string | null>) => {
@@ -158,10 +183,40 @@ export function Settings({ appearance, onAppearance, onConfig, onDataChanged, on
       )}
 
       {tab === 'shortcuts' && (
-        <table>
-          <thead><tr><th scope="col">Thao tác</th><th scope="col">Phím</th></tr></thead>
-          <tbody>{SHORTCUTS.map(([a, k]) => <tr key={a}><td>{a}</td><td><kbd>{k}</kbd></td></tr>)}</tbody>
-        </table>
+        <section>
+          <p>Bấm “Đổi”, rồi nhấn tổ hợp phím mới (Esc để huỷ). Lưu trong .workspace/keymap.json nên mọi máy dùng chung.</p>
+          <label>Tìm phím tắt{' '}
+            <input aria-label="Tìm phím tắt" value={find} onChange={(e) => setFind(e.target.value)} placeholder="tên thao tác hoặc phím" />
+          </label>
+          <table>
+            <thead><tr><th scope="col">Thao tác</th><th scope="col">Phím</th><th scope="col"><span className="sr">Đổi</span></th></tr></thead>
+            <tbody>
+              {ACTIONS.filter((a) => `${a.label} ${displayKey(keymap[a.id], isMac)}`.toLowerCase().includes(find.toLowerCase())).map((a) => (
+                <tr key={a.id}>
+                  <td>{a.label}</td>
+                  <td>
+                    {capturing === a.id
+                      ? <input autoFocus readOnly aria-label={`Nhấn phím mới cho ${a.label}`} value="Nhấn tổ hợp phím…" onKeyDown={(e) => onCapture(a.id, e)} onBlur={() => { setCapturing(null); setClash(null) }} />
+                      : keymap[a.id] ? <kbd>{displayKey(keymap[a.id], isMac)}</kbd> : <span className="status">(chưa gán)</span>}
+                  </td>
+                  <td>
+                    <button onClick={() => { setCapturing(a.id); setClash(null); setMsg('') }}>Đổi</button>{' '}
+                    {keymap[a.id] !== DEFAULT_KEYMAP[a.id] && <button onClick={() => void saveKeys(assignKey(keymap, a.id, DEFAULT_KEYMAP[a.id], false))}>Mặc định</button>}
+                  </td>
+                </tr>
+              ))}
+              {FIXED_SHORTCUTS.filter(([a, k]) => `${a} ${k}`.toLowerCase().includes(find.toLowerCase())).map(([a, k]) => <tr key={a}><td>{a}</td><td><kbd>{k}</kbd></td><td /></tr>)}
+            </tbody>
+          </table>
+          {clash && (
+            <div role="alert" className="clash">
+              <kbd>{displayKey(clash.key, isMac)}</kbd> đang dùng cho “{ACTIONS.find((a) => a.id === clash.other)!.label}”. Hoán đổi để “{ACTIONS.find((a) => a.id === clash.action)!.label}” nhận phím này, còn “{ACTIONS.find((a) => a.id === clash.other)!.label}” nhận phím cũ?{' '}
+              <button onMouseDown={(e) => e.preventDefault()} onClick={() => { void saveKeys(assignKey(keymap, clash.action, clash.key, true)); setClash(null); setCapturing(null) }}>Hoán đổi</button>{' '}
+              <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setClash(null); setCapturing(null) }}>Giữ nguyên</button>
+            </div>
+          )}
+          <button onClick={() => void saveKeys(DEFAULT_KEYMAP)}>Khôi phục mặc định</button>
+        </section>
       )}
 
       {tab === 'data' && (

@@ -1,5 +1,6 @@
 import { createHash } from 'crypto'
 import { mkdirSync } from 'fs'
+import { readKeymap, writeKeymap } from './keymapStore'
 import { readConfig, writeConfig, exportWorkspace, importFolder, type WorkspaceConfig } from './config'
 import { userInfo } from 'os'
 import { listThreads, addThread, reply, setResolved } from './comments'
@@ -153,6 +154,8 @@ app.whenReady().then(async () => {
     await index.reindex(need())
     return index.search(q)
   })
+  ipcMain.handle('keymap:read', () => readKeymap(need()))
+  ipcMain.handle('keymap:write', (_e, m: unknown) => writeKeymap(need(), m))
   ipcMain.handle('config:read', () => readConfig(need()))
   ipcMain.handle('config:write', (_e, c: Partial<WorkspaceConfig>) => writeConfig(need(), c))
   ipcMain.handle('data:export', async () => {
