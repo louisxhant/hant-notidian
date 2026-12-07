@@ -470,7 +470,8 @@ export function foldPlugin(page: string): Plugin {
             b.setAttribute('aria-label', (shut ? 'Mở rộng ' : 'Thu gọn ') + label)
             b.setAttribute('aria-expanded', String(!shut))
             b.textContent = '▸'
-            b.addEventListener('mousedown', (ev) => { ev.preventDefault(); view.dispatch(view.state.tr.setMeta(foldKey, key)) })
+            b.addEventListener('mousedown', (ev) => ev.preventDefault()) // keep the caret where it is
+            b.addEventListener('click', () => view.dispatch(view.state.tr.setMeta(foldKey, key)))
             return b
           }, { side: -1, key: `${key}#${shut}` }))
           return shut

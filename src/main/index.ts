@@ -31,6 +31,7 @@ let root: string | null = null
 let index: SearchIndex | null = null
 let win: BrowserWindow | null = null
 let watch: SyncWatch | null = null
+const ownWrite = <T>(rel: string, write: () => Promise<T>): Promise<T> => (watch ? watch.ownWrite(rel, write) : write())
 const dataDir = () => join(process.env['LOCALAPPDATA'] ?? app.getPath('userData'), 'notidian')
 const recentFile = () => join(dataDir(), 'recent.json')
 
@@ -155,7 +156,7 @@ app.whenReady().then(async () => {
     return ws
   })
   ipcMain.handle('shell:reveal', (_e, rel: string) => shell.showItemInFolder(safeJoin(need(), rel)))
-  ipcMain.handle('pages:delete', (_e, rel: string) => { watch?.ownWrite(rel); return moveToTrash(need(), rel) })
+  ipcMain.handle('pages:delete', (_e, rel: string) => ownWrite(rel, () => moveToTrash(need(), rel)))
   ipcMain.handle('trash:list', () => listTrash(need()))
   ipcMain.handle('trash:restore', (_e, id: string) => restore(need(), id))
   ipcMain.handle('trash:purge', (_e, id: string) => purge(need(), id))
@@ -178,15 +179,14 @@ app.whenReady().then(async () => {
   ipcMain.handle('pages:read', (_e, rel: string) => readPage(need(), rel))
   ipcMain.handle('pages:write', async (_e, rel: string, data: Record<string, unknown>, body: string) => {
     await snapshotBefore(need(), rel).catch(() => false) // history must never block saving
-    watch?.ownWrite(rel)
-    await writePage(need(), rel, data, body)
+    await ownWrite(rel, () => writePage(need(), rel, data, body))
   })
   ipcMain.handle('history:list', (_e, rel: string) => listVersions(need(), rel))
   ipcMain.handle('history:read', (_e, rel: string, id: string) => readVersion(need(), rel, id))
-  ipcMain.handle('history:restore', (_e, rel: string, id: string) => { watch?.ownWrite(rel); return restoreVersion(need(), rel, id) })
+  ipcMain.handle('history:restore', (_e, rel: string, id: string) => ownWrite(rel, () => restoreVersion(need(), rel, id)))
   ipcMain.handle('sync:onedrive', () => oneDriveInfo(need()))
   ipcMain.handle('sync:status', () => syncStatus(need(), join(dataDir(), 'index')))
-  ipcMain.handle('pages:create', (_e, rel: string) => { watch?.ownWrite(rel); return createPage(need(), rel) })
+  ipcMain.handle('pages:create', (_e, rel: string) => ownWrite(rel, () => createPage(need(), rel)))
   ipcMain.handle('pages:readRaw', (_e, rel: string) => readRaw(need(), rel))
   ipcMain.handle('conflicts:list', () => listConflicts(need()))
   ipcMain.handle('conflicts:resolve', (_e, c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged))

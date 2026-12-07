@@ -45,12 +45,21 @@ describe('startSyncWatch', () => {
     const events: SyncEvent[] = []
     w = startSyncWatch(root, { indexDir: '', onEvent: (e) => events.push(e), status: async () => st(), debounceMs: 60 })
     await new Promise((r) => setTimeout(r, 100))
-    w.ownWrite('Dự án/Mình.md')
-    writeFileSync(join(root, 'Dự án', 'Mình.md'), 'a')
+    await w.ownWrite('Dự án/Mình.md', async () => writeFileSync(join(root, 'Dự án', 'Mình.md'), 'a'))
     writeFileSync(join(root, 'Dự án', 'Khác.md'), 'b')
     await until(() => events.some((e) => e.kind === 'page-changed'))
     await new Promise((r) => setTimeout(r, 300))
     expect(events.filter((e) => e.kind === 'page-changed')).toEqual([{ kind: 'page-changed', path: 'Dự án/Khác.md' }])
+  })
+
+  it('reports another machine’s change that lands right after the app’s save', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sw-'))
+    const events: SyncEvent[] = []
+    w = startSyncWatch(root, { indexDir: '', onEvent: (e) => events.push(e), status: async () => st(), debounceMs: 60 })
+    await new Promise((r) => setTimeout(r, 100))
+    await w.ownWrite('a.md', async () => writeFileSync(join(root, 'a.md'), 'mine'))
+    writeFileSync(join(root, 'a.md'), 'theirs')
+    await until(() => events.some((e) => e.kind === 'page-changed'))
   })
 
   it('re-reads the status after file changes and reports the difference, not the baseline', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { parseMentions, knownPeople, type Thread } from '../../main/comments'
+import { parseMentions, knownPeople, handle, type Thread } from '../../main/comments'
 
 const MENTION = /(?<![\p{L}\p{N}])@([\p{L}\p{N}][\p{L}\p{N}._-]*)/gu
 
@@ -90,10 +90,11 @@ export function CommentsPanel({ page, selection, threads, onThreads, me, focusId
   }
   const open = threads.filter((t) => !t.resolved)
   const done = threads.filter((t) => t.resolved)
-  const people = [...new Set([me, ...knownPeople(threads)])].filter(Boolean)
-  const mine = open.filter((t) => t.messages.some((m) => (m.mentions ?? parseMentions(m.text)).includes(me) && m.who !== me)).length
+  const myHandle = handle(me)
+  const people = [...new Set([myHandle, ...knownPeople(threads)])].filter(Boolean)
+  const mine = open.filter((t) => t.messages.some((m) => (m.mentions ?? parseMentions(m.text)).includes(myHandle) && m.who !== me)).length
 
-  const body = (t: string) => withMentions(t).map((p, i) => (typeof p === 'string' ? p : <strong key={i} className={p.name === me ? 'me' : 'mention'}>@{p.name}</strong>))
+  const body = (t: string) => withMentions(t).map((p, i) => (typeof p === 'string' ? p : <strong key={i} className={p.name === myHandle ? 'me' : 'mention'}>@{p.name}</strong>))
 
   const card = (t: Thread) => (
     <div key={t.id} id={`thread-${t.id}`} className={'thread' + (t.id === focusId ? ' focus' : '')} style={{ opacity: t.resolved ? 0.7 : 1 }}>

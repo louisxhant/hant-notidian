@@ -107,8 +107,9 @@ export function csvToTable(text: string): { columns: Column[]; rows: Record<stri
   const rows = body.map((r) => {
     const o: Record<string, unknown> = {}
     columns.forEach((c, i) => {
-      const t = (r[i] ?? '').trim()
-      o[c.id] = c.type === 'checkbox' ? /^true$/i.test(t) : c.type === 'number' ? (t === '' ? '' : Number(t)) : t
+      const raw = r[i] ?? ''
+      const t = raw.trim()
+      o[c.id] = c.type === 'checkbox' ? /^true$/i.test(t) : c.type === 'number' ? (t === '' ? '' : Number(t)) : c.type === 'text' ? raw : t
     })
     return o
   })
@@ -140,7 +141,7 @@ export async function importCsvRows(root: string, rel: string, text: string): Pr
       if (c.type === 'checkbox') values[c.id] = /^true$/i.test(t)
       else if (c.type === 'number') values[c.id] = t === '' || Number.isNaN(Number(t)) ? '' : Number(t)
       else if (c.type === 'select') values[c.id] = c.options?.includes(t) ? t : ''
-      else values[c.id] = t
+      else values[c.id] = c.type === 'text' ? (r[i] ?? '') : t
     })
     await addRow(root, rel, undefined, values)
     n++

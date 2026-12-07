@@ -1,4 +1,6 @@
-import { watch as fsWatch, type FSWatcher } from 'fs'
+import { watch as fsWatch, promises as fs, type FSWatcher } from 'fs'
+import { createHash } from 'crypto'
+import { join } from 'path'
 import { syncStatus, type SyncStatus } from './syncstatus'
 
 /** Something worth telling the user about, noticed while the app is open. */
@@ -39,18 +41,18 @@ export interface WatchOptions {
 
 export interface SyncWatch {
   stop(): void
-  /** The app itself just wrote this page: its change event is not news. */
-  ownWrite(rel: string): void
+  /** Run a change the app makes to this page: a file left as the app wrote it is not news. */
+  ownWrite<T>(rel: string, write: () => Promise<T>): Promise<T>
   /** Re-read the status now and report differences. */
   check(): Promise<void>
 }
 
-const OWN_WRITE_MS = 4000
-
 export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
   const status = o.status ?? syncStatus
   const debounce = o.debounceMs ?? 1500
-  const own = new Map<string, number>()
+  const own = new Map<string, Promise<string>>() // what each page held after the app's last write
+  const digest = (rel: string): Promise<string> =>
+    fs.readFile(join(root, rel)).then((b) => createHash('sha1').update(b).digest('hex'), () => 'missing')
   const pages = new Map<string, ReturnType<typeof setTimeout>>()
   let prev: SyncStatus | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -85,10 +87,11 @@ export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
       later()
       if (!rel.endsWith('.md')) return
       clearTimeout(pages.get(rel))
-      pages.set(rel, setTimeout(() => {
+      pages.set(rel, setTimeout(async () => {
         pages.delete(rel)
-        const t = own.get(rel)
-        if (t !== undefined && Date.now() - t < OWN_WRITE_MS) return
+        const mine = own.get(rel)
+        if (mine && (await mine) === (await digest(rel))) return
+        if (stopped) return
         o.onEvent({ kind: 'page-changed', path: rel })
       }, Math.min(debounce, 800)))
     })
@@ -104,7 +107,12 @@ export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
       pages.forEach(clearTimeout)
       watcher?.close()
     },
-    ownWrite(rel) { own.set(rel.split('\\').join('/'), Date.now()) },
+    ownWrite(rel, write) {
+      const done = write()
+      const after = () => digest(rel)
+      own.set(rel.split('\\').join('/'), done.then(after, after))
+      return done
+    },
     check
   }
 }

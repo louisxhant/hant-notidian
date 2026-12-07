@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { writePage } from './workspace'
-import { listThreads, addThread, reply, setResolved, parseMentions, knownPeople } from './comments'
+import { listThreads, addThread, reply, setResolved, parseMentions, knownPeople, handle } from './comments'
 
 let root: string
 beforeEach(async () => {
@@ -44,6 +44,9 @@ describe('mentions', () => {
     expect(parseMentions('Nhờ @Hà xem, @Bình-An và @Hà nữa. mail a@b.com không tính')).toEqual(['Hà', 'Bình-An'])
     expect(parseMentions('hết câu @An.')).toEqual(['An'])
     expect(parseMentions('không có ai')).toEqual([])
+  })
+  it('writes names with spaces so that a mention finds them again', () => {
+    expect(parseMentions(`nhờ @${handle('Jane Doe')} xem`)).toEqual([handle('Jane Doe')])
   })
   it('stores mentions with the message and suggests known people', async () => {
     const [t] = await addThread(root, 'Dự án/Trang.md', 'đoạn', 'Nhờ @Hà xem', 'An')

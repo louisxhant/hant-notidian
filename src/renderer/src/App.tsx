@@ -149,6 +149,7 @@ export function App() {
     await flush()
     setSwitcher(false)
     setOnboardMode('add')
+    setStatus('')
     await loadPlaces()
     setPage(null)
     setOpenDb(null)
@@ -372,8 +373,10 @@ export function App() {
       </nav>
       <main className="main">
         {view === 'settings' ? (
-          <Settings initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
+          <Settings initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
         ) : view === 'onboarding' ? (
+          <>
+          {status && <p role="alert" className="status">{status}</p>}
           <Onboarding
             mode={onboardMode}
             recent={places}
@@ -384,6 +387,7 @@ export function App() {
             onCreate={(parent, name) => (onboardMode === 'move' ? void moveWorkspace(parent) : void createWorkspace(parent, name))}
             onCancel={() => setView('page')}
           />
+          </>
         ) : view === 'conflicts' ? (
           <ConflictPanel conflicts={conflicts} onDone={refresh} />
         ) : view === 'newdb' ? (

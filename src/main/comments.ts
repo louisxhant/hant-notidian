@@ -50,10 +50,15 @@ export function parseMentions(text: string): string[] {
   return [...new Set(names)]
 }
 
+/** The form of an account name that can follow "@": "Jane Doe" -> "Jane-Doe". */
+export function handle(name: string): string {
+  return name.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[._-]+|[._-]+$/g, '')
+}
+
 /** Everyone who wrote or was mentioned in these threads: suggestions for @ completion. */
 export function knownPeople(threads: Thread[]): string[] {
   const set = new Set<string>()
-  for (const t of threads) for (const m of t.messages) { set.add(m.who); for (const n of m.mentions ?? parseMentions(m.text)) set.add(n) }
+  for (const t of threads) for (const m of t.messages) { set.add(handle(m.who)); for (const n of m.mentions ?? parseMentions(m.text)) set.add(n) }
   return [...set].sort((a, b) => a.localeCompare(b, 'vi'))
 }
 
