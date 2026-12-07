@@ -254,14 +254,17 @@ export function App() {
   // OneDrive changes noticed while the app is open: refresh the lists and tell the user
   useEffect(() => {
     if (!root) return
-    return window.api.onSyncEvent((e) => {
+    let queued: number | undefined // a bulk import raises one event per file: refresh once after them
+    const off = window.api.onSyncEvent((e) => {
       const n = describeSync(e, pageRef.current?.path ?? null, pending.current !== null)
-      void refresh()
+      window.clearTimeout(queued)
+      queued = window.setTimeout(() => void refresh(), 500)
       if (!n) return
       const id = ++noticeId.current
       setNotices((l) => [...l.slice(-3), { ...n, id }])
       window.setTimeout(() => setNotices((l) => l.filter((x) => x.id !== id)), n.warn ? 20000 : 8000)
     })
+    return () => { window.clearTimeout(queued); off() }
   }, [root, refresh])
   useEffect(() => { window.api.whoami().then(setMe, () => undefined) }, [])
   useEffect(() => {
