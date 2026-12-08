@@ -52,7 +52,7 @@ export function NewDatabase({ onCreate, onCancel, onImported }: {
           try { setErr(''); await onCreate(name.trim(), cols, display) } catch (e) { setErr((e as Error).message) }
         }}
       />
-      <p><button onClick={() => void importCsv()}>Hoặc nhập từ tệp CSV…</button> <span className="status">Dòng đầu là tên cột; kiểu cột được đoán từ dữ liệu. Excel: lưu thành CSV UTF-8 rồi nhập.</span></p>
+      <p><button onClick={() => void importCsv()}>Hoặc nhập từ tệp CSV / Excel (.xlsx)…</button> <span className="status">Dòng đầu là tên cột; kiểu cột được đoán từ dữ liệu. Excel: lưu thành CSV UTF-8 rồi nhập.</span></p>
       {err && <p role="alert" className="status">{err}</p>}
     </div>
   )

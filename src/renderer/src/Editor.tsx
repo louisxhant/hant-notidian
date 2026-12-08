@@ -7,6 +7,7 @@ import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Markdown } from 'tiptap-markdown'
+import { InlineDatabases } from './InlineDb'
 import { resolveFromPage, relFromPage, findPage, wikiLinkAt } from '../../main/linkpaths'
 import { CommentMarks, commentsKey } from './commentMarks'
 import type { Thread } from '../../main/comments'
@@ -65,7 +66,7 @@ export function assetUrl(pagePath: string, src: string): string {
  * in a page is never parsed (it stays visible text). Image `src` stays relative in the document and in the
  * .md file; only the DOM gets the loadable URL.
  */
-export function makeExtensions(pagePath = '', onThread: (id: string) => void = () => {}, getKeymap: () => Keymap = () => DEFAULT_KEYMAP) {
+export function makeExtensions(pagePath = '', onThread: (id: string) => void = () => {}, getKeymap: () => Keymap = () => DEFAULT_KEYMAP, inlineDb?: () => { pagePath: string; open: (path: string) => void }) {
   // Block-level image with its own serializer: tiptap-markdown's inline-image output can
   // merge the surrounding paragraph into the previous heading, so images are written as
   // their own block followed by a blank line.
@@ -90,7 +91,8 @@ export function makeExtensions(pagePath = '', onThread: (id: string) => void = (
   return [
     StarterKit.configure({ underline: false }), UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
     Syntax, TextColor, QuoteRule, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath), CommentMarks(onThread), Keys(getKeymap),
-    Markdown.configure({ tightLists: true, html: false })
+    Markdown.configure({ tightLists: true, html: false }),
+    ...(inlineDb ? [InlineDatabases(inlineDb)] : [])
   ]
 }
 
@@ -293,7 +295,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
   }
 
   const editor = useEditor({
-    extensions: makeExtensions(pagePath, (id) => props.current.onThread?.(id), () => props.current.keymap ?? DEFAULT_KEYMAP),
+    extensions: makeExtensions(pagePath, (id) => props.current.onThread?.(id), () => props.current.keymap ?? DEFAULT_KEYMAP, () => ({ pagePath: props.current.pagePath, open: (p) => props.current.onOpenDatabase?.(p) })),
     content: initial,
     enableInputRules: opts.markdownShortcuts,
     onCreate: ({ editor: e }) => {

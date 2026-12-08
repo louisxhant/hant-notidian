@@ -248,3 +248,10 @@ kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side
 .drawer li > span { flex:1; min-width:80px }
 .drawer button:not(.tabs button):not(header button) { padding:6px 10px; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; font:inherit; cursor:pointer; min-height:32px }
 .drawer .danger, .danger { border-color:var(--danger) !important; color:var(--danger) !important }
+
+/* database shown inline under its link in a page */
+.inline-db { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0 16px; overflow-x: auto; }
+.inline-db-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.inline-db-bar .status { margin-right: auto; }
+.inline-db table { border-collapse: collapse; width: 100%; font-size: .9em; }
+.inline-db th, .inline-db td { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: left; }
