@@ -23,6 +23,7 @@ import { listPages, readPage, writePage, createPage, readRaw } from './workspace
 import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, updateSchema, updateSettings, renameColumnKey, deleteDatabase, type Schema, type Column } from './databases'
 import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTemplates, saveRowTemplate, deleteRowTemplate } from './dbtools'
 import { createSnapshot, snapshotIfDue, listSnapshots, restoreSnapshot } from './snapshot'
+import { buildExport, collectPages, buildHtml, scopeLabel, type Scope, type ExportFormat } from './exporter'
 import { listConflicts, resolveConflict, type Conflict, type Resolution } from './conflicts'
 
 // Pasted/attached images are shown through this scheme (the page itself cannot load file:// URLs).
@@ -255,6 +256,31 @@ app.whenReady().then(async () => {
     return dest
   })
   ipcMain.handle('snapshot:reveal', () => shell.openPath(snapshotDir(need())))
+  ipcMain.handle('export:run', async (_e, scope: Scope, format: ExportFormat | 'pdf') => {
+    const ws = need()
+    let name: string
+    let data: Buffer
+    if (format === 'pdf') {
+      const pages = await collectPages(ws, scope)
+      if (!pages.length) throw new Error('Phạm vi này không có trang nào')
+      const label = scopeLabel(ws, scope)
+      const html = await buildHtml(ws, pages, label)
+      const pdfWin = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } })
+      try {
+        await pdfWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+        data = await pdfWin.webContents.printToPDF({ pageSize: 'A4', printBackground: true })
+      } finally { pdfWin.destroy() }
+      name = `${label}.pdf`
+    } else {
+      const b = await buildExport(ws, scope, format)
+      name = b.name; data = b.data
+    }
+    const r = await dialog.showSaveDialog({ title: 'Lưu bản xuất', defaultPath: name })
+    if (r.canceled || !r.filePath) return null
+    await fsp.writeFile(r.filePath, data)
+    void shell.showItemInFolder(r.filePath)
+    return { file: r.filePath }
+  })
   const who = () => userInfo().username
   ipcMain.handle('comments:who', () => who())
   ipcMain.handle('comments:list', (_e, page: string) => listThreads(need(), page))

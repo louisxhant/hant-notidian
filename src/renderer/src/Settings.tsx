@@ -68,6 +68,8 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
   const [capturing, setCapturing] = useState<Action | null>(null)
   const [clash, setClash] = useState<{ action: Action; key: string; other: Action } | null>(null)
   const [find, setFind] = useState('')
+  const [scopes, setScopes] = useState<{ value: string; label: string }[]>([])
+  const [scope, setScope] = useState('workspace')
   const [snaps, setSnaps] = useState<{ name: string; at: number; size: number }[]>([])
 
   useEffect(() => { window.api.readConfig().then(setCfg) }, [])
@@ -78,6 +80,17 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
   }, [tab])
 
   useEffect(() => {
+    if (tab === 'data') {
+      window.api.listPages().then((nodes: { name: string; path: string; isDir: boolean; children?: unknown[] }[]) => {
+        const out: { value: string; label: string }[] = [{ value: 'workspace', label: 'Toàn bộ workspace' }]
+        const walk = (ns: typeof nodes, depth: number) => ns.forEach((n) => {
+          out.push({ value: `${n.isDir ? 'folder' : 'page'}:${n.path}`, label: `${'— '.repeat(depth)}${n.isDir ? '📁 ' : ''}${n.name}` })
+          if (n.children) walk(n.children as typeof nodes, depth + 1)
+        })
+        walk(nodes, 0)
+        setScopes(out)
+      }, () => undefined)
+    }
     if (tab === 'data') window.api.listSnapshots().then(setSnaps, () => setSnaps([]))
   }, [tab])
 
@@ -257,6 +270,19 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
           <p>Xuất sao chép toàn bộ trang và database ra một thư mục khác; nhập thư mục Markdown vào một thư mục con mới. Không bao giờ ghi đè file có sẵn.</p>
           <button onClick={() => run(async () => { const r = await window.api.exportData(); return r ? `Đã xuất ${r.files} file vào ${r.dest}` : null })}>Xuất workspace…</button>
           <button onClick={() => run(async () => { const r = await window.api.importData(); return r ? `Đã nhập ${r.files} file vào thư mục “${r.folder}”` : null })}>Nhập thư mục Markdown…</button>
+          <h3>Xuất theo phạm vi</h3>
+          <p>Chọn trang, thư mục hoặc cả workspace rồi chọn định dạng. Ảnh được nhúng vào HTML; liên kết [[ ]] thành chữ thường; Word chỉ giữ tiêu đề, danh sách, trích dẫn, code (ảnh thành chú thích).</p>
+          <select aria-label="Phạm vi xuất" value={scope} onChange={(e) => setScope(e.target.value)}>
+            {scopes.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          {([['pdf', 'PDF'], ['docx', 'Word (.docx)'], ['html', 'HTML'], ['md-zip', 'Markdown (.zip)'], ['csv', 'CSV (database)']] as const).map(([f, label]) => (
+            <button key={f} onClick={() => run(async () => {
+              const sc = scope === 'workspace' ? { kind: 'workspace' as const } : { kind: scope.split(':')[0] as 'page' | 'folder', rel: scope.slice(scope.indexOf(':') + 1) }
+              const r = await window.api.exportAs(sc, f)
+              return r ? `Đã lưu ${r.file}` : null
+            })}>{label}</button>
+          ))}
+
           <h3>Snapshot hằng tuần</h3>
           <p>Mỗi tuần app tự nén workspace thành một file .zip lưu ngoài OneDrive (giữ 8 bản mới nhất, bỏ thùng rác). Khôi phục luôn ra thư mục mới cạnh workspace, không ghi đè bản đang dùng.</p>
           <button onClick={() => run(async () => { const r = await window.api.createSnapshot(); setSnaps(await window.api.listSnapshots()); return `Đã tạo ${r.name}` })}>Tạo snapshot ngay</button>
