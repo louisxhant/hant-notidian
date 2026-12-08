@@ -172,7 +172,7 @@ export function App() {
     try {
       await flush()
       const r = await window.api.moveWorkspace(parent)
-      if (r) { await enter(r); setStatus(`Đã sao chép workspace sang ${r}. Bản cũ vẫn còn nguyên.`) }
+      if (r) { await enter(r); setStatus(tr('Đã sao chép workspace sang {path}. Bản cũ vẫn còn nguyên.', { path: r })) }
     } catch (e) {
       setStatus((e as Error).message)
     }
@@ -229,7 +229,7 @@ export function App() {
   /** Load the version another machine wrote; edits typed since the notice must not be saved over it. */
   const reload = (path: string) => {
     if (pending.current?.path === path) {
-      if (!window.confirm('Bạn có chỗ chưa lưu. Tải lại sẽ bỏ phần đó và lấy bản từ máy khác. Tiếp tục?')) return
+      if (!window.confirm(tr('Bạn có chỗ chưa lưu. Tải lại sẽ bỏ phần đó và lấy bản từ máy khác. Tiếp tục?'))) return
       window.clearTimeout(timer.current)
       pending.current = null
     }
@@ -250,7 +250,7 @@ export function App() {
           await flush()
           setStatus(tr('Đã lưu vào ổ đĩa'))
         } catch (e) {
-          setStatus('Lỗi lưu: ' + (e as Error).message)
+          setStatus(tr('Lỗi lưu: {error}', { error: (e as Error).message }))
         }
       }, debounceMs)
     },
@@ -369,7 +369,7 @@ export function App() {
           </button>
         )}
         <button onClick={refresh}>{tr('Làm mới')}</button>
-        {dbs.length > 0 && <div className="ws">Database</div>}
+        {dbs.length > 0 && <div className="ws">{tr('Database')}</div>}
         {dbs.map((d) => (
           <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => openDatabase(d.path)}>
             ▦ {d.name}
@@ -415,7 +415,7 @@ export function App() {
               <div className="pagebar">
                 <span className="status" role="status">{status}</span>
                 <button aria-pressed={showComments} onClick={() => { const v = !showComments; setShowComments(v); localStorage.setItem('showComments', v ? '1' : '0') }}>
-                  Bình luận ({threads.filter((t) => !t.resolved).length} mở · {threads.filter((t) => t.resolved).length} xong)
+                  {tr('Bình luận ({open} mở · {done} xong)', { open: threads.filter((t) => !t.resolved).length, done: threads.filter((t) => t.resolved).length })}
                 </button>
                 <button onClick={() => setShowHistory(true)}>{tr('Lịch sử phiên bản')}</button>
                 <button onClick={() => window.api.reveal(page.path)}>{tr('Mở trong Explorer')}</button>
@@ -447,7 +447,7 @@ export function App() {
         />
       )}
       {newDbFor && (
-        <div className="overlay" role="dialog" aria-modal="true" aria-label="Tạo database">
+        <div className="overlay" role="dialog" aria-modal="true" aria-label={tr('Tạo database')}>
           <div className="history">
             <NewDatabase
               onCancel={() => setNewDbFor(null)}

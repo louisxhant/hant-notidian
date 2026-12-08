@@ -6,6 +6,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { Database } from '../../main/databases'
 import { resolveFromPage } from '../../main/linkpaths'
+import { tr } from './i18n'
 
 const MAX_ROWS = 8
 const MAX_COLS = 6
@@ -43,12 +44,12 @@ export function InlineDb({ path, onOpen }: { path: string; onOpen: (path: string
     <div className="inline-db" contentEditable={false}>
       <div className="inline-db-bar">
         <strong>▦ {db.schema.name}</strong>
-        <span className="status">{db.rows.length} dòng</span>
-        <button onClick={() => void load()}>Làm mới</button>
-        <button onClick={() => window.api.addRow(path).then(load)}>+ Dòng</button>
-        <button onClick={() => onOpen(path)}>Mở đầy đủ</button>
+        <span className="status">{tr('{n} dòng', { n: db.rows.length })}</span>
+        <button onClick={() => void load()}>{tr('Làm mới')}</button>
+        <button onClick={() => window.api.addRow(path).then(load)}>{tr('+ Dòng')}</button>
+        <button onClick={() => onOpen(path)}>{tr('Mở đầy đủ')}</button>
       </div>
-      {db.rows.length === 0 ? <p className="status">Chưa có dòng nào.</p> : (
+      {db.rows.length === 0 ? <p className="status">{tr('Chưa có dòng nào.')}</p> : (
         <table>
           <thead><tr>{cols.map((c) => <th key={c.id}>{c.name}</th>)}</tr></thead>
           <tbody>
@@ -56,7 +57,7 @@ export function InlineDb({ path, onOpen }: { path: string; onOpen: (path: string
           </tbody>
         </table>
       )}
-      {db.rows.length > MAX_ROWS && <p className="status">… và {db.rows.length - MAX_ROWS} dòng nữa</p>}
+      {db.rows.length > MAX_ROWS && <p className="status">{tr('… và {n} dòng nữa', { n: db.rows.length - MAX_ROWS })}</p>}
     </div>
   )
 }

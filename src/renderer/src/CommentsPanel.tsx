@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { parseMentions, knownPeople, handle, type Thread } from '../../main/comments'
+import { tr, locale } from './i18n'
 
 const MENTION = /(?<![\p{L}\p{N}])@([\p{L}\p{N}][\p{L}\p{N}._-]*)/gu
 
@@ -55,7 +56,7 @@ function MentionBox({ value, onChange, people, label, rows = 2, inputRef }: {
         onClick={(e) => setCaret(e.currentTarget.selectionStart)}
       />
       {hits.length > 0 && (
-        <div role="listbox" aria-label="Nhắc tên" className="mentions">
+        <div role="listbox" aria-label={tr('Nhắc tên')} className="mentions">
           {hits.map((h) => <button key={h} role="option" aria-selected="false" onMouseDown={(ev) => { ev.preventDefault(); pick(h) }}>@{h}</button>)}
         </div>
       )}
@@ -98,37 +99,37 @@ export function CommentsPanel({ page, selection, threads, onThreads, me, focusId
 
   const card = (t: Thread) => (
     <div key={t.id} id={`thread-${t.id}`} className={'thread' + (t.id === focusId ? ' focus' : '')} style={{ opacity: t.resolved ? 0.7 : 1 }}>
-      {t.anchor ? <blockquote>{t.anchor}</blockquote> : <div className="status">Cả trang</div>}
+      {t.anchor ? <blockquote>{t.anchor}</blockquote> : <div className="status">{tr('Cả trang')}</div>}
       {t.messages.map((m, i) => (
-        <p key={i}><strong>{m.who}</strong> <span className="status">· {new Date(m.when).toLocaleString('vi-VN')}</span><br />{body(m.text)}</p>
+        <p key={i}><strong>{m.who}</strong> <span className="status">· {new Date(m.when).toLocaleString(locale())}</span><br />{body(m.text)}</p>
       ))}
       {!t.resolved ? (
         <div className="row">
-          <MentionBox label="Trả lời" rows={1} people={people} value={replies[t.id] ?? ''} onChange={(v) => setReplies({ ...replies, [t.id]: v })} />
-          <button onClick={() => run(async () => { const r = await window.api.replyThread(page, t.id, replies[t.id] ?? ''); setReplies({ ...replies, [t.id]: '' }); return r })}>Gửi</button>
-          <button onClick={() => run(() => window.api.resolveThread(page, t.id, true))}>✓ Xử lý</button>
+          <MentionBox label={tr('Trả lời')} rows={1} people={people} value={replies[t.id] ?? ''} onChange={(v) => setReplies({ ...replies, [t.id]: v })} />
+          <button onClick={() => run(async () => { const r = await window.api.replyThread(page, t.id, replies[t.id] ?? ''); setReplies({ ...replies, [t.id]: '' }); return r })}>{tr('Gửi')}</button>
+          <button onClick={() => run(() => window.api.resolveThread(page, t.id, true))}>{tr('✓ Xử lý')}</button>
         </div>
       ) : (
-        <button onClick={() => run(() => window.api.resolveThread(page, t.id, false))}>Mở lại</button>
+        <button onClick={() => run(() => window.api.resolveThread(page, t.id, false))}>{tr('Mở lại')}</button>
       )}
     </div>
   )
 
   return (
-    <aside className="comments" aria-label="Bình luận">
-      <h2>Bình luận <span className="status">{open.length} đang mở · {done.length} đã xử lý</span></h2>
-      {mine > 0 && <div className="status" role="status">@ {mine} luồng nhắc tên bạn</div>}
+    <aside className="comments" aria-label={tr('Bình luận')}>
+      <h2>{tr('Bình luận')} <span className="status">{tr('{open} đang mở · {done} đã xử lý', { open: open.length, done: done.length })}</span></h2>
+      {mine > 0 && <div className="status" role="status">{tr('@ {n} luồng nhắc tên bạn', { n: mine })}</div>}
       <div className="newc">
         <div className="status">
-          {anchor ? `Gắn vào: “${anchor.slice(0, 60)}”` : 'Gắn vào cả trang (bôi đen văn bản để gắn vào đoạn)'}
-          {anchor && <> <button className="link" onClick={() => setAnchor('')}>Gắn vào cả trang</button></>}
+          {anchor ? tr('Gắn vào: “{text}”', { text: anchor.slice(0, 60) }) : tr('Gắn vào cả trang (bôi đen văn bản để gắn vào đoạn)')}
+          {anchor && <> <button className="link" onClick={() => setAnchor('')}>{tr('Gắn vào cả trang')}</button></>}
         </div>
-        <MentionBox inputRef={box} label="Bình luận mới" people={people} value={text} onChange={setText} />
-        <button onClick={() => run(async () => { const r = await window.api.addThread(page, anchor, text); setText(''); setAnchor(''); return r })}>Bình luận</button>
+        <MentionBox inputRef={box} label={tr('Bình luận mới')} people={people} value={text} onChange={setText} />
+        <button onClick={() => run(async () => { const r = await window.api.addThread(page, anchor, text); setText(''); setAnchor(''); return r })}>{tr('Bình luận')}</button>
       </div>
       {err && <p role="alert" className="status">{err}</p>}
       {open.map(card)}
-      {done.length > 0 && <h3>Đã xử lý</h3>}
+      {done.length > 0 && <h3>{tr('Đã xử lý')}</h3>}
       {done.map(card)}
     </aside>
   )

@@ -1,8 +1,7 @@
 import type { SyncEvent } from '../../main/syncwatch'
+import { tr } from './i18n'
 
 export interface Notice { text: string; action?: 'conflicts' | 'settings' | 'reload'; path?: string; warn?: boolean }
-
-const n = (count: number, one: string) => `${count} ${one}`
 
 /**
  * The message for a sync event. `openPage` is the page being edited and `unsaved` tells whether it
@@ -11,19 +10,19 @@ const n = (count: number, one: string) => `${count} ${one}`
 export function describeSync(e: SyncEvent, openPage: string | null, unsaved: boolean): Notice | null {
   switch (e.kind) {
     case 'conflicts':
-      return { text: `OneDrive vừa tạo ${n(e.added, 'bản xung đột')} (tổng ${e.total}). Không có gì bị mất, bạn chọn bản giữ lại.`, action: 'conflicts', warn: true }
+      return { text: tr('OneDrive vừa tạo {n} bản xung đột (tổng {total}). Không có gì bị mất, bạn chọn bản giữ lại.', { n: e.added, total: e.total }), action: 'conflicts', warn: true }
     case 'conflicts-cleared':
-      return { text: 'Đã hết xung đột đồng bộ.' }
+      return { text: tr('Đã hết xung đột đồng bộ.') }
     case 'cloud-only':
-      return { text: `${n(e.files.length, 'tệp')} chỉ còn trên đám mây (Files On-Demand): tìm kiếm không đọc được cho đến khi tải về máy.`, action: 'settings', warn: true }
+      return { text: tr('{n} tệp chỉ còn trên đám mây (Files On-Demand): tìm kiếm không đọc được cho đến khi tải về máy.', { n: e.files.length }), action: 'settings', warn: true }
     case 'downloaded':
-      return { text: `${n(e.files.length, 'tệp')} đã được tải về máy.` }
+      return { text: tr('{n} tệp đã được tải về máy.', { n: e.files.length }) }
     case 'long-path':
-      return { text: `${n(e.paths.length, 'đường dẫn')} quá dài, Windows giới hạn 260 ký tự nên OneDrive có thể không đồng bộ.`, action: 'settings', warn: true }
+      return { text: tr('{n} đường dẫn quá dài, Windows giới hạn 260 ký tự nên OneDrive có thể không đồng bộ.', { n: e.paths.length }), action: 'settings', warn: true }
     case 'page-changed':
       if (e.path !== openPage) return null
       return unsaved
-        ? { text: `“${e.path}” vừa được máy khác sửa, trong khi bạn có chỗ chưa lưu. Lưu sẽ ghi đè bản kia (bản cũ vẫn nằm trong lịch sử phiên bản).`, warn: true }
-        : { text: `“${e.path}” vừa được cập nhật từ máy khác.`, action: 'reload', path: e.path }
+        ? { text: tr('“{path}” vừa được máy khác sửa, trong khi bạn có chỗ chưa lưu. Lưu sẽ ghi đè bản kia (bản cũ vẫn nằm trong lịch sử phiên bản).', { path: e.path }), warn: true }
+        : { text: tr('“{path}” vừa được cập nhật từ máy khác.', { path: e.path }), action: 'reload', path: e.path }
   }
 }

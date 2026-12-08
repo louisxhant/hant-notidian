@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { localToday } from '../../main/dbquery'
 import type { Column, Row } from '../../main/databases'
 import { groupRows } from '../../main/dbquery'
+import { tr } from './i18n'
 
-const titleOf = (cols: Column[], r: Row) => String(r.values[cols.find((c) => c.type === 'text')?.id ?? ''] ?? '') || '(không tên)'
+const titleOf = (cols: Column[], r: Row) => String(r.values[cols.find((c) => c.type === 'text')?.id ?? ''] ?? '') || tr('(không tên)')
 
 /** Cards in one lane per option of a select column; drag a card (or use its menu) to change the value. */
 export function Kanban({ columns, rows, by, onMove, onAdd }: {
@@ -17,23 +18,23 @@ export function Kanban({ columns, rows, by, onMove, onAdd }: {
   const lanes = groupRows(rows, by)
   const shown = columns.filter((c) => !c.hidden && c.id !== by.id && c.type !== 'text').slice(0, 3)
   return (
-    <div className="kanban" role="list" aria-label={`Kanban theo ${by.name}`}>
+    <div className="kanban" role="list" aria-label={tr('Kanban theo {name}', { name: by.name })}>
       {lanes.map((l) => (
-        <section key={l.key || '∅'} role="listitem" className={'lane' + (over === l.key ? ' over' : '')} aria-label={`${l.label}, ${l.rows.length} thẻ`}
+        <section key={l.key || '∅'} role="listitem" className={'lane' + (over === l.key ? ' over' : '')} aria-label={tr('{label}, {n} thẻ', { label: l.key === '' ? tr(l.label) : l.label, n: l.rows.length })}
           onDragOver={(e) => { e.preventDefault(); setOver(l.key) }} onDragLeave={() => setOver(null)}
           onDrop={(e) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain'); if (id) onMove(id, l.key) }}>
-          <h3 className={`opt opt-${by.optionColors?.[l.key] ?? 'gray'}`}>{l.label} <span className="status">{l.rows.length}</span></h3>
+          <h3 className={`opt opt-${by.optionColors?.[l.key] ?? 'gray'}`}>{l.key === '' ? tr(l.label) : l.label} <span className="status">{l.rows.length}</span></h3>
           {l.rows.map((r) => (
             <article key={r.id} className="card" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', r.id)}>
               <strong>{titleOf(columns, r)}</strong>
               {shown.map((c) => r.values[c.id] !== '' && r.values[c.id] !== undefined && <div key={c.id} className="status">{c.name}: {c.type === 'checkbox' ? (r.values[c.id] ? '✓' : '—') : String(r.values[c.id])}</div>)}
-              <select aria-label={`Chuyển “${titleOf(columns, r)}” tới`} value={String(r.values[by.id] ?? '')} onChange={(e) => onMove(r.id, e.target.value)}>
-                <option value="">(trống)</option>
+              <select aria-label={tr('Chuyển “{title}” tới', { title: titleOf(columns, r) })} value={String(r.values[by.id] ?? '')} onChange={(e) => onMove(r.id, e.target.value)}>
+                <option value="">{tr('(trống)')}</option>
                 {by.options?.map((o) => <option key={o} value={o}>{o}</option>)}
               </select>
             </article>
           ))}
-          <button onClick={() => onAdd(l.key)}>+ Thêm</button>
+          <button onClick={() => onAdd(l.key)}>{tr('+ Thêm')}</button>
         </section>
       ))}
     </div>
@@ -66,21 +67,21 @@ export function Calendar({ columns, rows, by, onAdd }: { columns: Column[]; rows
   return (
     <div className="calendar">
       <div className="row">
-        <button aria-label="Tháng trước" onClick={() => setYm(shiftMonth(ym, -1))}>‹</button>
-        <strong>Tháng {ym.slice(5)}/{ym.slice(0, 4)}</strong>
-        <button aria-label="Tháng sau" onClick={() => setYm(shiftMonth(ym, 1))}>›</button>
-        <button onClick={() => setYm(localToday().slice(0, 7))}>Hôm nay</button>
-        <span className="status">theo cột “{by.name}”{undated ? ` · ${undated} dòng chưa có ngày` : ''}</span>
+        <button aria-label={tr('Tháng trước')} onClick={() => setYm(shiftMonth(ym, -1))}>‹</button>
+        <strong>{tr('Tháng {m}/{y}', { m: ym.slice(5), y: ym.slice(0, 4) })}</strong>
+        <button aria-label={tr('Tháng sau')} onClick={() => setYm(shiftMonth(ym, 1))}>›</button>
+        <button onClick={() => setYm(localToday().slice(0, 7))}>{tr('Hôm nay')}</button>
+        <span className="status">{tr('theo cột “{name}”', { name: by.name })}{undated ? ' · ' + tr('{n} dòng chưa có ngày', { n: undated }) : ''}</span>
       </div>
       <table>
-        <thead><tr>{['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((d) => <th key={d} scope="col">{d}</th>)}</tr></thead>
+        <thead><tr>{['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((d) => <th key={d} scope="col">{tr(d)}</th>)}</tr></thead>
         <tbody>
           {weeks.map((w, i) => (
             <tr key={i}>
               {w.map((d, j) => (
                 <td key={j} className="day">
                   {d && <>
-                    <div className="status">{Number(d.slice(8))} <button aria-label={`Thêm dòng ngày ${d}`} onClick={() => onAdd(d)}>+</button></div>
+                    <div className="status">{Number(d.slice(8))} <button aria-label={tr('Thêm dòng ngày {date}', { date: d })} onClick={() => onAdd(d)}>+</button></div>
                     {rows.filter((r) => String(r.values[by.id] ?? '').slice(0, 10) === d).map((r) => <div key={r.id} className="chip">{titleOf(columns, r)}</div>)}
                   </>}
                 </td>

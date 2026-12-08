@@ -5,8 +5,9 @@ import { Icon } from './Icon'
 import { FilterMenu, describeFilter } from './DbFilter'
 import { Kanban, Calendar } from './DbViews'
 import { DatabaseSettings } from './DatabaseSettings'
+import { tr } from './i18n'
 
-const VIEWS: [DbView, string, string][] = [['table', 'Bảng', 'table'], ['kanban', 'Kanban', 'kanban'], ['calendar', 'Lịch', 'calendar']]
+const views = (): [DbView, string, string][] => [['table', tr('Bảng'), 'table'], ['kanban', 'Kanban', 'kanban'], ['calendar', tr('Lịch'), 'calendar']]
 type Menu = null | 'sort' | 'group' | 'cols' | 'new' | `filter:${string}`
 
 export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () => void }) {
@@ -47,7 +48,7 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
     return sortRows(found, columns.find((c) => c.id === sort?.column), sort?.dir ?? 'asc')
   }, [db, columns, filters, q, sort])
 
-  if (!db) return <div className="doc status">{err || 'Đang tải…'}</div>
+  if (!db) return <div className="doc status">{err || tr('Đang tải…')}</div>
 
   const setFilter = (f: Filter) => setFilters([...filters.filter((x) => x.column !== f.column), f])
   const colName = (id: string) => columns.find((c) => c.id === id)?.name ?? id
@@ -83,7 +84,7 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
   const body = (list: typeof rows) => list.map((r) => (
     <tr key={r.id}>
       {visible.map((c) => <td key={c.id}>{cell(c, r)}</td>)}
-      <td><button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={`Xoá dòng ${r.id}`}>Xoá</button></td>
+      <td><button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button></td>
     </tr>
   ))
 
@@ -98,10 +99,10 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
             return (
               <th key={c.id} scope="col" aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
                 <span className="thwrap">
-                  <button className="thbtn" onClick={() => setSort(nextSort(sort, c.id))} title="Bấm để sắp xếp: tăng, giảm, bỏ">
+                  <button className="thbtn" onClick={() => setSort(nextSort(sort, c.id))} title={tr('Bấm để sắp xếp: tăng, giảm, bỏ')}>
                     {c.name}{dir && <Icon name={dir === 'asc' ? 'up' : 'down'} size={12} />}
                   </button>
-                  <button className={'fbtn' + (filtered ? ' on' : '')} aria-label={`Lọc ${c.name}`} aria-expanded={menu === `filter:${c.id}`} onClick={() => pick(`filter:${c.id}`)}>
+                  <button className={'fbtn' + (filtered ? ' on' : '')} aria-label={tr('Lọc {name}', { name: c.name })} aria-expanded={menu === `filter:${c.id}`} onClick={() => pick(`filter:${c.id}`)}>
                     <Icon name="filter" size={12} />
                   </button>
                 </span>
@@ -109,13 +110,13 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
               </th>
             )
           })}
-          <th scope="col"><span className="sr">Thao tác</span></th>
+          <th scope="col"><span className="sr">{tr('Thao tác')}</span></th>
         </tr>
       </thead>
       <tbody>
         {groupCol
           ? groupRows(rows, groupCol).flatMap((g) => [
-              <tr key={`g-${g.key}`} className="grouprow"><th colSpan={visible.length + 1} scope="colgroup">{g.label} <span className="status">{g.rows.length}</span></th></tr>,
+              <tr key={`g-${g.key}`} className="grouprow"><th colSpan={visible.length + 1} scope="colgroup">{g.key === '' ? tr(g.label) : g.label} <span className="status">{g.rows.length}</span></th></tr>,
               ...body(g.rows)
             ])
           : body(rows)}
@@ -125,8 +126,8 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
 
   const empty = rows.length === 0 && (
     <p className="status emptystate">
-      {hasQuery ? 'Không có dòng nào khớp bộ lọc.' : 'Chưa có dòng nào.'}{' '}
-      {hasQuery ? <button onClick={() => { setFilters([]); setQ('') }}>Xoá tất cả</button> : <button onClick={() => addRow()}>+ Dòng mới</button>}
+      {hasQuery ? tr('Không có dòng nào khớp bộ lọc.') : tr('Chưa có dòng nào.')}{' '}
+      {hasQuery ? <button onClick={() => { setFilters([]); setQ('') }}>{tr('Xoá tất cả')}</button> : <button onClick={() => addRow()}>{tr('+ Dòng mới')}</button>}
     </p>
   )
 
@@ -135,31 +136,31 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
       <h1>{db.schema.name}</h1>
       {db.schema.description && <p className="status">{db.schema.description}</p>}
 
-      <div className="toolbar" role="toolbar" aria-label="Công cụ database">
-        <div role="tablist" aria-label="Kiểu xem" className="viewtabs">
-          {VIEWS.map(([id, label, icon]) => (
+      <div className="toolbar" role="toolbar" aria-label={tr('Công cụ database')}>
+        <div role="tablist" aria-label={tr('Kiểu xem')} className="viewtabs">
+          {views().map(([id, label, icon]) => (
             <button key={id} role="tab" aria-selected={current === id} className={current === id ? 'on' : ''} onClick={() => setView(id)}><Icon name={icon} /> {label}</button>
           ))}
         </div>
         <div className="menuwrap">
-          <button aria-expanded={menu === 'sort'} onClick={() => pick('sort')}><Icon name="sort" /> Sắp xếp{sort ? ' (1)' : ''}</button>
+          <button aria-expanded={menu === 'sort'} onClick={() => pick('sort')}><Icon name="sort" /> {tr('Sắp xếp')}{sort ? ' (1)' : ''}</button>
           {menu === 'sort' && (
-            <div className="popover" role="dialog" aria-label="Sắp xếp">
-              <select aria-label="Sắp xếp theo cột" value={sort?.column ?? ''} onChange={(e) => setSort(e.target.value ? { column: e.target.value, dir: sort?.dir ?? 'asc' } : null)}>
-                <option value="">Không sắp xếp</option>
+            <div className="popover" role="dialog" aria-label={tr('Sắp xếp')}>
+              <select aria-label={tr('Sắp xếp theo cột')} value={sort?.column ?? ''} onChange={(e) => setSort(e.target.value ? { column: e.target.value, dir: sort?.dir ?? 'asc' } : null)}>
+                <option value="">{tr('Không sắp xếp')}</option>
                 {columns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
-              <button disabled={!sort} onClick={() => sort && setSort({ ...sort, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}>{sort?.dir === 'desc' ? '↓ Giảm dần' : '↑ Tăng dần'}</button>
+              <button disabled={!sort} onClick={() => sort && setSort({ ...sort, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}>{sort?.dir === 'desc' ? tr('↓ Giảm dần') : tr('↑ Tăng dần')}</button>
             </div>
           )}
         </div>
         {current === 'table' && (
           <div className="menuwrap">
-            <button aria-expanded={menu === 'group'} onClick={() => pick('group')}><Icon name="group" /> Nhóm{groupBy ? ' (1)' : ''}</button>
+            <button aria-expanded={menu === 'group'} onClick={() => pick('group')}><Icon name="group" /> {tr('Nhóm')}{groupBy ? ' (1)' : ''}</button>
             {menu === 'group' && (
-              <div className="popover" role="dialog" aria-label="Nhóm">
-                <select aria-label="Nhóm theo cột" value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
-                  <option value="">Không nhóm</option>
+              <div className="popover" role="dialog" aria-label={tr('Nhóm')}>
+                <select aria-label={tr('Nhóm theo cột')} value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
+                  <option value="">{tr('Không nhóm')}</option>
                   {selectCols.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </div>
@@ -167,9 +168,9 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
           </div>
         )}
         <div className="menuwrap">
-          <button aria-expanded={menu === 'cols'} onClick={() => pick('cols')}><Icon name="columns" /> Cột</button>
+          <button aria-expanded={menu === 'cols'} onClick={() => pick('cols')}><Icon name="columns" /> {tr('Cột')}</button>
           {menu === 'cols' && (
-            <div className="popover" role="dialog" aria-label="Hiện / ẩn cột">
+            <div className="popover" role="dialog" aria-label={tr('Hiện / ẩn cột')}>
               {columns.map((c) => (
                 <label key={c.id}>
                   <input type="checkbox" checked={!c.hidden} disabled={!c.hidden && visible.length === 1} onChange={() => run(() => window.api.updateSchema(path, columns.map((x) => (x.id === c.id ? { ...x, hidden: !x.hidden || undefined } : x))))} />
@@ -179,30 +180,30 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
             </div>
           )}
         </div>
-        <label className="searchfield"><Icon name="search" /><input aria-label="Tìm trong database" placeholder="Tìm…" value={q} onChange={(e) => setQ(e.target.value)} /></label>
-        <button onClick={() => run(async () => { const r = await window.api.exportCsv(path); if (r) setMsg(`Đã xuất ${r.rows} dòng ra ${r.file}`) })}><Icon name="download" /> Xuất CSV</button>
-        <button onClick={() => void window.api.revealDatabase(path)}><Icon name="folder" /> Mở thư mục</button>
+        <label className="searchfield"><Icon name="search" /><input aria-label={tr('Tìm trong database')} placeholder={tr('Tìm…')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <button onClick={() => run(async () => { const r = await window.api.exportCsv(path); if (r) setMsg(tr('Đã xuất {n} dòng ra {file}', { n: r.rows, file: r.file })) })}><Icon name="download" /> {tr('Xuất CSV')}</button>
+        <button onClick={() => void window.api.revealDatabase(path)}><Icon name="folder" /> {tr('Mở thư mục')}</button>
         <div className="menuwrap">
-          <button className="primary" aria-expanded={menu === 'new'} onClick={() => pick('new')}><Icon name="plus" /> Mới <Icon name="chevron" size={12} /></button>
+          <button className="primary" aria-expanded={menu === 'new'} onClick={() => pick('new')}><Icon name="plus" /> {tr('Mới')} <Icon name="chevron" size={12} /></button>
           {menu === 'new' && (
-            <div className="popover" role="menu" aria-label="Tạo dòng mới">
-              <button role="menuitem" onClick={() => { setMenu(null); void addRow('') }}>Dòng trống</button>
-              {templates.map((t) => <button key={t} role="menuitem" onClick={() => { setMenu(null); void addRow(t) }}>Từ mẫu “{t}”{t === db.schema.defaultTemplate ? ' (mặc định)' : ''}</button>)}
-              <button role="menuitem" onClick={() => { setMenu(null); void run(async () => { const r = await window.api.importCsv(path); if (r) setMsg(`Đã nhập ${r.rows} dòng${r.skipped.length ? `; bỏ qua cột không khớp: ${r.skipped.join(', ')}` : ''}`) }) }}>Nhập từ CSV…</button>
+            <div className="popover" role="menu" aria-label={tr('Tạo dòng mới')}>
+              <button role="menuitem" onClick={() => { setMenu(null); void addRow('') }}>{tr('Dòng trống')}</button>
+              {templates.map((t) => <button key={t} role="menuitem" onClick={() => { setMenu(null); void addRow(t) }}>{t === db.schema.defaultTemplate ? tr('Từ mẫu “{name}” (mặc định)', { name: t }) : tr('Từ mẫu “{name}”', { name: t })}</button>)}
+              <button role="menuitem" onClick={() => { setMenu(null); void run(async () => { const r = await window.api.importCsv(path); if (r) setMsg(r.skipped.length ? tr('Đã nhập {n} dòng; bỏ qua cột không khớp: {cols}', { n: r.rows, cols: r.skipped.join(', ') }) : tr('Đã nhập {n} dòng', { n: r.rows })) }) }}>{tr('Nhập từ CSV…')}</button>
             </div>
           )}
         </div>
-        <button aria-expanded={drawer} aria-label="Cài đặt database" onClick={() => setDrawer(!drawer)}><Icon name="settings" /></button>
+        <button aria-expanded={drawer} aria-label={tr('Cài đặt database')} onClick={() => setDrawer(!drawer)}><Icon name="settings" /></button>
       </div>
 
       {(sort || activeFilters.length > 0 || groupBy) && (
-        <div className="chips" aria-label="Đang áp dụng">
-          {sort && <span className="chip">Sắp xếp: {colName(sort.column)} {sort.dir === 'asc' ? '↑' : '↓'} <button aria-label="Bỏ sắp xếp" onClick={() => setSort(null)}><Icon name="x" size={10} /></button></span>}
+        <div className="chips" aria-label={tr('Đang áp dụng')}>
+          {sort && <span className="chip">{tr('Sắp xếp: {name}', { name: colName(sort.column) })} {sort.dir === 'asc' ? '↑' : '↓'} <button aria-label={tr('Bỏ sắp xếp')} onClick={() => setSort(null)}><Icon name="x" size={10} /></button></span>}
           {activeFilters.map((f) => (
-            <span key={f.column} className="chip">{describeFilter(columns.find((c) => c.id === f.column)!, f)} <button aria-label={`Bỏ lọc ${colName(f.column)}`} onClick={() => setFilters(filters.filter((x) => x.column !== f.column))}><Icon name="x" size={10} /></button></span>
+            <span key={f.column} className="chip">{describeFilter(columns.find((c) => c.id === f.column)!, f)} <button aria-label={tr('Bỏ lọc {name}', { name: colName(f.column) })} onClick={() => setFilters(filters.filter((x) => x.column !== f.column))}><Icon name="x" size={10} /></button></span>
           ))}
-          {groupBy && <span className="chip">Nhóm: {colName(groupBy)} <button aria-label="Bỏ nhóm" onClick={() => setGroupBy('')}><Icon name="x" size={10} /></button></span>}
-          <button className="link" onClick={() => { setSort(null); setFilters([]); setGroupBy('') }}>Xoá tất cả</button>
+          {groupBy && <span className="chip">{tr('Nhóm: {name}', { name: colName(groupBy) })} <button aria-label={tr('Bỏ nhóm')} onClick={() => setGroupBy('')}><Icon name="x" size={10} /></button></span>}
+          <button className="link" onClick={() => { setSort(null); setFilters([]); setGroupBy('') }}>{tr('Xoá tất cả')}</button>
         </div>
       )}
 
@@ -211,15 +212,15 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
         ? <Kanban columns={columns} rows={rows} by={selectCols.find((c) => c.id === groupBy) ?? selectCols[0]}
             onMove={(id, v) => run(() => window.api.updateCell(path, id, (selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id, v))}
             onAdd={(v) => addRow(undefined, { [(selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id]: v })} />
-        : <p className="status">Kanban cần một cột kiểu “Lựa chọn” (ví dụ Trạng thái). Thêm cột trong Cài đặt database › Thuộc tính.</p>)}
+        : <p className="status">{tr('Kanban cần một cột kiểu “Lựa chọn” (ví dụ Trạng thái). Thêm cột trong Cài đặt database › Thuộc tính.')}</p>)}
       {current === 'calendar' && (dateCols.length
         ? <Calendar columns={columns} rows={rows} by={dateCols[0]} onAdd={(d) => addRow(undefined, { [dateCols[0].id]: d })} />
-        : <p className="status">Lịch cần một cột kiểu “Ngày”. Thêm cột trong Cài đặt database › Thuộc tính.</p>)}
+        : <p className="status">{tr('Lịch cần một cột kiểu “Ngày”. Thêm cột trong Cài đặt database › Thuộc tính.')}</p>)}
       {current !== 'calendar' && empty}
 
-      <button onClick={() => addRow()}>+ Dòng mới</button>
+      <button onClick={() => addRow()}>{tr('+ Dòng mới')}</button>
       <p className="status" role="status">
-        {hasQuery || rows.length !== total ? `${rows.length} / ${total} dòng` : `${total} dòng`} · mỗi dòng là một file .md trong thư mục “{db.path}”{msg ? ` · ${msg}` : ''}
+        {hasQuery || rows.length !== total ? tr('{shown} / {total} dòng', { shown: rows.length, total }) : tr('{n} dòng', { n: total })} · {tr('mỗi dòng là một file .md trong thư mục “{path}”', { path: db.path })}{msg ? ` · ${msg}` : ''}
       </p>
       {err && <p role="alert" className="status">{err}</p>}
 

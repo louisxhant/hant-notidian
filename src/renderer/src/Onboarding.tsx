@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Logo } from './Logo'
+import { tr } from './i18n'
 
 export interface Location { path: string; inOneDrive: boolean }
 
@@ -24,29 +25,29 @@ export function Onboarding({ mode, recent, oneDrive, current, onChoose, onOpen, 
   return (
     <div className="empty onboarding">
       <div className="brand"><Logo /> Notidian</div>
-      <h1>{move ? 'Di chuyển workspace' : mode === 'first' ? 'Chọn nơi lưu ghi chú' : 'Thêm hoặc mở workspace'}</h1>
+      <h1>{move ? tr('Di chuyển workspace') : mode === 'first' ? tr('Chọn nơi lưu ghi chú') : tr('Thêm hoặc mở workspace')}</h1>
       <p className="dropzone-note">
         {move
-          ? `App sao chép toàn bộ “${current ?? ''}” sang nơi mới rồi chuyển sang đó. Bản cũ được giữ nguyên, bạn tự xoá khi đã chắc chắn.`
-          : 'Mỗi trang là một file Markdown (.md) thật trong thư mục bạn chọn. Đặt thư mục trong OneDrive để máy khác cũng thấy; app không gọi API của OneDrive, chỉ ghi file.'}
+          ? tr('App sao chép toàn bộ “{path}” sang nơi mới rồi chuyển sang đó. Bản cũ được giữ nguyên, bạn tự xoá khi đã chắc chắn.', { path: current ?? '' })
+          : tr('Mỗi trang là một file Markdown (.md) thật trong thư mục bạn chọn. Đặt thư mục trong OneDrive để máy khác cũng thấy; app không gọi API của OneDrive, chỉ ghi file.')}
       </p>
       {!move && (
-        <label>Tên thư mục mới{' '}
-          <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Tên thư mục workspace mới" />
+        <label>{tr('Tên thư mục mới')}{' '}
+          <input value={name} onChange={(e) => setName(e.target.value)} aria-label={tr('Tên thư mục workspace mới')} />
         </label>
       )}
       {oneDrive.map((d) => (
-        <button key={d} onClick={() => onCreate(d, name)}>{move ? `Chuyển vào ${d}` : `Tạo “${name}” trong ${d}`}</button>
+        <button key={d} onClick={() => onCreate(d, name)}>{move ? tr('Chuyển vào {dir}', { dir: d }) : tr('Tạo “{name}” trong {dir}', { name, dir: d })}</button>
       ))}
-      {oneDrive.length === 0 && <p className="status">Không tìm thấy thư mục OneDrive trên máy này. Bạn vẫn chọn được thư mục bất kỳ, nhưng sẽ không tự đồng bộ.</p>}
-      <button onClick={onChoose}>{move ? 'Chọn thư mục đích…' : 'Chọn một thư mục có sẵn…'}</button>
-      {!move && recent.length > 0 && <h2>Đã dùng gần đây</h2>}
+      {oneDrive.length === 0 && <p className="status">{tr('Không tìm thấy thư mục OneDrive trên máy này. Bạn vẫn chọn được thư mục bất kỳ, nhưng sẽ không tự đồng bộ.')}</p>}
+      <button onClick={onChoose}>{move ? tr('Chọn thư mục đích…') : tr('Chọn một thư mục có sẵn…')}</button>
+      {!move && recent.length > 0 && <h2>{tr('Đã dùng gần đây')}</h2>}
       {!move && recent.map((r) => (
         <button key={r.path} className="link" onClick={() => onOpen(r.path)}>
-          {r.path} <span className="status">{r.inOneDrive ? '· OneDrive' : '· chỉ trên máy này'}</span>
+          {r.path} <span className="status">{r.inOneDrive ? '· OneDrive' : '· ' + tr('chỉ trên máy này')}</span>
         </button>
       ))}
-      {onCancel && <button className="link" onClick={onCancel}>Quay lại</button>}
+      {onCancel && <button className="link" onClick={onCancel}>{tr('Quay lại')}</button>}
     </div>
   )
 }

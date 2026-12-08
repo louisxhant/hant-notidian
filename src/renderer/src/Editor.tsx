@@ -12,6 +12,7 @@ import { resolveFromPage, relFromPage, findPage, wikiLinkAt } from '../../main/l
 import { CommentMarks, commentsKey } from './commentMarks'
 import type { Thread } from '../../main/comments'
 import { Keys } from './keys'
+import { tr } from './i18n'
 import { DEFAULT_KEYMAP, type Keymap } from '../../main/keymap'
 import { Syntax, TextColor, TEXT_COLORS, QuoteRule, FoldHeadingRule, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
 
@@ -48,10 +49,13 @@ export function slashQuery(blockText: string): string | null {
   return m ? m[1] : null
 }
 
-/** Commands matching the typed text, ordered by menu group (the order is the keyboard order too). */
+/**
+ * Commands matching the typed text, ordered by menu group (the order is the keyboard order too). The Vietnamese
+ * label is the key and always matches; the label in the current language matches as well.
+ */
 export function filterCommands(q: string): Cmd[] {
   const f = fold(q)
-  return COMMANDS.filter((c) => fold(c.label).includes(f)).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group))
+  return COMMANDS.filter((c) => fold(c.label).includes(f) || fold(tr(c.label)).includes(f)).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group))
 }
 
 /** Where an image written in `pagePath` as `src` can be loaded from. */
@@ -191,9 +195,9 @@ async function copyCode(e: TipTapEditor, say?: (m: string) => void): Promise<voi
   const { $from } = e.state.selection
   try {
     await navigator.clipboard.writeText($from.parent.textContent)
-    say?.('Đã sao chép khối code')
+    say?.(tr('Đã sao chép khối code'))
   } catch {
-    say?.('Không sao chép được vào clipboard')
+    say?.(tr('Không sao chép được vào clipboard'))
   }
 }
 
@@ -288,7 +292,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
     if (href && /^https?:\/\//i.test(href)) return window.api.openExternal(href)
     const pages = await window.api.allPages()
     const target = wiki !== null ? findPage(wiki, pages, p.pagePath) : href ? resolveFromPage(p.pagePath, href) : null
-    if (!target) return p.onMessage?.(wiki !== null ? `Không tìm thấy trang “${wiki}”` : 'Liên kết không hợp lệ')
+    if (!target) return p.onMessage?.(wiki !== null ? tr('Không tìm thấy trang “{name}”', { name: wiki }) : tr('Liên kết không hợp lệ'))
     if (target.endsWith('.md')) p.onNavigate?.(target)
     else if ((await window.api.listDatabases()).some((d) => d.path === target)) p.onOpenDatabase?.(target)
     else await window.api.openFile(target).catch((e) => p.onMessage?.((e as Error).message))
@@ -325,7 +329,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
         mouseover: (_v, ev) => {
           if (!props.current.opts.linkPreview) return false
           const a = (ev.target as HTMLElement).closest?.('a')
-          if (a && !a.title) a.title = `${a.getAttribute('href') ?? ''}  (Ctrl+click để mở)`
+          if (a && !a.title) a.title = tr('{href}  (Ctrl+click để mở)', { href: a.getAttribute('href') ?? '' })
           return false
         }
       },
@@ -400,7 +404,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
   const setLink = () => {
     if (!editor) return
     const prev = editor.getAttributes('link').href as string | undefined
-    const url = window.prompt('Địa chỉ liên kết (để trống để gỡ)', prev ?? 'https://')
+    const url = window.prompt(tr('Địa chỉ liên kết (để trống để gỡ)'), prev ?? 'https://')
     if (url === null) return
     if (url.trim() === '') editor.chain().focus().unsetLink().run()
     else editor.chain().focus().extendMarkRange('link').setLink({ href: url.trim() }).run()
@@ -412,8 +416,8 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
         <EditorContent editor={editor} />
         {editor && handle && editor.isEditable && (
           <div className="handle" style={{ top: handle.top, left: handle.left }}>
-            <button aria-label="Thêm block bên dưới" title="Thêm block bên dưới" onMouseDown={(ev) => { ev.preventDefault(); addBelow(editor, handle.pos) }}>+</button>
-            <button aria-label="Kéo để di chuyển block" title="Kéo để di chuyển" draggable onDragStart={(ev) => dragBlock(editor, handle.pos, ev.nativeEvent)}>⋮⋮</button>
+            <button aria-label={tr('Thêm block bên dưới')} title={tr('Thêm block bên dưới')} onMouseDown={(ev) => { ev.preventDefault(); addBelow(editor, handle.pos) }}>+</button>
+            <button aria-label={tr('Kéo để di chuyển block')} title={tr('Kéo để di chuyển')} draggable onDragStart={(ev) => dragBlock(editor, handle.pos, ev.nativeEvent)}>⋮⋮</button>
           </div>
         )}
       </div>
@@ -423,52 +427,52 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
         hidden
         multiple
         accept={accept}
-        aria-label="Chọn tệp đính kèm"
+        aria-label={tr('Chọn tệp đính kèm')}
         onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = '' }}
       />
       {editor && bar && (
-        <div role="toolbar" aria-label="Định dạng văn bản" className="fmtbar" style={{ left: bar.x, top: bar.y }}>
-          <select aria-label="Loại block" value={blockTypeOf(editor)} onChange={(ev) => setBlockType(editor, ev.target.value)}>
-            {BLOCK_TYPES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        <div role="toolbar" aria-label={tr('Định dạng văn bản')} className="fmtbar" style={{ left: bar.x, top: bar.y }}>
+          <select aria-label={tr('Loại block')} value={blockTypeOf(editor)} onChange={(ev) => setBlockType(editor, ev.target.value)}>
+            {BLOCK_TYPES.map(([id, label]) => <option key={id} value={id}>{tr(label)}</option>)}
           </select>
-          {fmt('B', 'In đậm (Ctrl B)', editor.isActive('bold'), () => editor.chain().focus().toggleBold().run())}
-          {fmt('I', 'In nghiêng (Ctrl I)', editor.isActive('italic'), () => editor.chain().focus().toggleItalic().run())}
-          {fmt('U', 'Gạch chân (Ctrl U)', editor.isActive('underline'), () => editor.chain().focus().toggleUnderline().run())}
-          {fmt('S', 'Gạch ngang', editor.isActive('strike'), () => editor.chain().focus().toggleStrike().run())}
-          {fmt('</>', 'Code nội dòng (Ctrl E)', editor.isActive('code'), () => editor.chain().focus().toggleCode().run())}
-          {fmt('↗', 'Liên kết', editor.isActive('link'), setLink)}
-          <select aria-label="Màu chữ" value={(editor.getAttributes('textColor').color as string) ?? ''} onChange={(ev) => (ev.target.value ? editor.chain().focus().setTextColor(ev.target.value).run() : editor.chain().focus().unsetTextColor().run())}>
-            <option value="">Màu chữ</option>
-            {Object.entries(TEXT_COLORS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          {fmt('B', tr('In đậm (Ctrl B)'), editor.isActive('bold'), () => editor.chain().focus().toggleBold().run())}
+          {fmt('I', tr('In nghiêng (Ctrl I)'), editor.isActive('italic'), () => editor.chain().focus().toggleItalic().run())}
+          {fmt('U', tr('Gạch chân (Ctrl U)'), editor.isActive('underline'), () => editor.chain().focus().toggleUnderline().run())}
+          {fmt('S', tr('Gạch ngang'), editor.isActive('strike'), () => editor.chain().focus().toggleStrike().run())}
+          {fmt('</>', tr('Code nội dòng (Ctrl E)'), editor.isActive('code'), () => editor.chain().focus().toggleCode().run())}
+          {fmt('↗', tr('Liên kết'), editor.isActive('link'), setLink)}
+          <select aria-label={tr('Màu chữ')} value={(editor.getAttributes('textColor').color as string) ?? ''} onChange={(ev) => (ev.target.value ? editor.chain().focus().setTextColor(ev.target.value).run() : editor.chain().focus().unsetTextColor().run())}>
+            <option value="">{tr('Màu chữ')}</option>
+            {Object.entries(TEXT_COLORS).map(([id, label]) => <option key={id} value={id}>{tr(label)}</option>)}
           </select>
-          {onComment && fmt('💬', 'Bình luận về đoạn này', false, onComment)}
+          {onComment && fmt('💬', tr('Bình luận về đoạn này'), false, onComment)}
           {editor.isActive('callout') && (
             <select
-              aria-label="Loại callout"
+              aria-label={tr('Loại callout')}
               value={(editor.getAttributes('callout').type as string) ?? 'note'}
               onChange={(e) => editor.chain().focus().updateAttributes('callout', { type: e.target.value }).run()}
             >
-              {Object.entries(CALLOUTS).map(([t, n]) => <option key={t} value={t}>{n}</option>)}
+              {Object.entries(CALLOUTS).map(([t, n]) => <option key={t} value={t}>{tr(n)}</option>)}
             </select>
           )}
-          {editor.isActive('codeBlock') && <button aria-label="Sao chép khối code" onMouseDown={(ev) => { ev.preventDefault(); void copyCode(editor, props.current.onMessage) }}>⧉</button>}
+          {editor.isActive('codeBlock') && <button aria-label={tr('Sao chép khối code')} onMouseDown={(ev) => { ev.preventDefault(); void copyCode(editor, props.current.onMessage) }}>⧉</button>}
           {editor.isActive('codeBlock') && (
             <select
-              aria-label="Ngôn ngữ khối code"
+              aria-label={tr('Ngôn ngữ khối code')}
               value={(editor.getAttributes('codeBlock').language as string) ?? ''}
               onChange={(e) => editor.chain().focus().updateAttributes('codeBlock', { language: e.target.value || null }).run()}
             >
-              {LANGS.map((l) => <option key={l} value={l}>{l || 'Văn bản'}</option>)}
+              {LANGS.map((l) => <option key={l} value={l}>{l || tr('Văn bản')}</option>)}
             </select>
           )}
         </div>
       )}
       {menu && (
-        <div role="listbox" aria-label="Chèn block" className="slash" style={{ left: menu.x, top: menu.y }}>
-          {items.length === 0 && <div className="status" style={{ padding: 8 }}>Không có lệnh phù hợp</div>}
+        <div role="listbox" aria-label={tr('Chèn block')} className="slash" style={{ left: menu.x, top: menu.y }}>
+          {items.length === 0 && <div className="status" style={{ padding: 8 }}>{tr('Không có lệnh phù hợp')}</div>}
           {items.map((c, i) => (
             <Fragment key={c.label}>
-              {(i === 0 || items[i - 1].group !== c.group) && <div className="slash-group" aria-hidden="true">{c.group}</div>}
+              {(i === 0 || items[i - 1].group !== c.group) && <div className="slash-group" aria-hidden="true">{tr(c.group)}</div>}
             <button
               role="option"
               aria-selected={i === sel % items.length}
@@ -476,8 +480,8 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
               onMouseDown={(ev) => { ev.preventDefault(); if (editor) apply(editor, c) }}
               onMouseEnter={() => setSel(i)}
             >
-              <span>{c.label}</span>
-              <span className="path">{c.hint}</span>
+              <span>{tr(c.label)}</span>
+              <span className="path">{tr(c.hint)}</span>
             </button>
             </Fragment>
           ))}
