@@ -38,6 +38,7 @@ export interface Database {
 }
 
 const SCHEMA = 'schema.json'
+const exists = (p: string) => fs.access(p).then(() => true, () => false)
 const COLUMN_TYPES: ColumnType[] = ['text', 'number', 'checkbox', 'select', 'date']
 
 function validateSchema(s: Schema): void {
@@ -112,7 +113,8 @@ async function writeAtomic(file: string, text: string): Promise<void> {
 }
 
 function rowFile(root: string, rel: string, id: string): string {
-  if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error('Mã dòng không hợp lệ')
+  // any name that is safe as one file name (titles may hold Vietnamese letters and spaces)
+  if (!id || id.length > 120 || id !== id.trim() || /[\/:*?"<>|\x00-\x1f]/.test(id) || id.startsWith('.') || /[. ]$/.test(id)) throw new Error('Mã dòng không hợp lệ')
   return join(safeJoin(root, rel), `${id}.md`)
 }
 
@@ -152,7 +154,7 @@ export async function addRow(root: string, rel: string, template?: string, extra
 }
 
 /** Change one cell; keeps the row's other properties and its page body. */
-export async function updateCell(root: string, rel: string, id: string, columnId: string, value: unknown): Promise<void> {
+export async function updateCell(root: string, rel: string, id: string, columnId: string, value: unknown, naming: 'title' | 'id' = 'id'): Promise<string> {
   const db = await readDatabase(root, rel)
   const col = db.schema.columns.find((c) => c.id === columnId)
   if (!col) throw new Error(`Không có cột ${columnId}`)
@@ -165,6 +167,18 @@ export async function updateCell(root: string, rel: string, id: string, columnId
   const parsed = matter(await fs.readFile(file, 'utf8'))
   parsed.data[columnId] = v
   await writeAtomic(file, matter.stringify(parsed.content, parsed.data))
+  // "title" naming: a row still called row-xxxx takes its name from the first text column once that has a value
+  const first = db.schema.columns.find((c) => c.type === 'text')
+  if (naming === 'title' && first?.id === columnId && /^row-/.test(id) && typeof v === 'string' && v.trim()) {
+    const base = folderName(v).replace(/^\.+/, '').replace(/[. ]+$/, '').slice(0, 80)
+    let name = base || id
+    for (let i = 2; name !== id && (await exists(rowFile(root, rel, name))); i++) name = `${base} ${i}`
+    if (name !== id) {
+      await fs.rename(file, rowFile(root, rel, name))
+      return name
+    }
+  }
+  return id
 }
 
 /** Rows are moved to .workspace/trash (restorable) instead of being deleted. */

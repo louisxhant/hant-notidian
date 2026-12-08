@@ -25,6 +25,15 @@ export function safeJoin(root: string, rel: string): string {
   return full
 }
 
+/** Pages named by id (page-xxxx.md) show the title stored in their frontmatter. */
+async function displayName(root: string, rel: string, stem: string): Promise<string> {
+  if (!/^page-[0-9a-z]+$/.test(stem)) return stem
+  try {
+    const t = matter(await fs.readFile(join(root, rel), 'utf8')).data['title']
+    return typeof t === 'string' && t.trim() ? t.trim() : stem
+  } catch { return stem }
+}
+
 export async function listPages(root: string, dir = ''): Promise<PageNode[]> {
   const entries = await fs.readdir(join(root, dir), { withFileTypes: true })
   const nodes: PageNode[] = []
@@ -37,7 +46,7 @@ export async function listPages(root: string, dir = ''): Promise<PageNode[]> {
       if (isDb) continue
       nodes.push({ name: e.name, path: rel, isDir: true, children: await listPages(root, rel) })
     } else if (e.name.endsWith('.md')) {
-      nodes.push({ name: e.name.replace(/\.md$/, ''), path: rel, isDir: false })
+      nodes.push({ name: await displayName(root, rel, e.name.replace(/\.md$/, '')), path: rel, isDir: false })
     }
   }
   return nodes.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, 'vi'))
@@ -59,15 +68,27 @@ export async function writePage(root: string, rel: string, data: Record<string, 
   await fs.rename(tmp, target)
 }
 
-export async function createPage(root: string, rel: string): Promise<void> {
-  const target = safeJoin(root, rel)
+export interface NewPageOpts { naming?: 'title' | 'id'; template?: string }
+
+const today = () => new Date().toISOString().slice(0, 10)
+export const fillTemplate = (tpl: string, title: string) => tpl.replace(/\{\{\s*title\s*\}\}/gi, title).replace(/\{\{\s*date\s*\}\}/gi, today())
+export const newPageId = () => `page-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
+
+/** Create a page and return the path actually used (it differs from `rel` when file names are ids). */
+export async function createPage(root: string, rel: string, opts: NewPageOpts = {}): Promise<string> {
+  const title = rel.split('/').pop()!.replace(/\.md$/, '')
+  const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/') + 1) : ''
+  const useId = opts.naming === 'id'
+  const finalRel = useId ? `${dir}${newPageId()}.md` : rel
+  const target = safeJoin(root, finalRel)
   try {
     await fs.access(target)
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    const title = rel.split('/').pop()!.replace(/\.md$/, '')
-    await writePage(root, rel, {}, `# ${title}\n`)
-    return
+    const tpl = opts.template ?? '# {{title}}\n'
+    // with id names the title lives in the frontmatter, so lists and search still show it
+    await writePage(root, finalRel, useId ? { title } : {}, fillTemplate(tpl, title))
+    return finalRel
   }
   throw new Error('Trang đã tồn tại')
 }

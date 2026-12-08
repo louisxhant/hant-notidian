@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Column } from '../../main/databases'
-import { Editor, type OutlineItem } from './Editor'
+import { Editor, DEFAULT_OPTS, type EditorOpts, type OutlineItem } from './Editor'
 import { HistoryPanel } from './HistoryPanel'
 import { TocPanel } from './TocPanel'
 import { BacklinksPanel } from './BacklinksPanel'
@@ -46,6 +46,8 @@ const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform
 
 type View = 'page' | 'db' | 'settings' | 'conflicts' | 'trash' | 'newdb' | 'onboarding'
 
+const pickOpts = (c: EditorOpts): EditorOpts => ({ markdownShortcuts: c.markdownShortcuts, autoClose: c.autoClose, linkPreview: c.linkPreview, spellcheck: c.spellcheck })
+
 export function App() {
   const [root, setRoot] = useState<string | null>(null)
   const [recent, setRecent] = useState<string[]>([])
@@ -67,6 +69,7 @@ export function App() {
   const [outline, setOutline] = useState<OutlineItem[]>([])
   const [tiptap, setTiptap] = useState<TipTapEditor | null>(null)
   const [linkStyle, setLinkStyle] = useState<'wiki' | 'markdown'>('wiki')
+  const [editorOpts, setEditorOpts] = useState<EditorOpts>(DEFAULT_OPTS)
   const [newDbFor, setNewDbFor] = useState<((dbPath: string, name: string) => void) | null>(null)
   const [picker, setPicker] = useState<((path: string) => void) | null>(null)
   const [showHistory, setShowHistory] = useState(false)
@@ -110,6 +113,7 @@ export function App() {
     const cfg = await window.api.readConfig()
     setDebounceMs(cfg.saveDebounceMs)
     setLinkStyle(cfg.linkStyle)
+    setEditorOpts(pickOpts(cfg))
     setKeymap(await window.api.readKeymap())
     setRoot(r)
     setNotices([])
@@ -194,9 +198,9 @@ export function App() {
     if (!name) return
     const rel = `${name}.md`
     try {
-      await window.api.createPage(rel)
+      const made = await window.api.createPage(rel)
       await refresh()
-      await open(rel)
+      await open(made)
     } catch (e) {
       setStatus((e as Error).message)
     }
@@ -282,6 +286,7 @@ export function App() {
       const cfg = await window.api.readConfig()
       setDebounceMs(cfg.saveDebounceMs)
       setLinkStyle(cfg.linkStyle)
+      setEditorOpts(pickOpts(cfg))
       setKeymap(await window.api.readKeymap())
       await refresh()
     })
@@ -378,7 +383,7 @@ export function App() {
       </nav>
       <main className="main">
         {view === 'settings' ? (
-          <Settings key={settingsVisit} initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
+          <Settings key={settingsVisit} initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle); setEditorOpts(pickOpts(c)) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
         ) : view === 'onboarding' ? (
           <>
           {status && <p role="alert" className="status">{status}</p>}
@@ -413,7 +418,7 @@ export function App() {
                 <button onClick={() => window.api.reveal(page.path)}>Mở trong Explorer</button>
                 <button onClick={deletePage}>Xoá trang</button>
               </div>
-              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
+              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             <div className="rightcol">
               <TocPanel items={outline} onJump={(pos) => tiptap?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()} />
