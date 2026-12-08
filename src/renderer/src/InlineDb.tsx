@@ -1,0 +1,94 @@
+import { useEffect, useState } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { Extension } from '@tiptap/core'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import type { Node as PMNode } from '@tiptap/pm/model'
+import type { Database } from '../../main/databases'
+import { resolveFromPage } from '../../main/linkpaths'
+
+const MAX_ROWS = 8
+const MAX_COLS = 6
+
+/** How a cell value reads in the compact table. */
+export function cellText(v: unknown): string {
+  if (v === true) return '✓'
+  if (v === false || v === undefined || v === null) return ''
+  return String(v)
+}
+
+/** Database links the page holds on a line of their own ("▦ Name" link): [paragraph end position, href]. */
+export function dbLinks(doc: PMNode): { pos: number; href: string }[] {
+  const out: { pos: number; href: string }[] = []
+  doc.forEach((node, offset) => {
+    if (node.type.name !== 'paragraph' || node.childCount !== 1) return
+    const t = node.firstChild!
+    const link = t.isText ? t.marks.find((m) => m.type.name === 'link') : undefined
+    if (link && t.text?.startsWith('▦ ')) out.push({ pos: offset + node.nodeSize, href: String(link.attrs['href'] ?? '') })
+  })
+  return out
+}
+
+export function InlineDb({ path, onOpen }: { path: string; onOpen: (path: string) => void }) {
+  const [db, setDb] = useState<Database | null>(null)
+  const [err, setErr] = useState('')
+  const load = () => window.api.readDatabase(path).then((d) => { setDb(d); setErr('') }, (e) => setErr((e as Error).message))
+  useEffect(() => { void load() }, [path])
+  if (err) return <div className="inline-db status">⚠ {err}</div>
+  if (!db) return <div className="inline-db status">…</div>
+  if (db.schema.display !== 'inline') return null
+  const cols = db.schema.columns.slice(0, MAX_COLS)
+  const shown = db.rows.slice(0, MAX_ROWS)
+  return (
+    <div className="inline-db" contentEditable={false}>
+      <div className="inline-db-bar">
+        <strong>▦ {db.schema.name}</strong>
+        <span className="status">{db.rows.length} dòng</span>
+        <button onClick={() => void load()}>Làm mới</button>
+        <button onClick={() => window.api.addRow(path).then(load)}>+ Dòng</button>
+        <button onClick={() => onOpen(path)}>Mở đầy đủ</button>
+      </div>
+      {db.rows.length === 0 ? <p className="status">Chưa có dòng nào.</p> : (
+        <table>
+          <thead><tr>{cols.map((c) => <th key={c.id}>{c.name}</th>)}</tr></thead>
+          <tbody>
+            {shown.map((r) => <tr key={r.id}>{cols.map((c) => <td key={c.id}>{cellText(r.values[c.id])}</td>)}</tr>)}
+          </tbody>
+        </table>
+      )}
+      {db.rows.length > MAX_ROWS && <p className="status">… và {db.rows.length - MAX_ROWS} dòng nữa</p>}
+    </div>
+  )
+}
+
+/** Shows a database "inline" under its link, without changing the Markdown: the page file still holds only the link. */
+export function InlineDatabases(ctx: () => { pagePath: string; open: (path: string) => void }) {
+  const key = new PluginKey('inlineDb')
+  return Extension.create({
+    name: 'inlineDb',
+    addProseMirrorPlugins() {
+      return [
+        new Plugin({
+          key,
+          props: {
+            decorations: (state) => {
+              const decos = dbLinks(state.doc).flatMap(({ pos, href }) => {
+                const path = resolveFromPage(ctx().pagePath, href)
+                if (!path) return []
+                const roots: Root[] = []
+                return [Decoration.widget(pos, () => {
+                  const el = document.createElement('div')
+                  const root = createRoot(el)
+                  roots.push(root)
+                  root.render(<InlineDb path={path} onOpen={(p) => ctx().open(p)} />)
+                  return el
+                }, { key: `db:${path}`, side: 1, ignoreSelection: true, destroy: () => { setTimeout(() => roots.forEach((r) => r.unmount())) } })]
+              })
+              return DecorationSet.create(state.doc, decos)
+            }
+          }
+        })
+      ]
+    }
+  })
+}

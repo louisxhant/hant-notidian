@@ -25,6 +25,7 @@ import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTempl
 import { createSnapshot, snapshotIfDue, listSnapshots, restoreSnapshot } from './snapshot'
 import { buildExport, collectPages, buildHtml, scopeLabel, type Scope, type ExportFormat } from './exporter'
 import { importNotionZip, importObsidianVault, type ImportResult } from './importer'
+import { xlsxToCsv } from './xlsx'
 import { listConflicts, resolveConflict, type Conflict, type Resolution } from './conflicts'
 
 // Pasted/attached images are shown through this scheme (the page itself cannot load file:// URLs).
@@ -221,9 +222,10 @@ app.whenReady().then(async () => {
     return { file: r.filePath, rows: db.rows.length }
   })
   ipcMain.handle('db:importCsv', async (_e, rel?: string, name?: string) => {
-    const r = await dialog.showOpenDialog({ title: 'Chọn tệp CSV', properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv'] }] })
+    const r = await dialog.showOpenDialog({ title: 'Chọn tệp CSV hoặc Excel', properties: ['openFile'], filters: [{ name: 'CSV / Excel', extensions: ['csv', 'xlsx'] }] })
     if (r.canceled || !r.filePaths[0]) return null
-    const text = await fsp.readFile(r.filePaths[0], 'utf8')
+    const bytes = await fsp.readFile(r.filePaths[0])
+    const text = /\.xlsx$/i.test(r.filePaths[0]) ? xlsxToCsv(bytes) : bytes.toString('utf8')
     if (rel) return { path: rel, ...(await importCsvRows(need(), rel, text)) }
     const made = await createDatabaseFromCsv(need(), name?.trim() || 'Nhập CSV', text)
     return { path: made.path, rows: made.rows, skipped: [] as string[] }
