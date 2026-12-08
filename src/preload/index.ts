@@ -93,7 +93,7 @@ const api = {
     return () => { ipcRenderer.removeListener('sync:event', h) }
   },
   syncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:status'),
-  createPage: (rel: string): Promise<void> => ipcRenderer.invoke('pages:create', rel)
+  createPage: (rel: string): Promise<string> => ipcRenderer.invoke('pages:create', rel)
 }
 contextBridge.exposeInMainWorld('api', api)
 export type Api = typeof api

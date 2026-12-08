@@ -189,6 +189,19 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
           <label>Thư mục đính kèm{' '}
             <input defaultValue={cfg.attachments} onBlur={(e) => saveCfg({ attachments: e.target.value })} />
           </label>
+          {([['markdownShortcuts', 'Phím tắt Markdown (gõ “# ”, “- ”, “1. ” thành khối)'], ['autoClose', 'Tự đóng ngoặc ( [ { và dấu nháy kép'], ['linkPreview', 'Xem trước đích của liên kết khi rê chuột'], ['spellcheck', 'Kiểm tra chính tả']] as const).map(([k, label]) => (
+            <label key={k}><input type="checkbox" checked={cfg[k]} onChange={(e) => saveCfg({ [k]: e.target.checked })} /> {label}</label>
+          ))}
+          <p className="status">Các tuỳ chọn soạn thảo có hiệu lực khi mở lại trang.</p>
+          <label>Tên file của trang và dòng database mới{' '}
+            <select value={cfg.fileNaming} onChange={(e) => saveCfg({ fileNaming: e.target.value as WorkspaceConfig['fileNaming'] })}>
+              <option value="title">Theo tiêu đề (dễ đọc trong Explorer)</option>
+              <option value="id">Theo mã ngắn (tiêu đề lưu trong file)</option>
+            </select>
+          </label>
+          <label>Mẫu trang mới ({'{{title}}'} = tiêu đề, {'{{date}}'} = ngày hôm nay)
+            <textarea rows={4} defaultValue={cfg.pageTemplate} onBlur={(e) => saveCfg({ pageTemplate: e.target.value })} />
+          </label>
           <label>Tự lưu sau khi ngừng gõ ({cfg.saveDebounceMs} ms){' '}
             <input type="range" min={300} max={10000} step={100} value={cfg.saveDebounceMs} onChange={(e) => setCfg({ ...cfg, saveDebounceMs: Number(e.target.value) })} onMouseUp={() => saveCfg({})} onKeyUp={() => saveCfg({})} />
           </label>

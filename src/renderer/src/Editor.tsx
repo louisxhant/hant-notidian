@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import type { Editor as TipTapEditor } from '@tiptap/react'
 import { mergeAttributes } from '@tiptap/core'
-import { NodeSelection } from '@tiptap/pm/state'
+import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
@@ -197,10 +197,15 @@ async function copyCode(e: TipTapEditor, say?: (m: string) => void): Promise<voi
 
 const LANGS = ['', 'javascript', 'typescript', 'json', 'html', 'css', 'python', 'bash', 'sql', 'yaml', 'markdown']
 
-export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread, onComment, onNewDatabase, onOpenDatabase, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
+export interface EditorOpts { markdownShortcuts: boolean; autoClose: boolean; linkPreview: boolean; spellcheck: boolean }
+export const DEFAULT_OPTS: EditorOpts = { markdownShortcuts: true, autoClose: true, linkPreview: true, spellcheck: true }
+const PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}', '"': '"' }
+
+export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OPTS, threads, onThread, onComment, onNewDatabase, onOpenDatabase, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
   initial: string
   pagePath: string
   linkStyle: 'wiki' | 'markdown'
+  opts?: EditorOpts
   keymap?: Keymap
   threads?: Thread[]
   onThread?: (id: string) => void
@@ -226,8 +231,8 @@ export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread
   menuRef.current = menu
   selRef.current = sel
   const editorRef = useRef<TipTapEditor | null>(null)
-  const props = useRef({ pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment, onNewDatabase, onOpenDatabase })
-  props.current = { pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment, onNewDatabase, onOpenDatabase }
+  const props = useRef({ opts, pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment, onNewDatabase, onOpenDatabase })
+  props.current = { opts, pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment, onNewDatabase, onOpenDatabase }
   const fileInput = useRef<HTMLInputElement>(null)
   const [accept, setAccept] = useState('image/*')
 
@@ -290,11 +295,38 @@ export function Editor({ initial, pagePath, linkStyle, keymap, threads, onThread
   const editor = useEditor({
     extensions: makeExtensions(pagePath, (id) => props.current.onThread?.(id), () => props.current.keymap ?? DEFAULT_KEYMAP),
     content: initial,
+    enableInputRules: opts.markdownShortcuts,
     onCreate: ({ editor: e }) => {
       onEditor?.(e)
       onOutline?.(outlineOf(e))
     },
     editorProps: {
+      attributes: { spellcheck: String(opts.spellcheck) },
+      // typing ( [ { " writes the pair and keeps the cursor inside; typing the closer steps over it
+      handleTextInput: (view, from, to, text) => {
+        if (!props.current.opts.autoClose || text.length !== 1) return false
+        if (view.state.selection.$from.parent.type.spec.code) return false
+        const after = view.state.doc.textBetween(to, Math.min(to + 1, view.state.doc.content.size), '')
+        if (from === to && after === text && Object.values(PAIRS).includes(text)) {
+          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, to + 1)))
+          return true
+        }
+        const close = PAIRS[text]
+        if (!close) return false
+        const picked = view.state.doc.textBetween(from, to, '')
+        const tr = view.state.tr.insertText(`${text}${picked}${close}`, from, to)
+        view.dispatch(tr.setSelection(TextSelection.create(tr.doc, from + 1 + picked.length)))
+        return true
+      },
+      handleDOMEvents: {
+        // the link's own address as a tooltip, so a click is not needed to see where it goes
+        mouseover: (_v, ev) => {
+          if (!props.current.opts.linkPreview) return false
+          const a = (ev.target as HTMLElement).closest?.('a')
+          if (a && !a.title) a.title = `${a.getAttribute('href') ?? ''}  (Ctrl+click để mở)`
+          return false
+        }
+      },
       handleKeyDown: (_view, ev) => {
         const m = menuRef.current
         if (!m) return false

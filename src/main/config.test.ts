@@ -58,3 +58,13 @@ describe('export / import', () => {
     expect(r2.folder).not.toBe(r1.folder)
   })
 })
+
+describe('editor settings', () => {
+  it('defaults on, bad values fall back, template is a string', () => {
+    const c = normalizeConfig({ autoClose: 'x' as never, fileNaming: 'zzz' as never, pageTemplate: 5 as never })
+    expect(c.autoClose).toBe(true)
+    expect(c.fileNaming).toBe('title')
+    expect(c.pageTemplate).toBe('# {{title}}\n')
+    expect(normalizeConfig({ spellcheck: false }).spellcheck).toBe(false)
+  })
+})

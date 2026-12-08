@@ -6,15 +6,28 @@ export interface WorkspaceConfig {
   linkStyle: 'wiki' | 'markdown'
   attachments: string
   saveDebounceMs: number
+  markdownShortcuts: boolean // typing "# " or "- " turns into a block
+  autoClose: boolean // ( [ { " ` close themselves
+  linkPreview: boolean // hovering a link shows where it goes
+  spellcheck: boolean
+  fileNaming: 'title' | 'id' // new page/row file name: the title, or a short id with the title kept in the file
+  pageTemplate: string // body of a new page; {{title}} and {{date}} are replaced
 }
 
-export const DEFAULT_CONFIG: WorkspaceConfig = { linkStyle: 'wiki', attachments: 'assets/', saveDebounceMs: 1500 }
+export const DEFAULT_TEMPLATE = '# {{title}}\n'
+export const DEFAULT_CONFIG: WorkspaceConfig = {
+  linkStyle: 'wiki', attachments: 'assets/', saveDebounceMs: 1500,
+  markdownShortcuts: true, autoClose: true, linkPreview: true, spellcheck: true, fileNaming: 'title', pageTemplate: DEFAULT_TEMPLATE
+}
 
 const file = (root: string) => join(root, '.workspace', 'config.json')
 
 export function normalizeConfig(input: Partial<WorkspaceConfig>): WorkspaceConfig {
   const c = { ...DEFAULT_CONFIG, ...input }
   if (c.linkStyle !== 'wiki' && c.linkStyle !== 'markdown') c.linkStyle = DEFAULT_CONFIG.linkStyle
+  for (const k of ['markdownShortcuts', 'autoClose', 'linkPreview', 'spellcheck'] as const) if (typeof c[k] !== 'boolean') c[k] = DEFAULT_CONFIG[k]
+  if (c.fileNaming !== 'title' && c.fileNaming !== 'id') c.fileNaming = DEFAULT_CONFIG.fileNaming
+  c.pageTemplate = typeof c.pageTemplate === 'string' ? c.pageTemplate.slice(0, 20000) : DEFAULT_TEMPLATE
   const ms = Number(c.saveDebounceMs)
   c.saveDebounceMs = Number.isFinite(ms) ? Math.min(Math.max(Math.round(ms), 300), 30000) : DEFAULT_CONFIG.saveDebounceMs
   const a = String(c.attachments ?? '').trim().replace(/\\/g, '/')

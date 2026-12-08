@@ -193,7 +193,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('history:restore', (_e, rel: string, id: string) => ownWrite(rel, () => restoreVersion(need(), rel, id)))
   ipcMain.handle('sync:onedrive', () => oneDriveInfo(need()))
   ipcMain.handle('sync:status', () => syncStatus(need(), join(dataDir(), 'index')))
-  ipcMain.handle('pages:create', (_e, rel: string) => ownWrite(rel, () => createPage(need(), rel)))
+  ipcMain.handle('pages:create', async (_e, rel: string) => {
+    const c = await readConfig(need())
+    return createPage(need(), rel, { naming: c.fileNaming, template: c.pageTemplate })
+  })
   ipcMain.handle('pages:readRaw', (_e, rel: string) => readRaw(need(), rel))
   ipcMain.handle('conflicts:list', () => listConflicts(need()))
   ipcMain.handle('conflicts:resolve', (_e, c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged))
@@ -225,7 +228,7 @@ app.whenReady().then(async () => {
     const made = await createDatabaseFromCsv(need(), name?.trim() || 'Nhập CSV', text)
     return { path: made.path, rows: made.rows, skipped: [] as string[] }
   })
-  ipcMain.handle('db:updateCell', (_e, rel: string, id: string, col: string, v: unknown) => updateCell(need(), rel, id, col, v))
+  ipcMain.handle('db:updateCell', async (_e, rel: string, id: string, col: string, v: unknown) => updateCell(need(), rel, id, col, v, (await readConfig(need())).fileNaming))
   ipcMain.handle('db:deleteRow', (_e, rel: string, id: string) => deleteRow(need(), rel, id))
   ipcMain.handle('search:query', async (_e, q: string) => {
     if (!index) throw new Error('Chưa chọn workspace')

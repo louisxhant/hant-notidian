@@ -95,3 +95,30 @@ describe('updateSchema', () => {
     expect((await readDatabase(root, p)).schema.columns).toHaveLength(4)
   })
 })
+
+describe('row file naming', () => {
+  it('title naming renames a row-xxxx file once the first text column gets a value', async () => {
+    const p = await createDatabase(root, schema)
+    const r = await addRow(root, p)
+    const id = await updateCell(root, p, r.id, 'title', 'Viết báo cáo', 'title')
+    expect(id).toBe('Viết báo cáo')
+    const r2 = await addRow(root, p)
+    expect(await updateCell(root, p, r2.id, 'title', 'Viết báo cáo', 'title')).toBe('Viết báo cáo 2')
+    expect((await readDatabase(root, p)).rows.map((x) => x.id).sort()).toEqual(['Viết báo cáo', 'Viết báo cáo 2'])
+  })
+  it('id naming (default) and other columns leave the file name alone', async () => {
+    const p = await createDatabase(root, schema)
+    const r = await addRow(root, p)
+    expect(await updateCell(root, p, r.id, 'title', 'A')).toBe(r.id)
+    expect(await updateCell(root, p, r.id, 'points', '3', 'title')).toBe(r.id)
+  })
+})
+
+describe('row id safety', () => {
+  it('rejects ids that could leave the folder', async () => {
+    const p = await createDatabase(root, schema)
+    for (const bad of ['..', '../x', '..\\x', 'a/b', 'a\\b', '.hidden', 'x.', ' x', 'a\u0001b']) {
+      await expect(updateCell(root, p, bad, 'title', 'v')).rejects.toThrow()
+    }
+  })
+})
