@@ -12,6 +12,7 @@ import type { Conflict, Resolution } from '../main/conflicts'
 import type { Keymap } from '../main/keymap'
 import type { Snapshot } from '../main/snapshot'
 import type { Scope, ExportFormat } from '../main/exporter'
+import type { ImportResult } from '../main/importer'
 import type { SyncEvent } from '../main/syncwatch'
 
 const api = {
@@ -52,6 +53,12 @@ const api = {
   restoreSnapshot: (name: string): Promise<string> => ipcRenderer.invoke('snapshot:restore', name),
   revealSnapshots: (): Promise<string> => ipcRenderer.invoke('snapshot:reveal'),
   exportAs: (scope: Scope, format: ExportFormat | 'pdf'): Promise<{ file: string } | null> => ipcRenderer.invoke('export:run', scope, format),
+  importFrom: (kind: 'notion' | 'obsidian'): Promise<ImportResult | null> => ipcRenderer.invoke('import:run', kind),
+  onImportProgress: (cb: (p: { done: number; total: number; what: string }) => void): (() => void) => {
+    const h = (_e: unknown, p: { done: number; total: number; what: string }) => cb(p)
+    ipcRenderer.on('import:progress', h)
+    return () => { ipcRenderer.removeListener('import:progress', h) }
+  },
   whoami: (): Promise<string> => ipcRenderer.invoke('comments:who'),
   listThreads: (page: string): Promise<Thread[]> => ipcRenderer.invoke('comments:list', page),
   addThread: (page: string, anchor: string, text: string): Promise<Thread[]> => ipcRenderer.invoke('comments:add', page, anchor, text),

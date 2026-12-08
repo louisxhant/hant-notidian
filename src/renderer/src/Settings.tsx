@@ -68,6 +68,7 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
   const [capturing, setCapturing] = useState<Action | null>(null)
   const [clash, setClash] = useState<{ action: Action; key: string; other: Action } | null>(null)
   const [find, setFind] = useState('')
+  const [prog, setProg] = useState<{ done: number; total: number; what: string } | null>(null)
   const [scopes, setScopes] = useState<{ value: string; label: string }[]>([])
   const [scope, setScope] = useState('workspace')
   const [snaps, setSnaps] = useState<{ name: string; at: number; size: number }[]>([])
@@ -93,6 +94,8 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
     }
     if (tab === 'data') window.api.listSnapshots().then(setSnaps, () => setSnaps([]))
   }, [tab])
+
+  useEffect(() => window.api.onImportProgress(setProg), [])
 
   const saveCfg = async (patch: Partial<WorkspaceConfig>) => {
     try {
@@ -270,6 +273,20 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
           <p>Xuất sao chép toàn bộ trang và database ra một thư mục khác; nhập thư mục Markdown vào một thư mục con mới. Không bao giờ ghi đè file có sẵn.</p>
           <button onClick={() => run(async () => { const r = await window.api.exportData(); return r ? `Đã xuất ${r.files} file vào ${r.dest}` : null })}>Xuất workspace…</button>
           <button onClick={() => run(async () => { const r = await window.api.importData(); return r ? `Đã nhập ${r.files} file vào thư mục “${r.folder}”` : null })}>Nhập thư mục Markdown…</button>
+          <h3>Nhập từ ứng dụng khác</h3>
+          <p>Mọi thứ nhập vào một thư mục con mới “Nhập-…”, không ghi đè và không sửa nguồn. Notion: bỏ mã trong tên file, sửa lại liên kết và ảnh, bảng CSV thành database. Obsidian: giữ [[liên kết]] và frontmatter, đổi ![[ảnh]] sang Markdown.</p>
+          {(['notion', 'obsidian'] as const).map((k) => (
+            <button key={k} disabled={!!prog && prog.done < prog.total} onClick={() => run(async () => {
+              setProg(null)
+              const r = await window.api.importFrom(k)
+              setProg(null)
+              if (!r) return null
+              return `Đã nhập vào “${r.folder}”: ${r.pages} trang, ${r.assets} tệp, ${r.databases} database, ${r.rewritten} liên kết/ảnh được sửa.${r.warnings.length ? ` Cảnh báo: ${r.warnings.join('; ')}` : ''}`
+            })}>{k === 'notion' ? 'Nhập Notion (.zip)…' : 'Nhập Obsidian vault…'}</button>
+          ))}
+          {prog && prog.done < prog.total && <progress aria-label="Tiến độ nhập" value={prog.done} max={prog.total}>{prog.done}/{prog.total}</progress>}
+          {prog && prog.done < prog.total && <p>{prog.done}/{prog.total} · <code>{prog.what}</code></p>}
+
           <h3>Xuất theo phạm vi</h3>
           <p>Chọn trang, thư mục hoặc cả workspace rồi chọn định dạng. Ảnh được nhúng vào HTML; liên kết [[ ]] thành chữ thường; Word chỉ giữ tiêu đề, danh sách, trích dẫn, code (ảnh thành chú thích).</p>
           <select aria-label="Phạm vi xuất" value={scope} onChange={(e) => setScope(e.target.value)}>
