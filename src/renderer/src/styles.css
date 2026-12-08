@@ -255,3 +255,9 @@ kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side
 .inline-db-bar .status { margin-right: auto; }
 .inline-db table { border-collapse: collapse; width: 100%; font-size: .9em; }
 .inline-db th, .inline-db td { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+
+/* colour of a select option: text colour from the theme, the option name is always written out */
+.opt-red { color:var(--c-red) } .opt-orange { color:var(--c-orange) } .opt-green { color:var(--c-green) }
+.opt-blue { color:var(--c-blue) } .opt-purple { color:var(--c-purple) } .opt-gray { color:var(--muted) }
+select.opt { font-weight:600 }
+select.opt option { color:var(--text); font-weight:400 }

@@ -302,9 +302,9 @@ app.whenReady().then(async () => {
   const who = () => userInfo().username
   ipcMain.handle('comments:who', () => who())
   ipcMain.handle('comments:list', (_e, page: string) => listThreads(need(), page))
-  ipcMain.handle('comments:add', (_e, page: string, anchor: string, text: string) => addThread(need(), page, anchor, text, who()))
-  ipcMain.handle('comments:reply', (_e, page: string, id: string, text: string) => reply(need(), page, id, text, who()))
-  ipcMain.handle('comments:resolve', (_e, page: string, id: string, r: boolean) => setResolved(need(), page, id, r))
+  ipcMain.handle('comments:add', (_e, page: string, anchor: string, text: string) => ownWrite(page, () => addThread(need(), page, anchor, text, who())))
+  ipcMain.handle('comments:reply', (_e, page: string, id: string, text: string) => ownWrite(page, () => reply(need(), page, id, text, who())))
+  ipcMain.handle('comments:resolve', (_e, page: string, id: string, r: boolean) => ownWrite(page, () => setResolved(need(), page, id, r)))
   createWindow()
 })
 

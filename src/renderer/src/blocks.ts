@@ -219,6 +219,19 @@ export const QuoteRule = Extension.create({
   }
 })
 
+/** `>#` / `>##` / `>###` + space: a heading that can be folded (every heading has the fold button; this is the quick way to start one). */
+export const FoldHeadingRule = Extension.create({
+  name: 'foldHeadingRule',
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /^>(#{1,3})\s$/,
+        handler: ({ range, match, chain }) => { chain().deleteRange(range).setNode('heading', { level: match[1].length }).run() }
+      })
+    ]
+  }
+})
+
 /* ------------------------------------------------------------------ toggle */
 
 const detailsJson = { type: 'details', content: [{ type: 'summary' }, { type: 'paragraph' }] }

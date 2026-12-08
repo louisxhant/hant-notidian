@@ -1,5 +1,6 @@
 import { promises as fs } from 'fs'
 import { join } from 'path'
+import matter from 'gray-matter'
 import { safeJoin } from './workspace'
 
 export interface Message {
@@ -17,29 +18,51 @@ export interface Thread {
 }
 
 /**
- * Comments are kept out of the page's .md file (so pages stay clean) in
- * .workspace/comments/<page path with / replaced by __>.json
+ * Comments are kept out of the page body in .workspace/comments/<page-id>.json. The page-id is an `id:` line
+ * in the page's frontmatter (added the first time the page gets a comment), so renaming or moving the page
+ * keeps its comments. Older files named after the path are still read, and move to the id file on the next save.
  */
-function fileFor(root: string, page: string): string {
-  safeJoin(root, page) // validates the page path stays inside the workspace
-  return join(root, '.workspace', 'comments', `${page.replace(/\.md$/, '').split('/').join('__')}.json`)
+const dir = (root: string) => join(root, '.workspace', 'comments')
+const legacyFile = (root: string, page: string) => join(dir(root), `${page.replace(/\.md$/, '').split('/').join('__')}.json`)
+const ID_OK = /^[A-Za-z0-9_-]{4,64}$/
+
+async function pageId(root: string, page: string, create: boolean): Promise<string | null> {
+  const file = safeJoin(root, page) // also validates the page path stays inside the workspace
+  let raw: string
+  try { raw = await fs.readFile(file, 'utf8') } catch { return null }
+  const parsed = matter(raw)
+  const have = parsed.data['id']
+  if (typeof have === 'string' && ID_OK.test(have)) return have
+  if (!create) return null
+  const id = `pg-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+  const tmp = `${file}.${process.pid}.tmp`
+  await fs.writeFile(tmp, matter.stringify(parsed.content, { ...parsed.data, id }), 'utf8')
+  await fs.rename(tmp, file)
+  return id
 }
 
-export async function listThreads(root: string, page: string): Promise<Thread[]> {
+async function readJson(f: string): Promise<Thread[] | null> {
   try {
-    return JSON.parse(await fs.readFile(fileFor(root, page), 'utf8')) as Thread[]
+    return JSON.parse(await fs.readFile(f, 'utf8')) as Thread[]
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw e
   }
 }
 
+export async function listThreads(root: string, page: string): Promise<Thread[]> {
+  const id = await pageId(root, page, false)
+  return (id ? await readJson(join(dir(root), `${id}.json`)) : null) ?? (await readJson(legacyFile(root, page))) ?? []
+}
+
 async function save(root: string, page: string, threads: Thread[]): Promise<void> {
-  const f = fileFor(root, page)
+  const id = await pageId(root, page, true)
+  const f = id ? join(dir(root), `${id}.json`) : legacyFile(root, page) // a page that cannot be read keeps the old name
   await fs.mkdir(join(f, '..'), { recursive: true })
   const tmp = `${f}.${process.pid}.tmp`
   await fs.writeFile(tmp, JSON.stringify(threads, null, 2) + '\n', 'utf8')
   await fs.rename(tmp, f)
+  if (id) await fs.rm(legacyFile(root, page), { force: true })
 }
 
 const clean = (t: string) => t.trim()

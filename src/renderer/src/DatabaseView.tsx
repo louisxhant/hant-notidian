@@ -63,7 +63,7 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
     if (c.type === 'checkbox') return <input type="checkbox" aria-label={label} checked={Boolean(v)} onChange={(e) => save(e.target.checked)} />
     if (c.type === 'select') {
       return (
-        <select aria-label={label} value={String(v ?? '')} onChange={(e) => save(e.target.value)}>
+        <select aria-label={label} className={`opt opt-${c.optionColors?.[String(v ?? '')] ?? 'gray'}`} value={String(v ?? '')} onChange={(e) => save(e.target.value)}>
           <option value="" />
           {c.options?.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>

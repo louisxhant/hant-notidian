@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { mkdtempSync, readdirSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { createDatabase, readDatabase, addRow, updateCell, deleteRow, listDatabases, type Schema } from './databases'
+import { createDatabase, readDatabase, addRow, updateCell, deleteRow, listDatabases, updateSchema, type Schema, type Column } from './databases'
 import { listPages } from './workspace'
 
 let root: string
@@ -120,5 +120,19 @@ describe('row id safety', () => {
     for (const bad of ['..', '../x', '..\\x', 'a/b', 'a\\b', '.hidden', 'x.', ' x', 'a\u0001b']) {
       await expect(updateCell(root, p, bad, 'title', 'v')).rejects.toThrow()
     }
+  })
+})
+
+describe('option colours', () => {
+  it('keeps colours of existing options only, drops unknown colours, and clears them for other types', async () => {
+    const p = await createDatabase(root, schema)
+    const cols: Column[] = [
+      { id: 'title', name: 'Tên', type: 'text' },
+      { id: 'status', name: 'Trạng thái', type: 'select' as const, options: ['Mới', 'Xong'], optionColors: { Mới: 'blue', Xong: 'neon', Cũ: 'red' } },
+      { id: 'n', name: 'N', type: 'number', optionColors: { a: 'red' } }
+    ]
+    const s = await updateSchema(root, p, cols)
+    expect(s.columns[1].optionColors).toEqual({ Mới: 'blue' })
+    expect(s.columns[2].optionColors).toBeUndefined()
   })
 })

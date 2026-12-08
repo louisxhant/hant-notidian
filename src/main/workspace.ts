@@ -62,6 +62,11 @@ export async function readPage(root: string, rel: string): Promise<PageContent> 
 export async function writePage(root: string, rel: string, data: Record<string, unknown>, body: string): Promise<void> {
   const target = safeJoin(root, rel)
   await fs.mkdir(join(target, '..'), { recursive: true })
+  // the page id (comments hang on it) is not shown in the editor, so a save that omits it must not drop it
+  if (data['id'] === undefined) {
+    const kept = await fs.readFile(target, 'utf8').then((t) => matter(t).data['id'], () => undefined)
+    if (typeof kept === 'string') data = { ...data, id: kept }
+  }
   const text = Object.keys(data).length ? matter.stringify(body, data) : body
   const tmp = `${target}.${process.pid}.tmp`
   await fs.writeFile(tmp, text, 'utf8')

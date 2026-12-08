@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Column, ColumnType } from '../../main/databases'
 import { newColumnId } from '../../main/dbquery'
+import { OPTION_COLORS, COLOR_LABELS } from '../../main/optionColors'
 
 const TYPES: [ColumnType, string][] = [
   ['text', 'Văn bản'],
@@ -48,6 +49,14 @@ export function ColumnEditor({ initial, onSave, onCancel, saveLabel }: {
                 onChange={(e) => set(i, { options: e.target.value.split(',').map((o) => o.trimStart()) })}
               />
             )}
+            {c.type === 'select' && (c.options ?? []).filter((o) => o.trim()).map((o) => (
+              <label key={o} className={`opt opt-${c.optionColors?.[o.trim()] ?? 'gray'}`}>{o.trim()}{' '}
+                <select aria-label={`Màu của lựa chọn ${o.trim()} (cột ${i + 1})`} value={c.optionColors?.[o.trim()] ?? 'gray'}
+                  onChange={(e) => set(i, { optionColors: { ...(c.optionColors ?? {}), [o.trim()]: e.target.value } })}>
+                  {OPTION_COLORS.map((k) => <option key={k} value={k}>{COLOR_LABELS[k]}</option>)}
+                </select>
+              </label>
+            ))}
             <input aria-label={`Giá trị mặc định của cột ${i + 1}`} placeholder="Mặc định" value={c.default ?? ''} onChange={(e) => set(i, { default: e.target.value || undefined })} style={{ width: 110 }} />
             <label><input type="checkbox" aria-label={`Ẩn cột ${i + 1}`} checked={!!c.hidden} onChange={(e) => set(i, { hidden: e.target.checked || undefined })} /> Ẩn</label>
             <button aria-label={`Đưa cột ${i + 1} lên`} onClick={() => move(i, -1)} disabled={i === 0}>↑</button>

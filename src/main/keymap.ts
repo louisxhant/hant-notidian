@@ -1,6 +1,6 @@
 /** Rebindable shortcuts. Pure helpers, shared by the main process and the renderer. */
 
-export type Action = 'search' | 'bold' | 'italic' | 'underline' | 'strike' | 'code'
+export type Action = 'search' | 'bold' | 'italic' | 'underline' | 'strike' | 'code' | 'blockUp' | 'blockDown' | 'blockAdd'
 export type Keymap = Record<Action, string>
 
 export const ACTIONS: { id: Action; label: string }[] = [
@@ -9,11 +9,14 @@ export const ACTIONS: { id: Action; label: string }[] = [
   { id: 'italic', label: 'In nghiêng' },
   { id: 'underline', label: 'Gạch chân' },
   { id: 'strike', label: 'Gạch ngang' },
-  { id: 'code', label: 'Code nội dòng' }
+  { id: 'code', label: 'Code nội dòng' },
+  { id: 'blockUp', label: 'Đưa block lên' },
+  { id: 'blockDown', label: 'Đưa block xuống' },
+  { id: 'blockAdd', label: 'Thêm block bên dưới' }
 ]
 
 /** "Mod" is Ctrl on Windows/Linux and Cmd on macOS. */
-export const DEFAULT_KEYMAP: Keymap = { search: 'Mod-k', bold: 'Mod-b', italic: 'Mod-i', underline: 'Mod-u', strike: 'Mod-Shift-s', code: 'Mod-e' }
+export const DEFAULT_KEYMAP: Keymap = { search: 'Mod-k', bold: 'Mod-b', italic: 'Mod-i', underline: 'Mod-u', strike: 'Mod-Shift-s', code: 'Mod-e', blockUp: 'Alt-Shift-ArrowUp', blockDown: 'Alt-Shift-ArrowDown', blockAdd: 'Alt-Shift-Enter' }
 
 const NAMED = new Set(['Enter', 'Tab', 'Backspace', 'Delete', 'Space', 'Home', 'End', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Insert'])
 const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'OS'])
