@@ -10,6 +10,7 @@ import type { Schema, Column, Database } from '../main/databases'
 import type { Issue } from '../main/dbtools'
 import type { Conflict, Resolution } from '../main/conflicts'
 import type { Keymap } from '../main/keymap'
+import type { Snapshot } from '../main/snapshot'
 import type { SyncEvent } from '../main/syncwatch'
 
 const api = {
@@ -45,6 +46,10 @@ const api = {
   writeConfig: (c: Partial<WorkspaceConfig>): Promise<WorkspaceConfig> => ipcRenderer.invoke('config:write', c),
   exportData: (): Promise<{ dest: string; files: number } | null> => ipcRenderer.invoke('data:export'),
   importData: (): Promise<{ folder: string; files: number } | null> => ipcRenderer.invoke('data:import'),
+  listSnapshots: (): Promise<Snapshot[]> => ipcRenderer.invoke('snapshot:list'),
+  createSnapshot: (): Promise<Snapshot> => ipcRenderer.invoke('snapshot:create'),
+  restoreSnapshot: (name: string): Promise<string> => ipcRenderer.invoke('snapshot:restore', name),
+  revealSnapshots: (): Promise<string> => ipcRenderer.invoke('snapshot:reveal'),
   whoami: (): Promise<string> => ipcRenderer.invoke('comments:who'),
   listThreads: (page: string): Promise<Thread[]> => ipcRenderer.invoke('comments:list', page),
   addThread: (page: string, anchor: string, text: string): Promise<Thread[]> => ipcRenderer.invoke('comments:add', page, anchor, text),

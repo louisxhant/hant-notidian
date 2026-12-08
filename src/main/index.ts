@@ -17,11 +17,12 @@ import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
 import { journalPath } from './journal'
 import { safeJoin } from './workspace'
-import { join } from 'path'
+import { join, dirname, basename } from 'path'
 import { promises as fsp } from 'fs'
 import { listPages, readPage, writePage, createPage, readRaw } from './workspace'
 import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, updateSchema, updateSettings, renameColumnKey, deleteDatabase, type Schema, type Column } from './databases'
 import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTemplates, saveRowTemplate, deleteRowTemplate } from './dbtools'
+import { createSnapshot, snapshotIfDue, listSnapshots, restoreSnapshot } from './snapshot'
 import { listConflicts, resolveConflict, type Conflict, type Resolution } from './conflicts'
 
 // Pasted/attached images are shown through this scheme (the page itself cannot load file:// URLs).
@@ -48,8 +49,12 @@ function watchRoot(): void {
   })
 }
 
+/** Snapshots live in %LOCALAPPDATA%, never inside the synced workspace. */
+const snapshotDir = (ws: string) => join(dataDir(), 'snapshots', createHash('sha1').update(ws.toLowerCase()).digest('hex').slice(0, 12))
+
 async function useWorkspace(ws: string): Promise<void> {
   root = ws
+  void snapshotIfDue(ws, snapshotDir(ws)).catch(() => null) // weekly, in the background
   index?.close()
   index = openIndex(ws)
   watchRoot()
@@ -239,6 +244,17 @@ app.whenReady().then(async () => {
     if (r.canceled || !r.filePaths[0]) return null
     return importFolder(need(), r.filePaths[0])
   })
+  ipcMain.handle('snapshot:list', () => listSnapshots(snapshotDir(need())))
+  ipcMain.handle('snapshot:create', () => createSnapshot(need(), snapshotDir(need())))
+  ipcMain.handle('snapshot:restore', async (_e, name: string) => {
+    const ws = need()
+    const hit = (await listSnapshots(snapshotDir(ws))).find((s) => s.name === name)
+    if (!hit) throw new Error('Không tìm thấy bản snapshot này')
+    const dest = await restoreSnapshot(hit.file, dirname(ws), basename(ws))
+    void shell.showItemInFolder(dest)
+    return dest
+  })
+  ipcMain.handle('snapshot:reveal', () => shell.openPath(snapshotDir(need())))
   const who = () => userInfo().username
   ipcMain.handle('comments:who', () => who())
   ipcMain.handle('comments:list', (_e, page: string) => listThreads(need(), page))

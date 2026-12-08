@@ -68,12 +68,17 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
   const [capturing, setCapturing] = useState<Action | null>(null)
   const [clash, setClash] = useState<{ action: Action; key: string; other: Action } | null>(null)
   const [find, setFind] = useState('')
+  const [snaps, setSnaps] = useState<{ name: string; at: number; size: number }[]>([])
 
   useEffect(() => { window.api.readConfig().then(setCfg) }, [])
   useEffect(() => {
     if (tab !== 'sync') return
     setSync(null); setSyncErr('')
     window.api.syncStatus().then(setSync, (e) => setSyncErr((e as Error).message))
+  }, [tab])
+
+  useEffect(() => {
+    if (tab === 'data') window.api.listSnapshots().then(setSnaps, () => setSnaps([]))
   }, [tab])
 
   const saveCfg = async (patch: Partial<WorkspaceConfig>) => {
@@ -252,6 +257,20 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
           <p>Xuất sao chép toàn bộ trang và database ra một thư mục khác; nhập thư mục Markdown vào một thư mục con mới. Không bao giờ ghi đè file có sẵn.</p>
           <button onClick={() => run(async () => { const r = await window.api.exportData(); return r ? `Đã xuất ${r.files} file vào ${r.dest}` : null })}>Xuất workspace…</button>
           <button onClick={() => run(async () => { const r = await window.api.importData(); return r ? `Đã nhập ${r.files} file vào thư mục “${r.folder}”` : null })}>Nhập thư mục Markdown…</button>
+          <h3>Snapshot hằng tuần</h3>
+          <p>Mỗi tuần app tự nén workspace thành một file .zip lưu ngoài OneDrive (giữ 8 bản mới nhất, bỏ thùng rác). Khôi phục luôn ra thư mục mới cạnh workspace, không ghi đè bản đang dùng.</p>
+          <button onClick={() => run(async () => { const r = await window.api.createSnapshot(); setSnaps(await window.api.listSnapshots()); return `Đã tạo ${r.name}` })}>Tạo snapshot ngay</button>
+          <button onClick={() => void window.api.revealSnapshots()}>Mở thư mục snapshot</button>
+          {snaps.length === 0 ? <p>Chưa có snapshot nào.</p> : (
+            <ul>
+              {snaps.map((s) => (
+                <li key={s.name}>
+                  <code>{s.name}</code> · {new Date(s.at).toLocaleString('vi-VN')} · {(s.size / 1024).toFixed(0)} KB{' '}
+                  <button onClick={() => run(async () => `Đã khôi phục vào ${await window.api.restoreSnapshot(s.name)}`)}>Khôi phục…</button>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 
