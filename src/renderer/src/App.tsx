@@ -5,6 +5,7 @@ import { HistoryPanel } from './HistoryPanel'
 import { TocPanel } from './TocPanel'
 import { BacklinksPanel } from './BacklinksPanel'
 import type { Editor as TipTapEditor } from '@tiptap/react'
+import { tr, setLang, loadLang, type Lang } from './i18n'
 import { Settings, loadAppearance, applyAppearance, type Appearance } from './Settings'
 import { SearchBox } from './SearchBox'
 import { DatabaseView } from './DatabaseView'
@@ -64,6 +65,8 @@ export function App() {
   const [dbs, setDbs] = useState<{ path: string; name: string }[]>([])
   const [view, setView] = useState<View>('page')
   const [appearance, setAppearance] = useState<Appearance>(loadAppearance)
+  const [lang, setLangState] = useState<Lang>(loadLang)
+  const changeLang = (l: Lang) => { setLang(l); setLangState(l) }
   const [debounceMs, setDebounceMs] = useState(1500)
   const [selection, setSelection] = useState('')
   const [outline, setOutline] = useState<OutlineItem[]>([])
@@ -194,7 +197,7 @@ export function App() {
     await openDatabase(path)
   }
   const newPage = async () => {
-    const name = window.prompt('Tên trang mới')?.trim()
+    const name = window.prompt(tr('Tên trang mới'))?.trim()
     if (!name) return
     const rel = `${name}.md`
     try {
@@ -215,7 +218,7 @@ export function App() {
     }
   }
   const deletePage = async () => {
-    if (!page || !window.confirm(`Chuyển “${page.path}” vào thùng rác?`)) return
+    if (!page || !window.confirm(tr('Chuyển “{path}” vào thùng rác?', { path: page.path }))) return
     window.clearTimeout(timer.current)
     pending.current = null
     await window.api.deletePage(page.path)
@@ -239,13 +242,13 @@ export function App() {
   const onChange = useCallback(
     (md: string) => {
       if (!page) return
-      setStatus('Đang soạn…')
+      setStatus(tr('Đang soạn…'))
       window.clearTimeout(timer.current)
       pending.current = { path: page.path, data: page.data, md }
       timer.current = window.setTimeout(async () => {
         try {
           await flush()
-          setStatus('Đã lưu vào ổ đĩa')
+          setStatus(tr('Đã lưu vào ổ đĩa'))
         } catch (e) {
           setStatus('Lỗi lưu: ' + (e as Error).message)
         }
@@ -331,7 +334,7 @@ export function App() {
 
   return (
     <div className="app">
-      <nav className="side" aria-label="Điều hướng workspace">
+      <nav className="side" aria-label={tr('Điều hướng workspace')}>
         <div className="switcher">
           <button className="wsbtn" aria-haspopup="menu" aria-expanded={switcher} onClick={() => setSwitcher(!switcher)}>
             <span aria-hidden="true"><Logo size={28} /></span>
@@ -339,33 +342,33 @@ export function App() {
             <span aria-hidden="true">⇅</span>
           </button>
           {switcher && (
-            <div role="menu" className="menu" aria-label="Chuyển workspace">
+            <div role="menu" className="menu" aria-label={tr('Chuyển workspace')}>
               {places.map((r, i) => (
                 <div key={r.path} className="wsrow">
                   <button role="menuitem" onClick={() => switchTo(r.path)} title={r.path}>
                     {r.path.toLowerCase() === root.toLowerCase() ? '✓ ' : ''}{r.path}
-                    <span className="status"> · {r.inOneDrive ? 'OneDrive' : 'chỉ trên máy này'}{i < 9 ? ` · Ctrl ${i + 1}` : ''}</span>
+                    <span className="status"> · {r.inOneDrive ? 'OneDrive' : tr('chỉ trên máy này')}{i < 9 ? ` · Ctrl ${i + 1}` : ''}</span>
                   </button>
-                  {r.path.toLowerCase() !== root.toLowerCase() && <button role="menuitem" aria-label={`Gỡ ${r.path} khỏi danh sách (không xoá file)`} title="Gỡ khỏi danh sách (không xoá file)" onClick={() => forget(r.path)}>✕</button>}
+                  {r.path.toLowerCase() !== root.toLowerCase() && <button role="menuitem" aria-label={tr('Gỡ {path} khỏi danh sách (không xoá file)', { path: r.path })} title={tr('Gỡ khỏi danh sách (không xoá file)')} onClick={() => forget(r.path)}>✕</button>}
                 </div>
               ))}
-              <button role="menuitem" onClick={addWorkspace}>+ Thêm / mở workspace…</button>
-              <button role="menuitem" onClick={() => { setSwitcher(false); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>Lưu trữ &amp; đồng bộ</button>
-              <button role="menuitem" onClick={() => { setSwitcher(false); void window.api.revealWorkspace() }}>Mở trong Explorer</button>
-              <button role="menuitem" onClick={() => forget(root).then(() => setSwitcher(false))}>Gỡ khỏi danh sách (không xoá file)</button>
+              <button role="menuitem" onClick={addWorkspace}>{tr('+ Thêm / mở workspace…')}</button>
+              <button role="menuitem" onClick={() => { setSwitcher(false); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>{tr('Lưu trữ & đồng bộ')}</button>
+              <button role="menuitem" onClick={() => { setSwitcher(false); void window.api.revealWorkspace() }}>{tr('Mở trong Explorer')}</button>
+              <button role="menuitem" onClick={() => forget(root).then(() => setSwitcher(false))}>{tr('Gỡ khỏi danh sách (không xoá file)')}</button>
             </div>
           )}
         </div>
-        <button onClick={() => setSearching(true)}>Tìm kiếm <span style={{ float: 'right', color: 'var(--muted)' }}>{keymap.search ? displayKey(keymap.search, isMac) : ''}</span></button>
-        <button onClick={journal}>Nhật ký hôm nay</button>
-        <button onClick={newPage}>+ Trang mới</button>
-        <button onClick={() => go('newdb')}>+ Database mới</button>
+        <button onClick={() => setSearching(true)}>{tr('Tìm kiếm')} <span style={{ float: 'right', color: 'var(--muted)' }}>{keymap.search ? displayKey(keymap.search, isMac) : ''}</span></button>
+        <button onClick={journal}>{tr('Nhật ký hôm nay')}</button>
+        <button onClick={newPage}>{tr('+ Trang mới')}</button>
+        <button onClick={() => go('newdb')}>{tr('+ Database mới')}</button>
         {conflicts.length > 0 && (
           <button className="warnbtn" onClick={() => go('conflicts')}>
-            ⚠ {conflicts.length} xung đột cần xử lý
+            {tr('⚠ {n} xung đột cần xử lý', { n: conflicts.length })}
           </button>
         )}
-        <button onClick={refresh}>Làm mới</button>
+        <button onClick={refresh}>{tr('Làm mới')}</button>
         {dbs.length > 0 && <div className="ws">Database</div>}
         {dbs.map((d) => (
           <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => openDatabase(d.path)}>
@@ -375,15 +378,15 @@ export function App() {
         <Tree nodes={tree} active={page?.path ?? null} onOpen={open} />
         <div style={{ marginTop: 'auto' }} className="side-foot">
           {inOneDrive !== null && (
-            <div className="syncline" role="status">{inOneDrive ? '✓ Trong thư mục OneDrive' : '⚠ Không nằm trong OneDrive'}</div>
+            <div className="syncline" role="status">{inOneDrive ? tr('✓ Trong thư mục OneDrive') : tr('⚠ Không nằm trong OneDrive')}</div>
           )}
-          <button onClick={() => go('trash')}>Thùng rác</button>
-          <button onClick={() => { setSettingsTab(undefined); void go('settings') }}>Cài đặt</button>
+          <button onClick={() => go('trash')}>{tr('Thùng rác')}</button>
+          <button onClick={() => { setSettingsTab(undefined); void go('settings') }}>{tr('Cài đặt')}</button>
         </div>
       </nav>
       <main className="main">
         {view === 'settings' ? (
-          <Settings key={settingsVisit} initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle); setEditorOpts(pickOpts(c)) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
+          <Settings key={settingsVisit} initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} lang={lang} onLang={changeLang} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle); setEditorOpts(pickOpts(c)) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
         ) : view === 'onboarding' ? (
           <>
           {status && <p role="alert" className="status">{status}</p>}
@@ -414,9 +417,9 @@ export function App() {
                 <button aria-pressed={showComments} onClick={() => { const v = !showComments; setShowComments(v); localStorage.setItem('showComments', v ? '1' : '0') }}>
                   Bình luận ({threads.filter((t) => !t.resolved).length} mở · {threads.filter((t) => t.resolved).length} xong)
                 </button>
-                <button onClick={() => setShowHistory(true)}>Lịch sử phiên bản</button>
-                <button onClick={() => window.api.reveal(page.path)}>Mở trong Explorer</button>
-                <button onClick={deletePage}>Xoá trang</button>
+                <button onClick={() => setShowHistory(true)}>{tr('Lịch sử phiên bản')}</button>
+                <button onClick={() => window.api.reveal(page.path)}>{tr('Mở trong Explorer')}</button>
+                <button onClick={deletePage}>{tr('Xoá trang')}</button>
               </div>
               <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
@@ -427,7 +430,7 @@ export function App() {
             </div>
           </div>
         ) : (
-          <div className="doc status">Chọn một trang ở thanh bên hoặc tạo trang mới. {status}</div>
+          <div className="doc status">{tr('Chọn một trang ở thanh bên hoặc tạo trang mới.')} {status}</div>
         )}
       </main>
       {showHistory && page && (
@@ -464,9 +467,9 @@ export function App() {
           <div key={n.id} className={'toast' + (n.warn ? ' warn' : '')}>
             <span>{n.text}</span>
             {n.action === 'conflicts' && <button onClick={() => { setNotices([]); void go('conflicts') }}>Xem</button>}
-            {n.action === 'settings' && <button onClick={() => { setNotices([]); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>Mở cài đặt</button>}
-            {n.action === 'reload' && <button onClick={() => reload(n.path!)}>Tải lại</button>}
-            <button aria-label="Đóng thông báo" onClick={() => setNotices((l) => l.filter((x) => x.id !== n.id))}>✕</button>
+            {n.action === 'settings' && <button onClick={() => { setNotices([]); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>{tr('Mở cài đặt')}</button>}
+            {n.action === 'reload' && <button onClick={() => reload(n.path!)}>{tr('Tải lại')}</button>}
+            <button aria-label={tr('Đóng thông báo')} onClick={() => setNotices((l) => l.filter((x) => x.id !== n.id))}>✕</button>
           </div>
         ))}
       </div>
