@@ -64,5 +64,8 @@
       "artifactName": "Notidian-Setup-${version}.${ext}"
     }
   },
-  "author": "hant"
+  "author": "hant",
+  "overrides": {
+    "tar": "^8.1.5"
+  }
 }
