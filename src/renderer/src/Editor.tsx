@@ -13,7 +13,7 @@ import { CommentMarks, commentsKey } from './commentMarks'
 import type { Thread } from '../../main/comments'
 import { Keys } from './keys'
 import { DEFAULT_KEYMAP, type Keymap } from '../../main/keymap'
-import { Syntax, TextColor, TEXT_COLORS, QuoteRule, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
+import { Syntax, TextColor, TEXT_COLORS, QuoteRule, FoldHeadingRule, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
 
 interface Ctx { pickFile: (kind: 'image' | 'file') => void; pickPage: () => void; newDatabase: () => void }
 export const GROUPS = ['Cơ bản', 'Code & phương tiện', 'Nâng cao'] as const
@@ -90,7 +90,7 @@ export function makeExtensions(pagePath = '', onThread: (id: string) => void = (
   })
   return [
     StarterKit.configure({ underline: false }), UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
-    Syntax, TextColor, QuoteRule, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath), CommentMarks(onThread), Keys(getKeymap),
+    Syntax, TextColor, QuoteRule, FoldHeadingRule, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath), CommentMarks(onThread), Keys(getKeymap),
     Markdown.configure({ tightLists: true, html: false }),
     ...(inlineDb ? [InlineDatabases(inlineDb)] : [])
   ]

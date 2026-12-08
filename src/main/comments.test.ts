@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { mkdtempSync, readdirSync, readFileSync } from 'fs'
+import { mkdtempSync, readdirSync, readFileSync, renameSync, mkdirSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { writePage } from './workspace'
@@ -17,8 +17,33 @@ describe('comments', () => {
   })
   it('stores threads in .workspace/comments, not in the page', async () => {
     await addThread(root, 'Dự án/Trang.md', 'luồng dữ liệu', 'Thêm sơ đồ?', 'An')
-    expect(readdirSync(join(root, '.workspace', 'comments'))).toEqual(['Dự án__Trang.json'])
-    expect(readFileSync(join(root, 'Dự án', 'Trang.md'), 'utf8')).toBe('nội dung')
+    const files = readdirSync(join(root, '.workspace', 'comments'))
+    expect(files).toHaveLength(1)
+    const page = readFileSync(join(root, 'Dự án', 'Trang.md'), 'utf8')
+    expect(page).toContain('nội dung')
+    expect(page).not.toContain('luồng dữ liệu') // only an id is added to the page, never the comment
+    expect(files[0]).toBe(`${/id: (\S+)/.exec(page)![1]}.json`)
+  })
+  it('follows the page when it is renamed or moved', async () => {
+    await addThread(root, 'Dự án/Trang.md', '', 'Giữ lại?', 'An')
+    renameSync(join(root, 'Dự án', 'Trang.md'), join(root, 'Tên mới.md'))
+    expect((await listThreads(root, 'Tên mới.md')).map((t) => t.messages[0].text)).toEqual(['Giữ lại?'])
+  })
+  it('reads the old path-named file and moves it to the id file on the next save', async () => {
+    mkdirSync(join(root, '.workspace', 'comments'), { recursive: true })
+    const old = [{ id: 't-old', anchor: '', resolved: false, messages: [{ who: 'An', when: '2026-01-01T00:00:00Z', text: 'cũ' }] }]
+    writeFileSync(join(root, '.workspace', 'comments', 'Dự án__Trang.json'), JSON.stringify(old))
+    expect((await listThreads(root, 'Dự án/Trang.md'))[0].messages[0].text).toBe('cũ')
+    await addThread(root, 'Dự án/Trang.md', '', 'mới', 'Bình')
+    const files = readdirSync(join(root, '.workspace', 'comments'))
+    expect(files).toHaveLength(1)
+    expect(files[0]).not.toBe('Dự án__Trang.json')
+    expect((await listThreads(root, 'Dự án/Trang.md')).map((t) => t.messages[0].text)).toEqual(['cũ', 'mới'])
+  })
+  it('a normal save of the page keeps its id', async () => {
+    await addThread(root, 'Dự án/Trang.md', '', 'x', 'An')
+    await writePage(root, 'Dự án/Trang.md', {}, 'sửa nội dung')
+    expect(await listThreads(root, 'Dự án/Trang.md')).toHaveLength(1)
   })
   it('replies and resolves', async () => {
     const [t] = await addThread(root, 'Dự án/Trang.md', '', 'Đổi tiêu đề?', 'Bình')

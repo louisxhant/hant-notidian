@@ -3,6 +3,7 @@ import { join, relative } from 'path'
 import matter from 'gray-matter'
 import { safeJoin } from './workspace'
 import { moveToTrash } from './trash'
+import { cleanOptionColors } from './optionColors'
 
 export type ColumnType = 'text' | 'number' | 'checkbox' | 'select' | 'date'
 
@@ -11,6 +12,7 @@ export interface Column {
   name: string
   type: ColumnType
   options?: string[] // for select; their order is the business order used for sorting
+  optionColors?: Record<string, string> // option -> colour name (see optionColors.ts); gray/none is the default
   hidden?: boolean // hidden from the table, data stays in the files
   default?: string // value of a new row (text form; checkbox: 'true')
 }
@@ -198,8 +200,16 @@ export async function updateSchema(root: string, rel: string, columns: Column[])
   validateSchema(next)
   for (const c of columns) {
     if (!c.name.trim()) throw new Error('Tên cột không được để trống')
-    if (c.type === 'select') c.options = [...new Set((c.options ?? []).map((o) => o.trim()).filter(Boolean))]
-    else delete c.options
+    if (c.type === 'select') {
+      // renaming an option in the editor keeps its colour only when the text is unchanged
+      c.options = [...new Set((c.options ?? []).map((o) => o.trim()).filter(Boolean))]
+      const colors = cleanOptionColors(c.optionColors, c.options)
+      if (colors) c.optionColors = colors
+      else delete c.optionColors
+    } else {
+      delete c.options
+      delete c.optionColors
+    }
   }
   await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify(next, null, 2) + '\n')
   return next

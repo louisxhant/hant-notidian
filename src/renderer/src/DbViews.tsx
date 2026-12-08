@@ -22,7 +22,7 @@ export function Kanban({ columns, rows, by, onMove, onAdd }: {
         <section key={l.key || '∅'} role="listitem" className={'lane' + (over === l.key ? ' over' : '')} aria-label={`${l.label}, ${l.rows.length} thẻ`}
           onDragOver={(e) => { e.preventDefault(); setOver(l.key) }} onDragLeave={() => setOver(null)}
           onDrop={(e) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain'); if (id) onMove(id, l.key) }}>
-          <h3>{l.label} <span className="status">{l.rows.length}</span></h3>
+          <h3 className={`opt opt-${by.optionColors?.[l.key] ?? 'gray'}`}>{l.label} <span className="status">{l.rows.length}</span></h3>
           {l.rows.map((r) => (
             <article key={r.id} className="card" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', r.id)}>
               <strong>{titleOf(columns, r)}</strong>
