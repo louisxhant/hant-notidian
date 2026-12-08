@@ -117,7 +117,7 @@ describe('row file naming', () => {
 describe('row id safety', () => {
   it('rejects ids that could leave the folder', async () => {
     const p = await createDatabase(root, schema)
-    for (const bad of ['..', '../x', '..\x', 'a/b', 'a\b', '.hidden', 'x.', ' x', 'a\u0001b']) {
+    for (const bad of ['..', '../x', '..\\x', 'a/b', 'a\\b', '.hidden', 'x.', ' x', 'a\u0001b']) {
       await expect(updateCell(root, p, bad, 'title', 'v')).rejects.toThrow()
     }
   })
