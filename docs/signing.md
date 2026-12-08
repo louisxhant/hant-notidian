@@ -5,6 +5,10 @@ Job `installer` trong `.github/workflows/ci.yml` chạy `npm run dist` trên Win
 - **Chưa có chứng chỉ**: bản cài đặt vẫn build được nhưng **không ký**; Windows SmartScreen sẽ cảnh báo "nhà phát hành không xác định".
 - **Có chứng chỉ**: electron-builder tự ký khi thấy hai biến môi trường `CSC_LINK` (tệp `.pfx`) và `CSC_KEY_PASSWORD`. Workflow lấy chúng từ GitHub Secrets `WIN_CSC_LINK` và `WIN_CSC_KEY_PASSWORD`.
 
+## Quyết định hiện tại
+
+App dùng cá nhân nên **không ký số**: bản cài đặt chạy bình thường, chỉ hiện cảnh báo SmartScreen một lần (chọn *More info* → *Run anyway*). Phần bên dưới chỉ cần khi sau này muốn phát hành cho người khác.
+
 ## Cách bật ký số
 
 1. Mua chứng chỉ ký mã (code signing) từ một CA, xuất ra tệp `.pfx` có mật khẩu.
