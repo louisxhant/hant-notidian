@@ -5,6 +5,7 @@ import { HistoryPanel } from './HistoryPanel'
 import { TocPanel } from './TocPanel'
 import { BacklinksPanel } from './BacklinksPanel'
 import type { Editor as TipTapEditor } from '@tiptap/react'
+import { askText } from './AskText'
 import { tr, setLang, loadLang, type Lang } from './i18n'
 import { Settings, loadAppearance, applyAppearance, type Appearance } from './Settings'
 import { SearchBox } from './SearchBox'
@@ -197,7 +198,7 @@ export function App() {
     await openDatabase(path)
   }
   const newPage = async () => {
-    const name = window.prompt(tr('Tên trang mới'))?.trim()
+    const name = (await askText(tr('Tên trang mới')))?.trim()
     if (!name) return
     const rel = `${name}.md`
     try {

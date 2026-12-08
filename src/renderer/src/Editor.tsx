@@ -12,6 +12,7 @@ import { resolveFromPage, relFromPage, findPage, wikiLinkAt } from '../../main/l
 import { CommentMarks, commentsKey } from './commentMarks'
 import type { Thread } from '../../main/comments'
 import { Keys } from './keys'
+import { askText } from './AskText'
 import { tr } from './i18n'
 import { DEFAULT_KEYMAP, type Keymap } from '../../main/keymap'
 import { Syntax, TextColor, TEXT_COLORS, QuoteRule, FoldHeadingRule, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
@@ -401,11 +402,11 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
       onMouseDown={(ev) => { ev.preventDefault(); run(); setBar((b) => (b ? { ...b } : b)) }}
     >{label}</button>
   )
-  const setLink = () => {
+  const setLink = async () => {
     if (!editor) return
     const prev = editor.getAttributes('link').href as string | undefined
-    const url = window.prompt(tr('Địa chỉ liên kết (để trống để gỡ)'), prev ?? 'https://')
-    if (url === null) return
+    const url = await askText(tr('Địa chỉ liên kết (để trống để gỡ)'), prev ?? 'https://')
+    if (url === null || editor.isDestroyed) return
     if (url.trim() === '') editor.chain().focus().unsetLink().run()
     else editor.chain().focus().extendMarkRange('link').setLink({ href: url.trim() }).run()
   }
