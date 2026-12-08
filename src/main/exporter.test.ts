@@ -1,0 +1,61 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { mkdtempSync, writeFileSync, mkdirSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { writePage } from './workspace'
+import { createDatabase } from './databases'
+import { buildExport, stripWikiLinks, markdownToDocxBody } from './exporter'
+import { readZip } from './zip'
+
+let root: string
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), 'ex-'))
+  await writePage(root, 'A.md', { title: 'Trang A' }, '# Tiêu đề\n\nXem [[B]] và **đậm**.\n\n![x](assets/p.png)\n')
+  await writePage(root, 'Thư mục/B.md', {}, '- một\n- hai\n\n```js\nlet a = 1\n```\n')
+  mkdirSync(join(root, 'assets'))
+  writeFileSync(join(root, 'assets', 'p.png'), Buffer.from([137, 80, 78, 71]))
+  await createDatabase(root, { name: 'Việc', columns: [{ id: 'name', name: 'Tên', type: 'text' }] } as never)
+})
+
+describe('export', () => {
+  it('turns wiki links into plain text', () => {
+    expect(stripWikiLinks('a [[B]] [[C|nhãn]]')).toBe('a B nhãn')
+  })
+  it('html is self-contained: images inlined, wiki links flattened, one section per page', async () => {
+    const r = await buildExport(root, { kind: 'workspace' }, 'html')
+    const html = r.data.toString('utf8')
+    expect(r.name.endsWith('.html')).toBe(true)
+    expect(r.count).toBe(2)
+    expect(html).toContain('<strong>đậm</strong>')
+    expect(html).toContain('src="data:image/png;base64,')
+    expect(html).not.toContain('[[')
+    expect(html).toContain('Trang A')
+  })
+  it('a single page scope exports just that page', async () => {
+    const r = await buildExport(root, { kind: 'page', rel: 'Thư mục/B.md' }, 'html')
+    expect(r.count).toBe(1)
+    expect(r.data.toString()).toContain('<li>một</li>')
+  })
+  it('markdown zip of a folder keeps the .md files and skips .workspace', async () => {
+    await writePage(root, '.workspace/x.md', {}, 'hidden')
+    const names = readZip((await buildExport(root, { kind: 'workspace' }, 'md-zip')).data).map((e) => e.name)
+    expect(names).toContain('A.md')
+    expect(names).toContain('Thư mục/B.md')
+    expect(names).toContain('assets/p.png')
+    expect(names.some((n) => n.startsWith('.workspace'))).toBe(false)
+  })
+  it('docx is a zip with a document part holding headings, lists and code', async () => {
+    const r = await buildExport(root, { kind: 'workspace' }, 'docx')
+    const doc = readZip(r.data).find((e) => e.name === 'word/document.xml')!.data.toString('utf8')
+    expect(doc).toContain('Trang A')
+    expect(doc).toContain('•')
+    expect(doc).toContain('>một<')
+    expect(doc).toContain('let a = 1')
+    expect(markdownToDocxBody('# H\n\ntext')).toContain('w:sz')
+  })
+  it('csv exports databases; page scope has none', async () => {
+    const r = await buildExport(root, { kind: 'workspace' }, 'csv')
+    expect(r.name.endsWith('.csv')).toBe(true)
+    await expect(buildExport(root, { kind: 'page', rel: 'A.md' }, 'csv')).rejects.toThrow()
+  })
+})

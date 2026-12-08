@@ -11,6 +11,7 @@ import type { Issue } from '../main/dbtools'
 import type { Conflict, Resolution } from '../main/conflicts'
 import type { Keymap } from '../main/keymap'
 import type { Snapshot } from '../main/snapshot'
+import type { Scope, ExportFormat } from '../main/exporter'
 import type { SyncEvent } from '../main/syncwatch'
 
 const api = {
@@ -50,6 +51,7 @@ const api = {
   createSnapshot: (): Promise<Snapshot> => ipcRenderer.invoke('snapshot:create'),
   restoreSnapshot: (name: string): Promise<string> => ipcRenderer.invoke('snapshot:restore', name),
   revealSnapshots: (): Promise<string> => ipcRenderer.invoke('snapshot:reveal'),
+  exportAs: (scope: Scope, format: ExportFormat | 'pdf'): Promise<{ file: string } | null> => ipcRenderer.invoke('export:run', scope, format),
   whoami: (): Promise<string> => ipcRenderer.invoke('comments:who'),
   listThreads: (page: string): Promise<Thread[]> => ipcRenderer.invoke('comments:list', page),
   addThread: (page: string, anchor: string, text: string): Promise<Thread[]> => ipcRenderer.invoke('comments:add', page, anchor, text),
