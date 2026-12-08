@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { tr } from './i18n'
 
 export interface Conflict { original: string; copy: string; machine: string }
 
@@ -33,33 +34,33 @@ export function ConflictPanel({ conflicts, onDone }: { conflicts: Conflict[]; on
     }
   }
 
-  if (!sel) return <div className="doc status">Không còn xung đột.</div>
+  if (!sel) return <div className="doc status">{tr('Không còn xung đột.')}</div>
 
   return (
     <div className="doc conflict">
-      <h1>Xung đột đồng bộ OneDrive ({conflicts.length})</h1>
+      <h1>{tr('Xung đột đồng bộ OneDrive ({n})', { n: conflicts.length })}</h1>
       <label>
-        Trang:{' '}
+        {tr('Trang:')}{' '}
         <select value={sel.copy} onChange={(e) => setSel(conflicts.find((c) => c.copy === e.target.value) ?? null)}>
           {conflicts.map((c) => <option key={c.copy} value={c.copy}>{c.original} ← {c.machine}</option>)}
         </select>
       </label>
       <div className="cols">
         <section>
-          <h2>Bản hiện tại</h2>
+          <h2>{tr('Bản hiện tại')}</h2>
           <pre>{a}</pre>
-          <button onClick={() => resolve('keep-original')}>Giữ bản hiện tại</button>
+          <button onClick={() => resolve('keep-original')}>{tr('Giữ bản hiện tại')}</button>
         </section>
         <section>
-          <h2>Bản từ {sel.machine}</h2>
+          <h2>{tr('Bản từ {machine}', { machine: sel.machine })}</h2>
           <pre>{b}</pre>
-          <button onClick={() => resolve('keep-copy')}>Giữ bản này</button>
+          <button onClick={() => resolve('keep-copy')}>{tr('Giữ bản này')}</button>
         </section>
       </div>
-      <h2>Gộp thủ công</h2>
-      <textarea aria-label="Nội dung đã gộp" value={merged} onChange={(e) => setMerged(e.target.value)} rows={12} />
-      <button onClick={() => resolve('merged')}>Lưu bản gộp</button>
-      <p className="status">Bản không được chọn được chuyển vào .workspace/conflicts/, không bị xoá.</p>
+      <h2>{tr('Gộp thủ công')}</h2>
+      <textarea aria-label={tr('Nội dung đã gộp')} value={merged} onChange={(e) => setMerged(e.target.value)} rows={12} />
+      <button onClick={() => resolve('merged')}>{tr('Lưu bản gộp')}</button>
+      <p className="status">{tr('Bản không được chọn được chuyển vào .workspace/conflicts/, không bị xoá.')}</p>
       {err && <p role="alert" className="status">{err}</p>}
     </div>
   )

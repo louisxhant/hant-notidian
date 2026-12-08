@@ -5,6 +5,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import Underline from '@tiptap/extension-underline'
 import katex from 'katex'
+import { tr } from './i18n'
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -330,7 +331,7 @@ export const Callout = Node.create({
 
 function renderMath(el: HTMLElement, latex: string, display: boolean): void {
   if (!latex.trim()) {
-    el.textContent = display ? 'Công thức (bấm để nhập LaTeX)' : '∑'
+    el.textContent = display ? tr('Công thức (bấm để nhập LaTeX)') : '∑'
     el.classList.add('empty')
     return
   }
@@ -377,7 +378,7 @@ function mathNode(name: string, inline: boolean) {
           if (box || !editor.isEditable) return
           box = document.createElement('textarea')
           box.className = 'math-src'
-          box.setAttribute('aria-label', 'Công thức LaTeX')
+          box.setAttribute('aria-label', tr('Công thức LaTeX'))
           box.rows = inline ? 1 : 3
           box.value = current.attrs.latex as string
           box.addEventListener('blur', () => commit(box?.value ?? null))
@@ -486,7 +487,7 @@ export function foldPlugin(page: string): Plugin {
             b.type = 'button'
             b.contentEditable = 'false'
             b.className = 'fold' + (shut ? ' closed' : '')
-            b.setAttribute('aria-label', (shut ? 'Mở rộng ' : 'Thu gọn ') + label)
+            b.setAttribute('aria-label', shut ? tr('Mở rộng {what}', { what: tr(label) }) : tr('Thu gọn {what}', { what: tr(label) }))
             b.setAttribute('aria-expanded', String(!shut))
             b.textContent = '▸'
             b.addEventListener('mousedown', (ev) => ev.preventDefault()) // keep the caret where it is

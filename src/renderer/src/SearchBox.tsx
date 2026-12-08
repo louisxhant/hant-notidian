@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SearchHit } from '../../main/search'
+import { tr } from './i18n'
 
 export function SearchBox({ onClose, onOpen }: { onClose: () => void; onOpen: (path: string) => void }) {
   const [q, setQ] = useState('')
@@ -30,8 +31,8 @@ export function SearchBox({ onClose, onOpen }: { onClose: () => void; onOpen: (p
 
   return (
     <div className="overlay" onMouseDown={onClose}>
-      <div className="searchbox" role="dialog" aria-label="Tìm kiếm" onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
-        <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm trang, ghi chú, dòng database…" aria-label="Từ khoá" />
+      <div className="searchbox" role="dialog" aria-label={tr('Tìm kiếm')} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
+        <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr('Tìm trang, ghi chú, dòng database…')} aria-label={tr('Từ khoá')} />
         <ul role="listbox">
           {hits.map((h, i) => (
             <li key={h.path} role="option" aria-selected={i === sel}>
@@ -43,7 +44,7 @@ export function SearchBox({ onClose, onOpen }: { onClose: () => void; onOpen: (p
             </li>
           ))}
         </ul>
-        {q.trim() && !hits.length && !err && <p className="status">Không có kết quả.</p>}
+        {q.trim() && !hits.length && !err && <p className="status">{tr('Không có kết quả.')}</p>}
         {err && <p role="alert" className="status">{err}</p>}
       </div>
     </div>
