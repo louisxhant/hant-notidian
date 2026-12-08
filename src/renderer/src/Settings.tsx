@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { WorkspaceConfig } from '../../main/config'
 import type { SyncStatus } from '../../main/syncstatus'
+import { tr, LANGS, type Lang } from './i18n'
 import { ACTIONS, DEFAULT_KEYMAP, eventToKey, reservedReason, conflictOf, assignKey, displayKey, type Action, type Keymap } from '../../main/keymap'
 
 export type ContentFont = 'sans' | 'serif' | 'mono'
@@ -49,13 +50,15 @@ const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform
 export type Tab = 'appearance' | 'editor' | 'sync' | 'shortcuts' | 'data'
 const TABS: [Tab, string][] = [['appearance', 'Giao diện'], ['editor', 'Trình soạn thảo'], ['sync', 'Lưu trữ & đồng bộ'], ['shortcuts', 'Phím tắt'], ['data', 'Xuất / nhập dữ liệu']]
 
-export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onAppearance, onConfig, onDataChanged, onOpenConflicts }: {
+export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onAppearance, lang, onLang, onConfig, onDataChanged, onOpenConflicts }: {
   initialTab?: Tab
   onMove: () => void
   keymap: Keymap
   onKeymap: (k: Keymap) => void
   appearance: Appearance
   onAppearance: (a: Appearance) => void
+  lang: Lang
+  onLang: (l: Lang) => void
   onConfig: (c: WorkspaceConfig) => void
   onDataChanged: () => void
   onOpenConflicts: () => void
@@ -83,7 +86,7 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
   useEffect(() => {
     if (tab === 'data') {
       window.api.listPages().then((nodes: { name: string; path: string; isDir: boolean; children?: unknown[] }[]) => {
-        const out: { value: string; label: string }[] = [{ value: 'workspace', label: 'Toàn bộ workspace' }]
+        const out: { value: string; label: string }[] = [{ value: 'workspace', label: tr('Toàn bộ workspace') }]
         const walk = (ns: typeof nodes, depth: number) => ns.forEach((n) => {
           out.push({ value: `${n.isDir ? 'folder' : 'page'}:${n.path}`, label: `${'— '.repeat(depth)}${n.isDir ? '📁 ' : ''}${n.name}` })
           if (n.children) walk(n.children as typeof nodes, depth + 1)
@@ -133,45 +136,50 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
   return (
     <div className="doc settings">
       <h1>Cài đặt</h1>
-      <div role="tablist" aria-label="Nhóm cài đặt" className="tabs">
+      <div role="tablist" aria-label={tr('Nhóm cài đặt')} className="tabs">
         {TABS.map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => { setTab(id); setMsg('') }}>{label}</button>
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => { setTab(id); setMsg('') }}>{tr(label)}</button>
         ))}
       </div>
 
       {tab === 'appearance' && (
         <section>
-          <p>Giao diện lưu theo từng máy, không đồng bộ qua OneDrive.</p>
+          <p>{tr('Giao diện lưu theo từng máy, không đồng bộ qua OneDrive.')}</p>
+          <label>{tr('Ngôn ngữ giao diện')}{' '}
+            <select value={lang} onChange={(e) => onLang(e.target.value as Lang)}>
+              {LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+            </select>
+          </label>
           <fieldset>
-            <legend>Màu nhấn</legend>
+            <legend>{tr('Màu nhấn')}</legend>
             {Object.keys(ACCENTS).map((c) => (
               <button key={c} aria-label={`Màu ${c}`} aria-pressed={appearance.accent === c} className="swatch" style={{ background: c, outline: appearance.accent === c ? '2px solid var(--text)' : 'none' }} onClick={() => onAppearance({ ...appearance, accent: c })} />
             ))}
           </fieldset>
-          <label>Chế độ{' '}
+          <label>{tr('Chế độ')}{' '}
             <select value={appearance.theme} onChange={(e) => onAppearance({ ...appearance, theme: e.target.value as Appearance['theme'] })}>
-              <option value="light">Sáng</option>
-              <option value="dark">Tối</option>
-              <option value="system">Theo hệ thống</option>
+              <option value="light">{tr('Sáng')}</option>
+              <option value="dark">{tr('Tối')}</option>
+              <option value="system">{tr('Theo hệ thống')}</option>
             </select>
           </label>
-          <label>Font nội dung{' '}
+          <label>{tr('Font nội dung')}{' '}
             <select value={appearance.font} onChange={(e) => onAppearance({ ...appearance, font: e.target.value as ContentFont })}>
               <option value="sans">Sans (Inter)</option>
               <option value="serif">Serif</option>
               <option value="mono">Mono (JetBrains Mono)</option>
             </select>
           </label>
-          <label>Độ rộng trang{' '}
+          <label>{tr('Độ rộng trang')}{' '}
             <select value={appearance.width} onChange={(e) => onAppearance({ ...appearance, width: e.target.value as PageWidth })}>
-              <option value="narrow">Hẹp</option>
-              <option value="normal">Vừa</option>
-              <option value="wide">Rộng</option>
-              <option value="full">Tràn màn hình</option>
+              <option value="narrow">{tr('Hẹp')}</option>
+              <option value="normal">{tr('Vừa')}</option>
+              <option value="wide">{tr('Rộng')}</option>
+              <option value="full">{tr('Tràn màn hình')}</option>
             </select>
           </label>
-          <label><input type="checkbox" checked={appearance.compact} onChange={(e) => onAppearance({ ...appearance, compact: e.target.checked })} /> Thanh bên gọn</label>
-          <label>Cỡ chữ ({appearance.fontSize}px){' '}
+          <label><input type="checkbox" checked={appearance.compact} onChange={(e) => onAppearance({ ...appearance, compact: e.target.checked })} /> {tr('Thanh bên gọn')}</label>
+          <label>{tr('Cỡ chữ ({n}px)', { n: appearance.fontSize })}{' '}
             <input type="range" min={12} max={20} value={appearance.fontSize} onChange={(e) => onAppearance({ ...appearance, fontSize: Number(e.target.value) })} />
           </label>
         </section>
@@ -180,16 +188,16 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
       {tab === 'editor' && cfg && (
         <section>
           <p>Cài đặt chung của workspace, lưu trong .workspace/config.json nên mọi máy dùng chung.</p>
-          <label>Kiểu liên kết trang{' '}
+          <label>{tr('Kiểu liên kết trang')}{' '}
             <select value={cfg.linkStyle} onChange={(e) => saveCfg({ linkStyle: e.target.value as WorkspaceConfig['linkStyle'] })}>
               <option value="wiki">[[Wiki]]</option>
               <option value="markdown">[Markdown](link)</option>
             </select>
           </label>
-          <label>Thư mục đính kèm{' '}
+          <label>{tr('Thư mục đính kèm')}{' '}
             <input defaultValue={cfg.attachments} onBlur={(e) => saveCfg({ attachments: e.target.value })} />
           </label>
-          {([['markdownShortcuts', 'Phím tắt Markdown (gõ “# ”, “- ”, “1. ” thành khối)'], ['autoClose', 'Tự đóng ngoặc ( [ { và dấu nháy kép'], ['linkPreview', 'Xem trước đích của liên kết khi rê chuột'], ['spellcheck', 'Kiểm tra chính tả']] as const).map(([k, label]) => (
+          {([['markdownShortcuts', 'Phím tắt Markdown (gõ “# ”, “- ”, “1. ” thành khối)'], ['autoClose', 'Tự đóng ngoặc ( [ { và dấu nháy kép'], ['linkPreview', 'Xem trước đích của liên kết khi rê chuột'], ['spellcheck', tr('Kiểm tra chính tả')]] as const).map(([k, label]) => (
             <label key={k}><input type="checkbox" checked={cfg[k]} onChange={(e) => saveCfg({ [k]: e.target.checked })} /> {label}</label>
           ))}
           <p className="status">Các tuỳ chọn soạn thảo có hiệu lực khi mở lại trang.</p>
@@ -277,7 +285,7 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
               <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setClash(null); setCapturing(null) }}>Giữ nguyên</button>
             </div>
           )}
-          <button onClick={() => void saveKeys(DEFAULT_KEYMAP)}>Khôi phục mặc định</button>
+          <button onClick={() => void saveKeys(DEFAULT_KEYMAP)}>{tr('Khôi phục mặc định')}</button>
         </section>
       )}
 
@@ -286,7 +294,7 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
           <p>Xuất sao chép toàn bộ trang và database ra một thư mục khác; nhập thư mục Markdown vào một thư mục con mới. Không bao giờ ghi đè file có sẵn.</p>
           <button onClick={() => run(async () => { const r = await window.api.exportData(); return r ? `Đã xuất ${r.files} file vào ${r.dest}` : null })}>Xuất workspace…</button>
           <button onClick={() => run(async () => { const r = await window.api.importData(); return r ? `Đã nhập ${r.files} file vào thư mục “${r.folder}”` : null })}>Nhập thư mục Markdown…</button>
-          <h3>Nhập từ ứng dụng khác</h3>
+          <h3>{tr('Nhập từ ứng dụng khác')}</h3>
           <p>Mọi thứ nhập vào một thư mục con mới “Nhập-…”, không ghi đè và không sửa nguồn. Notion: bỏ mã trong tên file, sửa lại liên kết và ảnh, bảng CSV thành database. Obsidian: giữ [[liên kết]] và frontmatter, đổi ![[ảnh]] sang Markdown.</p>
           {(['notion', 'obsidian'] as const).map((k) => (
             <button key={k} disabled={!!prog && prog.done < prog.total} onClick={() => run(async () => {
@@ -300,7 +308,7 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
           {prog && prog.done < prog.total && <progress aria-label="Tiến độ nhập" value={prog.done} max={prog.total}>{prog.done}/{prog.total}</progress>}
           {prog && prog.done < prog.total && <p>{prog.done}/{prog.total} · <code>{prog.what}</code></p>}
 
-          <h3>Xuất theo phạm vi</h3>
+          <h3>{tr('Xuất theo phạm vi')}</h3>
           <p>Chọn trang, thư mục hoặc cả workspace rồi chọn định dạng. Ảnh được nhúng vào HTML; liên kết [[ ]] thành chữ thường; Word chỉ giữ tiêu đề, danh sách, trích dẫn, code (ảnh thành chú thích).</p>
           <select aria-label="Phạm vi xuất" value={scope} onChange={(e) => setScope(e.target.value)}>
             {scopes.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -313,10 +321,10 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
             })}>{label}</button>
           ))}
 
-          <h3>Snapshot hằng tuần</h3>
+          <h3>{tr('Snapshot hằng tuần')}</h3>
           <p>Mỗi tuần app tự nén workspace thành một file .zip lưu ngoài OneDrive (giữ 8 bản mới nhất, bỏ thùng rác). Khôi phục luôn ra thư mục mới cạnh workspace, không ghi đè bản đang dùng.</p>
-          <button onClick={() => run(async () => { const r = await window.api.createSnapshot(); setSnaps(await window.api.listSnapshots()); return `Đã tạo ${r.name}` })}>Tạo snapshot ngay</button>
-          <button onClick={() => void window.api.revealSnapshots()}>Mở thư mục snapshot</button>
+          <button onClick={() => run(async () => { const r = await window.api.createSnapshot(); setSnaps(await window.api.listSnapshots()); return `Đã tạo ${r.name}` })}>{tr('Tạo snapshot ngay')}</button>
+          <button onClick={() => void window.api.revealSnapshots()}>{tr('Mở thư mục snapshot')}</button>
           {snaps.length === 0 ? <p>Chưa có snapshot nào.</p> : (
             <ul>
               {snaps.map((s) => (
