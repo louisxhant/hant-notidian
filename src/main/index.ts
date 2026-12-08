@@ -24,6 +24,7 @@ import { listDatabases, createDatabase, readDatabase, addRow, updateCell, delete
 import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTemplates, saveRowTemplate, deleteRowTemplate } from './dbtools'
 import { createSnapshot, snapshotIfDue, listSnapshots, restoreSnapshot } from './snapshot'
 import { buildExport, collectPages, buildHtml, scopeLabel, type Scope, type ExportFormat } from './exporter'
+import { importNotionZip, importObsidianVault, type ImportResult } from './importer'
 import { listConflicts, resolveConflict, type Conflict, type Resolution } from './conflicts'
 
 // Pasted/attached images are shown through this scheme (the page itself cannot load file:// URLs).
@@ -280,6 +281,18 @@ app.whenReady().then(async () => {
     await fsp.writeFile(r.filePath, data)
     void shell.showItemInFolder(r.filePath)
     return { file: r.filePath }
+  })
+  ipcMain.handle('import:run', async (e, kind: 'notion' | 'obsidian'): Promise<ImportResult | null> => {
+    const ws = need()
+    const progress = (done: number, total: number, what: string) => e.sender.send('import:progress', { done, total, what })
+    if (kind === 'notion') {
+      const r = await dialog.showOpenDialog({ title: 'Chọn file .zip xuất từ Notion', properties: ['openFile'], filters: [{ name: 'Notion export', extensions: ['zip'] }] })
+      if (r.canceled || !r.filePaths[0]) return null
+      return importNotionZip(ws, r.filePaths[0], progress)
+    }
+    const r = await dialog.showOpenDialog({ title: 'Chọn thư mục Obsidian vault', properties: ['openDirectory'] })
+    if (r.canceled || !r.filePaths[0]) return null
+    return importObsidianVault(ws, r.filePaths[0], progress)
   })
   const who = () => userInfo().username
   ipcMain.handle('comments:who', () => who())
