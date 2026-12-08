@@ -37,7 +37,17 @@ export function AskTextHost() {
         aria-modal="true"
         aria-label={ask.message}
         onSubmit={(e) => { e.preventDefault(); finish(value) }}
-        onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') finish(null) }} // keep app shortcuts (Ctrl+1..9 workspace switch…) from firing underneath
+        onKeyDown={(e) => {
+          e.stopPropagation() // keep app shortcuts (Ctrl+1..9 workspace switch…) from firing underneath
+          if (e.key === 'Escape') finish(null)
+          if (e.key === 'Tab') { // trap focus so the background cannot be reached while the question is open
+            const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('input, button'))
+            const first = items[0]
+            const last = items[items.length - 1]
+            if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+            else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+          }
+        }}
       >
         <label>
           {ask.message}
