@@ -22,7 +22,7 @@ export function AskTextHost() {
   const input = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    show = (a) => { setValue(a.initial); setAsk(a) }
+    show = (a) => { setAsk((prev) => { prev?.done(null); return a }); setValue(a.initial) } // a newer question cancels the pending one
     return () => { show = null }
   }, [])
   useEffect(() => { if (ask) input.current?.select() }, [ask])
@@ -30,14 +30,14 @@ export function AskTextHost() {
   if (!ask) return null
   const finish = (v: string | null) => { ask.done(v); setAsk(null) }
   return (
-    <div className="overlay" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) finish(null) }}>
+    <div className="overlay ask" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) finish(null) }}>
       <form
         className="askbox"
         role="dialog"
         aria-modal="true"
         aria-label={ask.message}
         onSubmit={(e) => { e.preventDefault(); finish(value) }}
-        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); finish(null) } }}
+        onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') finish(null) }} // keep app shortcuts (Ctrl+1..9 workspace switch…) from firing underneath
       >
         <label>
           {ask.message}
