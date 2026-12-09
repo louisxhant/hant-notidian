@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { startServer, serverConfig, reviveArgs, type WebServer } from './index'
+import { startServer, serverConfig, reviveArgs, changedPath, type WebServer } from './index'
 import { CHANNELS } from '../preload/channels'
 
 let ws: string
@@ -109,6 +109,34 @@ describe('web server', () => {
     expect(form.status).toBe(415)
     expect((await fetch(`${srv.url()}/api/pages:list`, { headers: { 'X-Notidian-Key': KEY } })).status).toBe(405)
     expect((await call('nope:nope')).status).toBe(404)
+  })
+
+  it('tells the other open pages, not the writer, about a change', async () => {
+    const listen = async (client: string) => {
+      const ctl = new AbortController()
+      const r = await fetch(`${srv.url()}/events?client=${client}`, { headers: { 'X-Notidian-Key': KEY }, signal: ctl.signal })
+      const reader = r.body!.getReader()
+      let text = ''
+      const pump = (async () => { try { for (;;) { const { value, done } = await reader.read(); if (done) break; text += new TextDecoder().decode(value) } } catch { /* aborted */ } })()
+      return { text: () => text, stop: async () => { ctl.abort(); await pump } }
+    }
+    const a = await listen('A')
+    const b = await listen('B')
+    await new Promise((r) => setTimeout(r, 50))
+    const w = await call('pages:write', ['Chao.md', {}, 'mới\n'], { 'X-Notidian-Client': 'A' })
+    expect(w.status).toBe(200)
+    await call('pages:read', ['Chao.md'], { 'X-Notidian-Client': 'A' })
+    await new Promise((r) => setTimeout(r, 100))
+    expect(b.text()).toContain('"kind":"page-changed","path":"Chao.md"')
+    expect(a.text()).not.toContain('page-changed')
+    expect(b.text().match(/page-changed/g)).toHaveLength(1) // reads are not news
+    await a.stop(); await b.stop()
+  })
+
+  it('names the row file for row edits', () => {
+    expect(changedPath('db:updateCell', ['Việc', 'row-1', 'title', 'x'])).toBe('Việc/row-1.md')
+    expect(changedPath('pages:read', ['a.md'])).toBeNull()
+    expect(changedPath('snapshot:create', [])).toBe('')
   })
 
   it('serves the web build, falling back to index.html', async () => {

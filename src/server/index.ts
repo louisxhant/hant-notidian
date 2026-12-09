@@ -52,6 +52,23 @@ const TYPES: Record<string, string> = {
 /** Workspace files the page may load or download (the same list the desktop app opens). */
 const SERVABLE = /\.(png|jpe?g|gif|webp|svg|pdf|txt|csv|zip|docx|xlsx|pptx)$/i
 const DOWNLOAD_TTL = 10 * 60_000
+/** Channels that only read: every other channel may change the workspace, and other open pages are told. */
+const READS = new Set([
+  'workspace:current', 'workspace:recent', 'workspace:locations', 'workspace:oneDriveFolders', 'links:pages', 'links:backlinks',
+  'pages:list', 'pages:read', 'pages:readRaw', 'trash:list', 'history:list', 'history:read', 'sync:onedrive', 'sync:status',
+  'conflicts:list', 'db:list', 'db:read', 'db:validate', 'db:templates', 'db:exportCsv', 'search:query', 'keymap:read',
+  'config:read', 'snapshot:list', 'export:run', 'comments:who', 'comments:list', 'shell:openExternal', 'shell:openFile',
+  'shell:reveal', 'workspace:reveal', 'db:reveal', 'snapshot:reveal'
+])
+
+/** The page a write touched, for the change notice other open pages get. */
+export function changedPath(channel: string, args: unknown[]): string | null {
+  if (READS.has(channel)) return null
+  const [first, second] = args
+  if (typeof first !== 'string') return ''
+  if (channel === 'db:updateCell' || channel === 'db:pressButton' || channel === 'db:deleteRow') return typeof second === 'string' ? `${first}/${second}.md` : first
+  return first
+}
 
 /** Turn `{ "__bytes": "<base64>" }` arguments (attachments) back into bytes. */
 export function reviveArgs(args: unknown[]): unknown[] {
@@ -78,7 +95,7 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
 
   const upload = new AsyncLocalStorage<{ file?: string }>()
   const downloads = new Map<string, { name: string; data: Buffer; until: number }>()
-  const listeners = new Set<ServerResponse>()
+  const listeners = new Map<ServerResponse, string>() // open event streams and the page (client id) of each
   const notOnWeb = (what: string) => () => { throw new Error(`${what} không dùng được trên bản web`) }
 
   const host: Host = {
@@ -87,14 +104,13 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     who: () => cfg.user,
     emit(channel, payload) {
       const msg = `event: ${channel}\ndata: ${JSON.stringify(payload)}\n\n`
-      for (const res of listeners) res.write(msg)
+      for (const res of listeners.keys()) res.write(msg)
     },
     // the page uploads the file with the request; there is no dialog on the server
     pickFile: async () => upload.getStore()?.file ?? null,
     pickFolder: notOnWeb('Chọn thư mục') as Host['pickFolder'],
     async saveFile(name, data) {
       const now = Date.now()
-      for (const [k, v] of downloads) if (v.until < now) downloads.delete(k)
       const token = randomBytes(18).toString('base64url')
       downloads.set(token, { name, data: Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8'), until: now + DOWNLOAD_TTL })
       return `download/${token}/${encodeURIComponent(name)}`
@@ -105,6 +121,21 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
   }
   const core = createCore(host)
   await core.open(cfg.workspace, { remember: false })
+  // a download nobody fetched must not stay in memory
+  const sweep = setInterval(() => {
+    const now = Date.now()
+    for (const [k, v] of downloads) if (v.until < now) downloads.delete(k)
+  }, 60_000)
+  sweep.unref()
+
+  /**
+   * One server serves every open page, and the watcher does not report the app's own writes: tell the other pages
+   * (not the one that wrote) so they refresh and warn before overwriting.
+   */
+  const tellOthers = (from: string, path: string) => {
+    const msg = `event: sync:event\ndata: ${JSON.stringify({ kind: 'page-changed', path })}\n\n`
+    for (const [res, client] of listeners) if (!from || client !== from) res.write(msg)
+  }
 
   const keyOk = (req: IncomingMessage): boolean => {
     if (!cfg.key) return true
@@ -156,6 +187,8 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     try {
       const value = await upload.run({ ...(file ? { file } : {}) }, async () => fn(...args))
       send(res, 200, { value: value === undefined ? null : value })
+      const changed = changedPath(channel, args)
+      if (changed !== null) tellOthers(String(req.headers['x-notidian-client'] ?? ''), changed)
     } catch (e) {
       send(res, 500, { error: (e as Error).message || String(e) })
     } finally {
@@ -198,7 +231,7 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     if (path === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' })
       res.write(': ok\n\n')
-      listeners.add(res)
+      listeners.set(res, url.searchParams.get('client') ?? '')
       const ping = setInterval(() => res.write(': ping\n\n'), 25_000)
       req.on('close', () => { clearInterval(ping); listeners.delete(res) })
       return
@@ -213,8 +246,8 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     const dl = /^\/download\/([\w-]+)\//.exec(path)
     if (dl) {
       const hit = downloads.get(dl[1])
-      if (!hit || hit.until < Date.now()) return send(res, 404, { error: 'Liên kết tải đã hết hạn' })
       downloads.delete(dl[1])
+      if (!hit || hit.until < Date.now()) return send(res, 404, { error: 'Liên kết tải đã hết hạn' })
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream', 'Content-Length': String(hit.data.length), 'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff', 'Content-Disposition': contentDisposition('attachment', hit.name)
@@ -249,7 +282,8 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
       return typeof a === 'object' && a ? `http://${cfg.host}:${a.port}` : ''
     },
     async close() {
-      for (const r of listeners) r.end()
+      clearInterval(sweep)
+      for (const r of listeners.keys()) r.end()
       core.close()
       await new Promise<void>((ok) => server.close(() => ok()))
     }

@@ -7,6 +7,9 @@ export const isWeb = (): boolean => typeof window !== 'undefined' && !!(window a
 /** Relative to the page, so the app works under any prefix (HKB serves it at /notes/). */
 const at = (path: string): string => new URL(path, document.baseURI).toString()
 
+/** This page's id: the server tells every other open page about the changes it makes. */
+const CLIENT = Math.random().toString(36).slice(2) + Date.now().toString(36)
+
 function toBase64(bytes: Uint8Array): string {
   let s = ''
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
@@ -28,7 +31,7 @@ export async function call(channel: string, args: unknown[]): Promise<unknown> {
   const r = await fetch(at(`api/${channel}`), {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Notidian-Client': CLIENT },
     body: JSON.stringify({ args: args.map(encodeArg) })
   })
   return reply(r)
@@ -40,6 +43,7 @@ async function callWithFile(channel: string, args: unknown[], file: File): Promi
     credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/octet-stream',
+      'X-Notidian-Client': CLIENT,
       'X-Notidian-Args': encodeURIComponent(JSON.stringify(args)),
       'X-Notidian-File': encodeURIComponent(file.name)
     },
@@ -85,7 +89,7 @@ function events(): { on<T>(name: string, cb: Listener<T>): () => void } {
   const subs = new Map<string, Set<Listener<unknown>>>()
   return {
     on<T>(name: string, cb: Listener<T>) {
-      if (!source) source = new EventSource(at('events'), { withCredentials: true })
+      if (!source) source = new EventSource(at(`events?client=${CLIENT}`), { withCredentials: true })
       let set = subs.get(name)
       if (!set) {
         set = new Set()
