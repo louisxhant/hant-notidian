@@ -22,6 +22,7 @@ import { Onboarding, type Location } from './Onboarding'
 import { Logo } from './Logo'
 import { usePanel } from './panels'
 import { describeSync, type Notice } from './syncNotice'
+import { isWeb } from './webapi'
 import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
 interface PageNode { name: string; path: string; isDir: boolean; icon?: string; cloudOnly?: boolean; children?: PageNode[] }
@@ -58,6 +59,7 @@ type View = 'page' | 'db' | 'settings' | 'conflicts' | 'trash' | 'newdb' | 'onbo
 const pickOpts = (c: EditorOpts): EditorOpts => ({ markdownShortcuts: c.markdownShortcuts, autoClose: c.autoClose, linkPreview: c.linkPreview, spellcheck: c.spellcheck })
 
 export function App() {
+  const web = isWeb()
   const [root, setRoot] = useState<string | null>(null)
   const [recent, setRecent] = useState<string[]>([])
   const [places, setPlaces] = useState<Location[]>([])
@@ -333,14 +335,14 @@ export function App() {
       { label: tr('+ Trang mới trong thư mục'), onClick: () => void newPage(t.path) },
       { label: tr('+ Thư mục con'), onClick: () => void newFolder(t.path) },
       { label: tr('Đổi tên…'), onClick: () => void renameTarget(t), separator: true },
-      { label: tr('Mở trong Explorer'), onClick: () => void window.api.reveal(t.path) },
+      ...(web ? [] : [{ label: tr('Mở trong Explorer'), onClick: () => void window.api.reveal(t.path) }]),
       { label: tr('Chuyển vào thùng rác'), onClick: () => void trashTarget(t), danger: true, separator: true }
     ]
     if (t.kind === 'db') return [
       { label: tr('Mở'), onClick: () => void openDatabase(t.path) },
       { label: tr('Đổi tên…'), onClick: () => void renameTarget(t), separator: true },
       iconItem,
-      { label: tr('Mở thư mục'), onClick: () => void window.api.revealDatabase(t.path) },
+      ...(web ? [] : [{ label: tr('Mở thư mục'), onClick: () => void window.api.revealDatabase(t.path) }]),
       { label: tr('Chuyển vào thùng rác'), onClick: () => void trashTarget(t), danger: true, separator: true }
     ]
     return [
@@ -348,7 +350,7 @@ export function App() {
       { label: tr('Đổi tên…'), onClick: () => void renameTarget(t), separator: true },
       iconItem,
       { label: tr('Nhân bản'), onClick: () => void act(async () => { await flush(); const to = await window.api.duplicatePage(t.path); await refresh(); await open(to) }) },
-      { label: tr('Mở trong Explorer'), onClick: () => void window.api.reveal(t.path) },
+      ...(web ? [] : [{ label: tr('Mở trong Explorer'), onClick: () => void window.api.reveal(t.path) }]),
       { label: tr('Chuyển vào thùng rác'), onClick: () => void trashTarget(t), danger: true, separator: true }
     ]
   }
@@ -496,7 +498,7 @@ export function App() {
           </button>
           {switcher && (
             <div role="menu" className="menu" aria-label={tr('Chuyển workspace')}>
-              {places.map((r, i) => (
+              {!web && places.map((r, i) => (
                 <div key={r.path} className="wsrow">
                   <button role="menuitem" onClick={() => switchTo(r.path)} title={r.path}>
                     {r.path.toLowerCase() === root.toLowerCase() ? '✓ ' : ''}{r.path}
@@ -505,10 +507,10 @@ export function App() {
                   {r.path.toLowerCase() !== root.toLowerCase() && <button role="menuitem" aria-label={tr('Gỡ {path} khỏi danh sách (không xoá file)', { path: r.path })} title={tr('Gỡ khỏi danh sách (không xoá file)')} onClick={() => forget(r.path)}>✕</button>}
                 </div>
               ))}
-              <button role="menuitem" onClick={addWorkspace}>{tr('+ Thêm / mở workspace…')}</button>
+              {!web && <button role="menuitem" onClick={addWorkspace}>{tr('+ Thêm / mở workspace…')}</button>}
               <button role="menuitem" onClick={() => { setSwitcher(false); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>{tr('Lưu trữ & đồng bộ')}</button>
-              <button role="menuitem" onClick={() => { setSwitcher(false); void window.api.revealWorkspace() }}>{tr('Mở trong Explorer')}</button>
-              <button role="menuitem" onClick={() => forget(root).then(() => setSwitcher(false))}>{tr('Gỡ khỏi danh sách (không xoá file)')}</button>
+              {!web && <button role="menuitem" onClick={() => { setSwitcher(false); void window.api.revealWorkspace() }}>{tr('Mở trong Explorer')}</button>}
+              {!web && <button role="menuitem" onClick={() => forget(root).then(() => setSwitcher(false))}>{tr('Gỡ khỏi danh sách (không xoá file)')}</button>}
             </div>
           )}
         </div>
@@ -532,7 +534,7 @@ export function App() {
         <Tree nodes={tree} active={page?.path ?? null} onOpen={open} onMenu={showMenu} />
         <div className="side-gap" onContextMenu={(e) => showMenu(e, null)} />
         <div style={{ marginTop: 'auto' }} className="side-foot">
-          {inOneDrive !== null && (
+          {!web && inOneDrive !== null && (
             <div className="syncline" role="status">{inOneDrive ? tr('✓ Trong thư mục OneDrive') : tr('⚠ Không nằm trong OneDrive')}</div>
           )}
           <button onClick={() => go('trash')}>{tr('Thùng rác')}</button>
@@ -575,7 +577,7 @@ export function App() {
                   {tr('Bình luận ({open} mở · {done} xong)', { open: threads.filter((t) => !t.resolved).length, done: threads.filter((t) => t.resolved).length })}
                 </button>
                 <button onClick={() => setShowHistory(true)}>{tr('Lịch sử phiên bản')}</button>
-                <button onClick={() => window.api.reveal(page.path)}>{tr('Mở trong Explorer')}</button>
+                {!web && <button onClick={() => window.api.reveal(page.path)}>{tr('Mở trong Explorer')}</button>}
                 <button onClick={deletePage}>{tr('Xoá trang')}</button>
                 <button aria-pressed={fullWidth} title={tr('Toàn chiều rộng')} onClick={() => { setFullWidth(!fullWidth); localStorage.setItem('fullWidth', fullWidth ? '0' : '1') }}>{fullWidth ? '⇥⇤' : '⇤⇥'}</button>
                 <button aria-pressed={right.open} title={right.open ? tr('Ẩn panel bên phải') : tr('Hiện panel bên phải')} aria-label={right.open ? tr('Ẩn panel bên phải') : tr('Hiện panel bên phải')} onClick={() => right.setOpen(!right.open)}>{right.open ? '⇥' : '⇤'}</button>

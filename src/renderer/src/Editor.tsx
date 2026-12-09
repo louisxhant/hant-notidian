@@ -19,6 +19,7 @@ import { BlockMenu, selectBlock } from './BlockMenu'
 import { DEFAULT_KEYMAP, type Keymap } from '../../main/keymap'
 import { TableExtensions, MdHardBreak, alignColumn, tableAt } from './table'
 import { Syntax, TextColor, TEXT_COLORS, QuoteRule, FoldHeadingRule, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
+import { isWeb } from './webapi'
 
 interface Ctx { pickFile: (kind: 'image' | 'file') => void; pickPage: () => void; newDatabase: () => void }
 export const GROUPS = ['Cơ bản', 'Code & phương tiện', 'Nâng cao'] as const
@@ -66,7 +67,9 @@ export function filterCommands(q: string): Cmd[] {
 /** Where an image written in `pagePath` as `src` can be loaded from. */
 export function assetUrl(pagePath: string, src: string): string {
   const rel = resolveFromPage(pagePath, src)
-  return rel ? `notidian-asset://f/${rel.split('/').map(encodeURIComponent).join('/')}` : src
+  if (!rel) return src
+  const enc = rel.split('/').map(encodeURIComponent).join('/')
+  return isWeb() ? new URL(`files/${enc}`, document.baseURI).toString() : `notidian-asset://f/${enc}`
 }
 
 /**

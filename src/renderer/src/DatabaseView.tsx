@@ -10,6 +10,7 @@ import { Kanban, Calendar } from './DbViews'
 import { DatabaseSettings } from './DatabaseSettings'
 import { tr } from './i18n'
 import { PropertyMenu, AddPropertyMenu, propIcon } from './PropertyMenu'
+import { isWeb } from './webapi'
 
 const views = (): [DbView, string, string][] => [['table', tr('Bảng'), 'table'], ['kanban', 'Kanban', 'kanban'], ['calendar', tr('Lịch'), 'calendar']]
 type Menu = null | 'sort' | 'group' | 'cols' | 'new' | `filter:${string}`
@@ -256,7 +257,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
         </div>
         <label className="searchfield"><Icon name="search" /><input aria-label={tr('Tìm trong database')} placeholder={tr('Tìm…')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
         <button onClick={() => run(async () => { const r = await window.api.exportCsv(path); if (r) setMsg(tr('Đã xuất {n} dòng ra {file}', { n: r.rows, file: r.file })) })}><Icon name="download" /> {tr('Xuất CSV')}</button>
-        <button onClick={() => void window.api.revealDatabase(path)}><Icon name="folder" /> {tr('Mở thư mục')}</button>
+        {!isWeb() && <button onClick={() => void window.api.revealDatabase(path)}><Icon name="folder" /> {tr('Mở thư mục')}</button>}
         {current === 'table' && <button aria-pressed={wrap} className={wrap ? 'on' : ''} title={tr('Chữ dài xuống dòng trong ô, hoặc giữ một dòng')} onClick={toggleWrap}>↵ {tr('Xuống dòng')}</button>}
         <div className="menuwrap">
           <button className="primary" aria-expanded={menu === 'new'} onClick={() => pick('new')}><Icon name="plus" /> {tr('Mới')} <Icon name="chevron" size={12} /></button>

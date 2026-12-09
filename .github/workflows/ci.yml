@@ -27,6 +27,15 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run build:web
+      - run: npm run build:server
+      - name: Smoke-test the web server bundle
+        run: |
+          mkdir -p /tmp/ws && printf '# Thử\n' > /tmp/ws/Thu.md
+          NOTIDIAN_WORKSPACE=/tmp/ws NOTIDIAN_DATA=/tmp/nd NOTIDIAN_PORT=8799 node out/server/index.js &
+          for i in $(seq 20); do curl -fs http://127.0.0.1:8799/health && break; sleep 0.5; done
+          curl -fs -X POST -H 'Content-Type: application/json' -d '{"args":[]}' http://127.0.0.1:8799/api/pages:list | grep -q Thu.md
+          curl -fs http://127.0.0.1:8799/ | grep -q '<div id="root">'
 
   installer:
     # The NSIS installer can only be built on Windows (electron-builder needs wine elsewhere).
@@ -60,4 +69,43 @@ jobs:
           name: notidian-installer
           path: dist/Notidian-Setup-*.exe
           if-no-files-found: error
+          retention-days: 3
+
+  web:
+    # Gói bản web (server + trang) cho HKB deploy: mỗi lần merge vào main tạo một release
+    # `web-<sha7>` có `notidian-web-<sha7>.tar.gz` và tệp `.sha256`. HKB ghim URL và sha256.
+    if: github.event_name != 'pull_request'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web && npm run build:server
+      - name: Pack
+        id: pack
+        run: |
+          sha=${GITHUB_SHA::7}
+          name=notidian-web-$sha.tar.gz
+          tar -C out -czf "$name" server web
+          sha256sum "$name" > "$name.sha256"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=web-${{ steps.pack.outputs.sha }}
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "Notidian web ${{ steps.pack.outputs.sha }}" --notes "Bản web cho HKB (/notes). Commit $GITHUB_SHA." --latest=false
+          gh release upload "$tag" "${{ steps.pack.outputs.name }}" "${{ steps.pack.outputs.name }}.sha256" --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notidian-web
+          path: notidian-web-*.tar.gz*
           retention-days: 3
