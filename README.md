@@ -13,6 +13,23 @@ npm run build
 
 Tech stack (đề xuất cho issue #2): Electron + Vite + React + TypeScript, soạn thảo bằng TipTap (Markdown), lưu file `.md` + frontmatter YAML (gray-matter). Thiết kế: [docs/design](docs/design/README.md).
 
+## Bản web (server)
+
+Chạy cùng code của bản desktop trong một tiến trình Node, không cần Electron (#73). Web HKB mở bản này ở `kb.hantsolo.com/notes` (louisxhant/hant-copy#97).
+
+```
+npm run build:web && npm run build:server
+NOTIDIAN_WORKSPACE=/đường/dẫn/workspace npm run serve   # http://127.0.0.1:8744
+```
+
+- `src/main/core.ts` chứa mọi lệnh của `window.api`; bản desktop (`src/main/index.ts`) và server (`src/server/index.ts`) chỉ khác phần `Host`: hộp thoại, Explorer, nơi lưu dữ liệu cục bộ, gửi sự kiện.
+- Trang gọi `POST api/<channel>` với `{"args": [...]}` (byte gửi dạng `{"__bytes": "<base64>"}`); ảnh và tệp đính kèm đọc qua `files/<đường dẫn>` (chỉ ảnh, PDF, văn bản và tài liệu văn phòng, có CSP `sandbox`); sự kiện đồng bộ và tiến độ nhập qua SSE `events`. Mọi URL đều tương đối nên chạy được dưới tiền tố bất kỳ.
+- Thay hộp thoại: nhập CSV/Excel và Notion `.zip` thì trang tải tệp lên cùng lệnh; xuất CSV/HTML/Word/Markdown thì server trả liên kết tải một lần (`download/<token>/<tên>`, hết hạn sau 10 phút); xuất PDF thành tệp `.html` để in ra PDF từ trình duyệt.
+- Không có trên web: chuyển/tạo/di chuyển workspace (workspace cố định), mở trong Explorer, xuất/nhập thư mục, nhập Obsidian vault, khôi phục snapshot.
+- Server chỉ nghe `127.0.0.1` và không tự đăng nhập: phải đứng sau proxy có đăng nhập (HKB). `POST` chỉ nhận `application/json` hoặc `application/octet-stream` nên form từ trang khác không gửi được.
+- Biến môi trường: `NOTIDIAN_WORKSPACE` (bắt buộc), `NOTIDIAN_DATA` (chỉ mục tìm kiếm, snapshot; mặc định `~/.local/share/notidian`), `NOTIDIAN_WEB` (thư mục trang, mặc định `../web` cạnh server), `NOTIDIAN_HOST`, `NOTIDIAN_PORT` (8744), `NOTIDIAN_USER` (tên ghi trên bình luận), `NOTIDIAN_KEY` (nếu đặt, mọi request phải có header `X-Notidian-Key` bằng giá trị này), `NOTIDIAN_MAX_BODY_MB` (200).
+- Cần Node 24 (dùng `node:sqlite`). CI tạo release `web-<sha7>` mỗi lần merge vào `main`, gồm `notidian-web-<sha7>.tar.gz` (thư mục `server/` và `web/`) và tệp `.sha256`.
+
 ## Trạng thái
 
 Đã có: chọn và chuyển workspace, cây trang, soạn Markdown với tự lưu nguyên tử, slash menu `/`, thanh định dạng nổi, việc cần làm, ảnh/file đính kèm, liên kết `[[trang]]` và backlinks, mục lục, bình luận (`.workspace/comments/`), database dạng bảng (cột, sắp xếp, lọc), tìm kiếm Ctrl K (SQLite FTS5 ở `%LOCALAPPDATA%`), phát hiện và gộp xung đột OneDrive, thùng rác, lịch sử phiên bản (`.workspace/history/`), nhật ký hôm nay, kiểm tra đồng bộ (đường dẫn dài, tệp chỉ có trên đám mây), màn Cài đặt, CI, toggle / callout / công thức / gạch chân / thu gọn tiêu đề và danh sách, bình luận gắn vào đoạn văn bản và nhắc tên `@`, đổi phím tắt (`.workspace/keymap.json`), chế độ tối phủ mọi màu, thông báo đồng bộ OneDrive theo thời gian thực, job CI tạo bản cài đặt (cách ký số: [docs/signing.md](docs/signing.md)).

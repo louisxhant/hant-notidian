@@ -3,6 +3,7 @@ import type { WorkspaceConfig } from '../../main/config'
 import type { SyncStatus } from '../../main/syncstatus'
 import { tr, locale, LANGS, type Lang } from './i18n'
 import { ACTIONS, DEFAULT_KEYMAP, eventToKey, reservedReason, conflictOf, assignKey, displayKey, type Action, type Keymap } from '../../main/keymap'
+import { isWeb } from './webapi'
 
 export type ContentFont = 'sans' | 'serif' | 'mono'
 export type PageWidth = 'narrow' | 'normal' | 'wide' | 'full'
@@ -224,12 +225,12 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
           {sync && (
             <>
               <p><strong>{tr('Workspace:')}</strong> <code>{sync.root}</code></p>
-              <p>
+              {!isWeb() && <p>
                 {sync.oneDrive.inOneDrive
                   ? <>{tr('✓ Nằm trong OneDrive')} (<code>{sync.oneDrive.folder}</code>); {tr('OneDrive tự đồng bộ, app không gọi API của OneDrive.')}</>
                   : <>{tr('⚠ Thư mục này không nằm trong thư mục OneDrive nên sẽ không được đồng bộ lên đám mây.')}</>}
-              </p>
-              <p><button onClick={onMove}>{tr('Di chuyển workspace…')}</button></p>
+              </p>}
+              {!isWeb() && <p><button onClick={onMove}>{tr('Di chuyển workspace…')}</button></p>}
               <p><strong>{tr('Chỉ mục tìm kiếm:')}</strong> <code>{sync.indexDir}</code> ({tr('cục bộ, không đồng bộ')}).</p>
               <p>
                 <strong>{tr('Xung đột:')}</strong> {sync.conflicts === 0 ? tr('không có') : tr('{n} trang', { n: sync.conflicts })}{' '}
@@ -296,12 +297,14 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
 
       {tab === 'data' && (
         <section>
+          {!isWeb() && <>
           <p>{tr('Xuất sao chép toàn bộ trang và database ra một thư mục khác; nhập thư mục Markdown vào một thư mục con mới. Không bao giờ ghi đè file có sẵn.')}</p>
           <button onClick={() => run(async () => { const r = await window.api.exportData(); return r ? tr('Đã xuất {n} file vào {dest}', { n: r.files, dest: r.dest }) : null })}>{tr('Xuất workspace…')}</button>
           <button onClick={() => run(async () => { const r = await window.api.importData(); return r ? tr('Đã nhập {n} file vào thư mục “{folder}”', { n: r.files, folder: r.folder }) : null })}>{tr('Nhập thư mục Markdown…')}</button>
+          </>}
           <h3>{tr('Nhập từ ứng dụng khác')}</h3>
           <p>{tr('Mọi thứ nhập vào một thư mục con mới “Nhập-…”, không ghi đè và không sửa nguồn. Notion: bỏ mã trong tên file, sửa lại liên kết và ảnh, bảng CSV thành database. Obsidian: giữ [[liên kết]] và frontmatter, đổi ![[ảnh]] sang Markdown.')}</p>
-          {(['notion', 'obsidian'] as const).map((k) => (
+          {(isWeb() ? (['notion'] as const) : (['notion', 'obsidian'] as const)).map((k) => (
             <button key={k} disabled={!!prog && prog.done < prog.total} onClick={() => run(async () => {
               setProg(null)
               const r = await window.api.importFrom(k)
@@ -329,13 +332,13 @@ export function Settings({ initialTab, onMove, keymap, onKeymap, appearance, onA
           <h3>{tr('Snapshot hằng tuần')}</h3>
           <p>{tr('Mỗi tuần app tự nén workspace thành một file .zip lưu ngoài OneDrive (giữ 8 bản mới nhất, bỏ thùng rác). Khôi phục luôn ra thư mục mới cạnh workspace, không ghi đè bản đang dùng.')}</p>
           <button onClick={() => run(async () => { const r = await window.api.createSnapshot(); setSnaps(await window.api.listSnapshots()); return tr('Đã tạo {name}', { name: r.name }) })}>{tr('Tạo snapshot ngay')}</button>
-          <button onClick={() => void window.api.revealSnapshots()}>{tr('Mở thư mục snapshot')}</button>
+          {!isWeb() && <button onClick={() => void window.api.revealSnapshots()}>{tr('Mở thư mục snapshot')}</button>}
           {snaps.length === 0 ? <p>{tr('Chưa có snapshot nào.')}</p> : (
             <ul>
               {snaps.map((s) => (
                 <li key={s.name}>
                   <code>{s.name}</code> · {new Date(s.at).toLocaleString(locale())} · {(s.size / 1024).toFixed(0)} KB{' '}
-                  <button onClick={() => run(async () => tr('Đã khôi phục vào {path}', { path: await window.api.restoreSnapshot(s.name) }))}>{tr('Khôi phục…')}</button>
+                  {!isWeb() && <button onClick={() => run(async () => tr('Đã khôi phục vào {path}', { path: await window.api.restoreSnapshot(s.name) }))}>{tr('Khôi phục…')}</button>}
                 </li>
               ))}
             </ul>
