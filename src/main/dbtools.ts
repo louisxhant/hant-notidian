@@ -2,7 +2,7 @@ import { promises as fs } from 'fs'
 import { join } from 'path'
 import matter from 'gray-matter'
 import { safeJoin } from './workspace'
-import { readDatabase, createDatabase, addRows, isDatabase, initialValue, type Column, type ColumnType, type Database, type Schema } from './databases'
+import { parseMd, readDatabase, createDatabase, addRows, isDatabase, initialValue, type Column, type ColumnType, type Database, type Schema } from './databases'
 import { newColumnId } from './dbquery'
 import { AUTO_TYPES, asList, coerceLoose, isComputed, isEmail, isPhone, isReadOnly, isUrl, isList, normalizeFile, optionsOf, splitCsvList, titleMaps, valueText } from './proptypes'
 
@@ -142,8 +142,12 @@ export async function createDatabaseFromCsv(root: string, name: string, text: st
   return { path, rows: rows.length }
 }
 
-/** Add CSV rows to an existing database: columns are matched by name, unknown CSV columns are skipped. */
-export async function importCsvRows(root: string, rel: string, text: string): Promise<{ rows: number; skipped: string[] }> {
+/**
+ * Add CSV rows to an existing database: columns are matched by name, unknown CSV columns are skipped.
+ * `ambiguous` / `unmatched`: relation links left out ("Column: title") because several linked rows
+ * carry that title, or none does.
+ */
+export async function importCsvRows(root: string, rel: string, text: string): Promise<{ rows: number; skipped: string[]; ambiguous: string[]; unmatched: string[] }> {
   const db = await readDatabase(root, rel)
   const [head, ...body] = parseCsv(text)
   if (!head) throw new Error('Tệp CSV trống')
@@ -153,12 +157,20 @@ export async function importCsvRows(root: string, rel: string, text: string): Pr
   // two columns (or two headers) with one name cannot be told apart: refuse before writing anything
   const twice = head.find((h, i) => map[i] && (db.schema.columns.filter((c) => fold(c.name) === fold(h)).length > 1 || map.indexOf(map[i]) !== i))
   if (twice !== undefined) throw new Error(`Không nhập được: tên cột “${twice.trim()}” bị trùng. Đổi tên để mỗi cột một tên.`)
-  // relations: a cell names linked rows by title (as exported) or by file name
-  const linked = new Map<string, Map<string, string>>()
-  for (const c of db.schema.columns) {
-    if (c.type !== 'relation' || !c.relation) continue
-    const list = db.relations?.[c.relation.database] ?? []
-    linked.set(c.id, new Map([...list.map((x) => [fold(x.title), x.id] as const), ...list.map((x) => [fold(x.id), x.id] as const)]))
+  // relations: a cell names linked rows by title (as exported) or by file name. A title shared by several
+  // rows (also when only the case differs) cannot say which one is meant: that link is left out and reported.
+  const ambiguous = new Set<string>()
+  const unmatched = new Set<string>()
+  const linkOf = (c: Column, name: string): string | undefined => {
+    const rows = db.relations?.[c.relation?.database ?? ''] ?? []
+    for (const same of [(t: string) => t === name, (t: string) => fold(t) === fold(name)]) {
+      const hits = rows.filter((x) => same(x.title))
+      if (hits.length === 1) return hits[0].id
+      if (hits.length > 1) { ambiguous.add(`${c.name}: ${name}`); return undefined }
+    }
+    const byId = rows.find((x) => x.id === name) ?? rows.find((x) => fold(x.id) === fold(name))
+    if (!byId) unmatched.add(`${c.name}: ${name}`)
+    return byId?.id
   }
   const list: Record<string, unknown>[] = []
   for (const r of body) {
@@ -169,13 +181,13 @@ export async function importCsvRows(root: string, rel: string, text: string): Pr
       const t = raw.trim()
       if (c.type === 'checkbox') values[c.id] = /^true$/i.test(t)
       else if (c.type === 'text') values[c.id] = raw
-      else if (c.type === 'relation') values[c.id] = splitCsvList(t).map((x) => linked.get(c.id)?.get(fold(x))).filter(Boolean)
+      else if (c.type === 'relation') values[c.id] = splitCsvList(t).map((x) => linkOf(c, x)).filter(Boolean)
       else values[c.id] = coerceLoose(c, isList(c) ? splitCsvList(t) : t)
     })
     list.push(values)
   }
   await addRows(root, rel, list)
-  return { rows: list.length, skipped }
+  return { rows: list.length, skipped, ambiguous: [...ambiguous], unmatched: [...unmatched] }
 }
 
 /* ---------------------------------------------------------------- data check */
@@ -246,7 +258,7 @@ export async function saveRowTemplate(root: string, rel: string, name: string, f
   let body = ''
   if (fromRow) {
     if (!/^[A-Za-z0-9_-]+$/.test(fromRow)) throw new Error('Mã dòng không hợp lệ')
-    const p = matter(await fs.readFile(join(safeJoin(root, rel), `${fromRow}.md`), 'utf8'))
+    const p = parseMd(await fs.readFile(join(safeJoin(root, rel), `${fromRow}.md`), 'utf8'))
     data = p.data
     // a new row gets its own id, times and author
     for (const c of db.schema.columns) if (AUTO_TYPES.includes(c.type)) delete data[c.id]

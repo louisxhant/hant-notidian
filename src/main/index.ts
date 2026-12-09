@@ -229,7 +229,7 @@ app.whenReady().then(async () => {
     const text = /\.xlsx$/i.test(r.filePaths[0]) ? xlsxToCsv(bytes) : bytes.toString('utf8')
     if (rel) return { path: rel, ...(await importCsvRows(need(), rel, text)) }
     const made = await createDatabaseFromCsv(need(), name?.trim() || 'Nhập CSV', text)
-    return { path: made.path, rows: made.rows, skipped: [] as string[] }
+    return { path: made.path, rows: made.rows, skipped: [] as string[], ambiguous: [] as string[], unmatched: [] as string[] }
   })
   ipcMain.handle('db:updateCell', async (_e, rel: string, id: string, col: string, v: unknown) => updateCell(need(), rel, id, col, v, (await readConfig(need())).fileNaming))
   ipcMain.handle('db:pressButton', async (_e, rel: string, id: string, col: string) => pressButton(need(), rel, id, col, (await readConfig(need())).fileNaming))

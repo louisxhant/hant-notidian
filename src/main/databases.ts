@@ -6,9 +6,9 @@ import { safeJoin } from './workspace'
 import { moveToTrash } from './trash'
 import { cleanOptionColors } from './optionColors'
 import { keepCreatedTime } from './rowtimes'
-import { parseFormula, evaluateFormula, formatValue, FormulaError, type FValue, type FormulaNode } from './formula'
+import { parseFormula, evaluateFormula, formatValue, renameFormulaProps, FormulaError, type FValue, type FormulaNode } from './formula'
 import {
-  COLUMN_TYPES, STATUS_DEFAULT, STATUS_GROUPS, AGGREGATES, asList, coerceValue, formulaValue, aggregate, hasOptions, isComputed, isReadOnly, isList, optionsOf,
+  COLUMN_TYPES, STATUS_DEFAULT, STATUS_GROUPS, AGGREGATES, asList, coerceValue, formulaValue, aggregate, dependsOnRollup, propByName, rollupBlockedMessage, hasOptions, isComputed, isReadOnly, isList, optionsOf,
   type ColumnType, type StatusGroup, type Aggregate
 } from './proptypes'
 
@@ -56,6 +56,12 @@ export interface Database {
 
 const SCHEMA = 'schema.json'
 const exists = (p: string) => fs.access(p).then(() => true, () => false)
+/**
+ * Front matter of a file. gray-matter caches by text and hands back the same data object for equal
+ * texts (two rows with identical content), so changing it would leak into the other file: passing
+ * options skips that cache.
+ */
+export const parseMd = (text: string) => matter(text, {})
 
 /** OS user name, stored by created_by / last_edited_by. */
 export function currentUser(): string {
@@ -133,7 +139,7 @@ export async function readDatabase(root: string, rel: string, compute: 'full' | 
   const files = (await fs.readdir(dir)).filter((f) => f.endsWith('.md'))
   const rows: Row[] = []
   for (const f of files) {
-    const parsed = matter(await fs.readFile(join(dir, f), 'utf8'))
+    const parsed = parseMd(await fs.readFile(join(dir, f), 'utf8'))
     const values = Object.fromEntries(Object.entries(parsed.data).map(([k, v]) => {
       const t = types.get(k)
       return [k, v instanceof Date ? (t === 'created_time' || t === 'last_edited_time' ? v.toISOString() : v.toISOString().slice(0, 10)) : v]
@@ -181,7 +187,10 @@ async function computeDerived(root: string, db: Database, deep: boolean): Promis
       const relCol = cols.find((x) => x.id === c.rollup?.relation && x.type === 'relation')
       const t = await target(relCol?.relation?.database)
       const prop = t?.schema.columns.find((x) => x.id === c.rollup?.property)
+      // the linked database is read without its rollups: a value built on one would come out wrong
+      const blocked = !!t && !!prop && dependsOnRollup(t.schema.columns, prop)
       for (const r of db.rows) {
+        if (blocked) { r.values[c.id] = `⚠ ${rollupBlockedMessage(prop!.name)}`; continue }
         if (!relCol || !t || !prop) { r.values[c.id] = ''; continue }
         const related = asList(r.values[relCol.id]).map((id) => t.rows.find((x) => x.id === id)).filter((x): x is Row => !!x)
         const vals = related.map((x) => (prop.type === 'relation' ? asList(x.values[prop.id]) : x.values[prop.id]))
@@ -194,7 +203,7 @@ async function computeDerived(root: string, db: Database, deep: boolean): Promis
   const parsed = new Map<string, FormulaNode | Error>(formulas.map((c) => {
     try { return [c.id, parseFormula(c.formula ?? '')] as const } catch (e) { return [c.id, e as Error] as const }
   }))
-  const byName = (n: string) => cols.find((c) => c.name === n) ?? cols.find((c) => c.name.toLowerCase() === n.toLowerCase()) ?? cols.find((c) => c.id === n)
+  const byName = (n: string) => propByName(cols, n)
   const plain = (v: FValue): unknown => (v === null ? '' : v instanceof Date ? formatValue(v) : v)
   for (const r of db.rows) {
     const done = new Map<string, FValue>()
@@ -277,7 +286,7 @@ export function touchRow(cols: Column[], data: Record<string, unknown>, now = ne
 /** Read a row file, apply `patch`, refresh last-edited values and write it back (body kept). */
 async function writeRow(root: string, rel: string, id: string, schema: Schema, patch: Record<string, unknown>, touched = true): Promise<void> {
   const file = rowFile(root, rel, id)
-  const parsed = matter(await fs.readFile(file, 'utf8'))
+  const parsed = parseMd(await fs.readFile(file, 'utf8'))
   Object.assign(parsed.data, patch)
   for (const c of schema.columns) if (isComputed(c)) delete parsed.data[c.id]
   await keepCreatedTime(file, schema.columns, parsed.data)
@@ -323,7 +332,7 @@ async function addRowsNow(root: string, rel: string, list: Record<string, unknow
   if (tpl) {
     const name = tpl.replace(/\.md$/, '')
     if (!name || /[\\/]/.test(name) || name.startsWith('.')) throw new Error('Tên mẫu không hợp lệ')
-    const parsed = matter(await fs.readFile(join(safeJoin(root, rel), TEMPLATES, `${name}.md`), 'utf8'))
+    const parsed = parseMd(await fs.readFile(join(safeJoin(root, rel), TEMPLATES, `${name}.md`), 'utf8'))
     tplData = parsed.data
     body = parsed.content
   }
@@ -388,8 +397,14 @@ async function renameRelationRefs(root: string, rel: string, from: string, to: s
     const cols = schema?.columns.filter((c) => c.type === 'relation' && c.relation?.database === rel) ?? []
     if (!cols.length) continue
     const dir = safeJoin(root, d.path)
-    for (const f of (await fs.readdir(dir)).filter((x) => x.endsWith('.md'))) {
-      const parsed = matter(await fs.readFile(join(dir, f), 'utf8'))
+    const tplDir = join(dir, TEMPLATES)
+    // row files and saved row templates (a new row copies a template's links)
+    const files = [
+      ...(await fs.readdir(dir)).filter((x) => x.endsWith('.md')).map((x) => join(dir, x)),
+      ...(await fs.readdir(tplDir).catch(() => [] as string[])).filter((x) => x.endsWith('.md')).map((x) => join(tplDir, x))
+    ]
+    for (const file of files) {
+      const parsed = parseMd(await fs.readFile(file, 'utf8'))
       let changed = false
       for (const c of cols) {
         const list = asList(parsed.data[c.id])
@@ -398,8 +413,8 @@ async function renameRelationRefs(root: string, rel: string, from: string, to: s
         changed = true
       }
       if (!changed) continue
-      await keepCreatedTime(join(dir, f), schema!.columns, parsed.data)
-      await writeAtomic(join(dir, f), matter.stringify(parsed.content, parsed.data))
+      if (!file.startsWith(tplDir)) await keepCreatedTime(file, schema!.columns, parsed.data)
+      await writeAtomic(file, matter.stringify(parsed.content, parsed.data))
     }
   }
 }
@@ -431,7 +446,7 @@ export async function deleteRow(root: string, rel: string, id: string): Promise<
 }
 
 /** Clean the per-type settings of columns and check that they make sense; returns the columns to save. */
-async function normalizeColumns(root: string, columns: Column[]): Promise<Column[]> {
+async function normalizeColumns(root: string, columns: Column[], self?: string): Promise<Column[]> {
   const out = columns.map((c) => structuredClone(c))
   for (const c of out) {
     if (!c.name.trim()) throw new Error('Tên cột không được để trống')
@@ -469,7 +484,12 @@ async function normalizeColumns(root: string, columns: Column[]): Promise<Column
     } else delete c.relation
     if (c.type === 'rollup') {
       const r = c.rollup
-      if (!r || !out.some((x) => x.id === r.relation && x.type === 'relation') || !r.property) throw new Error(`Cột “${c.name}”: chọn cột liên kết và thuộc tính để tổng hợp`)
+      const relCol = out.find((x) => x.id === r?.relation && x.type === 'relation')
+      if (!r || !relCol || !r.property) throw new Error(`Cột “${c.name}”: chọn cột liên kết và thuộc tính để tổng hợp`)
+      // a self-relation reads the columns being saved; another database its schema on disk
+      const targetCols = relCol.relation?.database === self ? out : relCol.relation?.database && (await readSchema(root, relCol.relation.database).then((s) => s.columns, () => null))
+      const tp = targetCols && targetCols.find((x) => x.id === r.property)
+      if (targetCols && tp && dependsOnRollup(targetCols, tp)) throw new Error(`Cột “${c.name}”: ${rollupBlockedMessage(tp.name)}`)
       c.rollup = { relation: r.relation, property: r.property, aggregate: AGGREGATES.some(([a]) => a === r.aggregate) ? r.aggregate : 'show_original' }
     } else delete c.rollup
     if (c.type === 'button') {
@@ -507,7 +527,14 @@ export async function updateSchema(root: string, rel: string, columns: Column[])
   const db = await readDatabase(root, rel, 'raw')
   const next: Schema = { ...db.schema, columns }
   validateSchema(next)
-  next.columns = await normalizeColumns(root, columns)
+  // formulas name properties: a renamed column keeps the formulas that use it working
+  const renames = new Map<string, string>()
+  for (const c of columns) {
+    const old = db.schema.columns.find((o) => o.id === c.id)
+    if (old && old.name.trim() !== c.name.trim() && c.name.trim()) renames.set(old.name.trim(), c.name.trim())
+  }
+  const renamed = renames.size ? columns.map((c) => (c.type === 'formula' && c.formula ? { ...c, formula: renameFormulaProps(c.formula, renames) } : c)) : columns
+  next.columns = await normalizeColumns(root, renamed, db.path)
   await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify(next, null, 2) + '\n')
   if (next.columns.some((c) => c.type === 'id' && !db.schema.columns.some((o) => o.id === c.id && o.type === 'id'))) await withIdLock(root, rel, () => fillIds(root, rel, next))
   return next
@@ -544,7 +571,7 @@ export async function renameColumnKey(root: string, rel: string, oldId: string, 
   const tplDir = join(safeJoin(root, rel), TEMPLATES)
   const tplFiles = (await fs.readdir(tplDir).catch(() => [] as string[])).filter((f) => f.endsWith('.md'))
   const files = [...db.rows.map((r) => rowFile(root, rel, r.id)), ...tplFiles.map((f) => join(tplDir, f))]
-  const parsed = await Promise.all(files.map(async (file) => ({ file, ...matter(await fs.readFile(file, 'utf8')) })))
+  const parsed = await Promise.all(files.map(async (file) => ({ file, ...parseMd(await fs.readFile(file, 'utf8')) })))
   const affected = parsed.filter((p) => oldId in p.data)
   // a removed column leaves its values behind: renaming onto that key would drop one of the two
   const clash = affected.filter((p) => newId in p.data).length

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Column, ColumnType } from '../../main/databases'
 import { newColumnId } from '../../main/dbquery'
 import { OPTION_COLORS, COLOR_LABELS } from '../../main/optionColors'
-import { AGGREGATES, STATUS_DEFAULT, STATUS_GROUPS, hasOptions, isReadOnly, type Aggregate, type StatusGroup } from '../../main/proptypes'
+import { AGGREGATES, STATUS_DEFAULT, STATUS_GROUPS, dependsOnRollup, hasOptions, isReadOnly, type Aggregate, type StatusGroup } from '../../main/proptypes'
 import { FORMULA_FUNCTIONS } from '../../main/formula'
 import { tr } from './i18n'
 
@@ -147,7 +147,7 @@ export function ColumnEditor({ initial, onSave, onCancel, saveLabel }: {
           <label className="colcfg"><span>{tr('Thuộc tính')}</span>
             <select aria-label={tr('Thuộc tính tổng hợp của cột {n}', { n })} value={r.property} onChange={(e) => set(i, { rollup: { ...r, property: e.target.value } })}>
               <option value="">{tr('— chọn —')}</option>
-              {props.filter((x) => x.type !== 'button').map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              {props.filter((x) => x.type !== 'button' && !dependsOnRollup(props, x)).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
             </select>
           </label>
           <label className="colcfg"><span>{tr('Phép tính')}</span>

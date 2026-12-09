@@ -192,7 +192,13 @@ export function DatabaseView({ path, onDeleted, onOpenRow }: { path: string; onD
             <div className="popover" role="menu" aria-label={tr('Tạo dòng mới')}>
               <button role="menuitem" onClick={() => { setMenu(null); void addRow('') }}>{tr('Dòng trống')}</button>
               {templates.map((t) => <button key={t} role="menuitem" onClick={() => { setMenu(null); void addRow(t) }}>{t === db.schema.defaultTemplate ? tr('Từ mẫu “{name}” (mặc định)', { name: t }) : tr('Từ mẫu “{name}”', { name: t })}</button>)}
-              <button role="menuitem" onClick={() => { setMenu(null); void run(async () => { const r = await window.api.importCsv(path); if (r) setMsg(r.skipped.length ? tr('Đã nhập {n} dòng; bỏ qua cột không khớp: {cols}', { n: r.rows, cols: r.skipped.join(', ') }) : tr('Đã nhập {n} dòng', { n: r.rows })) }) }}>{tr('Nhập từ CSV…')}</button>
+              <button role="menuitem" onClick={() => { setMenu(null); void run(async () => { const r = await window.api.importCsv(path)
+                if (!r) return
+                setMsg([
+                  r.skipped.length ? tr('Đã nhập {n} dòng; bỏ qua cột không khớp: {cols}', { n: r.rows, cols: r.skipped.join(', ') }) : tr('Đã nhập {n} dòng', { n: r.rows }),
+                  ...(r.ambiguous.length ? [tr('bỏ qua liên kết vì nhiều dòng trùng tên: {list}', { list: r.ambiguous.join('; ') })] : []),
+                  ...(r.unmatched.length ? [tr('bỏ qua liên kết không tìm thấy: {list}', { list: r.unmatched.join('; ') })] : [])
+                ].join(' · ')) }) }}>{tr('Nhập từ CSV…')}</button>
             </div>
           )}
         </div>

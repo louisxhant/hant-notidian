@@ -3,7 +3,7 @@
  * Pure functions: used by the main process (files) and by the renderer (cells, filters).
  */
 import type { Column } from './databases'
-import { formatValue, toDate, type FValue } from './formula'
+import { formatValue, formulaRefs, toDate, type FValue } from './formula'
 
 export type ColumnType =
   | 'text' | 'number' | 'checkbox' | 'select' | 'date'
@@ -215,6 +215,26 @@ export function formulaValue(c: Column, v: unknown, titles?: Record<string, stri
   if (typeof v === 'number' || typeof v === 'boolean') return v
   return String(v)
 }
+
+/** A column of `columns` by the name prop() uses (exact, then without case, then its id). */
+export const propByName = (columns: Column[], n: string): Column | undefined =>
+  columns.find((c) => c.name === n) ?? columns.find((c) => c.name.toLowerCase() === n.toLowerCase()) ?? columns.find((c) => c.id === n)
+
+/**
+ * A rollup reads its linked database without that database's own rollups (two databases may link each
+ * other), so it cannot use a rollup, nor a formula that reads one directly or through other formulas.
+ */
+export function dependsOnRollup(columns: Column[], col: Column, seen = new Set<string>()): boolean {
+  if (col.type === 'rollup') return true
+  if (col.type !== 'formula' || seen.has(col.id)) return false
+  seen.add(col.id)
+  let refs: { names: string[]; dynamic: boolean }
+  try { refs = formulaRefs(col.formula ?? '') } catch { return false }
+  if (refs.dynamic) return columns.some((c) => c.type === 'rollup')
+  return refs.names.some((n) => { const c = propByName(columns, n); return !!c && dependsOnRollup(columns, c, seen) })
+}
+
+export const rollupBlockedMessage = (name: string) => `không tổng hợp được “${name}” vì thuộc tính này dựa vào một cột tổng hợp`
 
 /** Combine the values a rollup gathered from the related rows. */
 export function aggregate(how: Aggregate, values: unknown[], rowCount: number): unknown {
