@@ -1,6 +1,10 @@
 import { promises as fs } from 'fs'
 import { join, relative, resolve, isAbsolute } from 'path'
+import { userInfo } from 'os'
 import matter from 'gray-matter'
+import { keepCreatedTime } from './rowtimes'
+
+const osUser = () => { try { return userInfo().username } catch { return '' } }
 
 export interface PageNode {
   name: string
@@ -73,9 +77,20 @@ export async function writePage(root: string, rel: string, data: Record<string, 
   const target = safeJoin(root, rel)
   await fs.mkdir(join(target, '..'), { recursive: true })
   // a database row: its properties are edited through the database, so a body save keeps what is on disk
-  if (await fs.access(join(target, '..', 'schema.json')).then(() => true, () => false)) {
+  const schemaFile = join(target, '..', 'schema.json')
+  if (await fs.access(schemaFile).then(() => true, () => false)) {
     const onDisk = await fs.readFile(target, 'utf8').then((t) => matter(t).data, () => null)
     if (onDisk) data = onDisk
+    // editing the row's page is an edit of the row: "last edited" properties follow
+    const cols = await fs.readFile(schemaFile, 'utf8').then((t) => (JSON.parse(t) as { columns?: { id: string; type: string }[] }).columns ?? [], () => [])
+    if (onDisk) {
+      data = { ...data }
+      await keepCreatedTime(target, cols, data)
+    }
+    for (const c of cols) {
+      if (c.type === 'last_edited_time') data = { ...data, [c.id]: new Date().toISOString() }
+      if (c.type === 'last_edited_by') data = { ...data, [c.id]: osUser() }
+    }
   }
   // the page id (comments hang on it) is not shown in the editor, so a save that omits it must not drop it
   if (data['id'] === undefined) {
