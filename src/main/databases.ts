@@ -6,6 +6,7 @@ import { safeJoin } from './workspace'
 import { moveToTrash } from './trash'
 import { cleanOptionColors } from './optionColors'
 import { keepCreatedTime } from './rowtimes'
+import { cloudScan } from './cloudfiles'
 import { parseFormula, evaluateFormula, formatValue, renameFormulaProps, FormulaError, type FValue, type FormulaNode } from './formula'
 import {
   COLUMN_TYPES, STATUS_DEFAULT, STATUS_GROUPS, AGGREGATES, asList, coerceValue, formulaValue, aggregate, dependsOnRollup, propByName, rollupBlockedMessage, hasOptions, isComputed, isReadOnly, isList, optionsOf,
@@ -46,6 +47,8 @@ export interface Schema {
 export interface Row {
   id: string // file name without .md
   values: Record<string, unknown>
+  /** The file is only in the cloud (OneDrive Files On-Demand): its values are not read until the row is opened. */
+  cloudOnly?: boolean
 }
 
 export interface Database {
@@ -140,8 +143,12 @@ export async function readDatabase(root: string, rel: string, compute: 'full' | 
   const timeCols = schema.columns.filter((c) => c.type === 'created_time' || c.type === 'last_edited_time')
   const files = (await fs.readdir(dir)).filter((f) => f.endsWith('.md'))
   const rows: Row[] = []
+  const cloud = cloudScan(dir, false)
   for (const f of files) {
-    const parsed = parseMd(await fs.readFile(join(dir, f), 'utf8'))
+    // a cloud-only row is listed by its file name; reading it would make OneDrive download it
+    // (its times still come from the file's stat, which downloads nothing)
+    const cloudOnly = await cloud.isCloudOnly(join(dir, f))
+    const parsed = cloudOnly ? { data: {} as Record<string, unknown> } : parseMd(await fs.readFile(join(dir, f), 'utf8'))
     const values = Object.fromEntries(Object.entries(parsed.data).map(([k, v]) => {
       const t = types.get(k)
       return [k, v instanceof Date ? (t === 'created_time' || t === 'last_edited_time' ? v.toISOString() : v.toISOString().slice(0, 10)) : v]
@@ -156,7 +163,7 @@ export async function readDatabase(root: string, rel: string, compute: 'full' | 
         values[c.id] = new Date(ms).toISOString()
       }
     }
-    rows.push({ id: f.replace(/\.md$/, ''), values })
+    rows.push(cloudOnly ? { id: f.replace(/\.md$/, ''), values, cloudOnly } : { id: f.replace(/\.md$/, ''), values })
   }
   rows.sort((a, b) => a.id.localeCompare(b.id))
   const db: Database = { path: relative(root, dir).split('\\').join('/'), schema, rows }
@@ -192,6 +199,7 @@ async function computeDerived(root: string, db: Database, deep: boolean): Promis
       // the linked database is read without its rollups: a value built on one would come out wrong
       const blocked = !!t && !!prop && dependsOnRollup(t.schema.columns, prop)
       for (const r of db.rows) {
+        if (r.cloudOnly) continue // not read yet: nothing to sum up
         if (blocked) { r.values[c.id] = `⚠ ${rollupBlockedMessage(prop!.name)}`; continue }
         if (!relCol || !t || !prop) { r.values[c.id] = ''; continue }
         const related = asList(r.values[relCol.id]).map((id) => t.rows.find((x) => x.id === id)).filter((x): x is Row => !!x)
@@ -208,6 +216,7 @@ async function computeDerived(root: string, db: Database, deep: boolean): Promis
   const byName = (n: string) => propByName(cols, n)
   const plain = (v: FValue): unknown => (v === null ? '' : v instanceof Date ? formatValue(v) : v)
   for (const r of db.rows) {
+    if (r.cloudOnly) continue
     const done = new Map<string, FValue>()
     const busy = new Set<string>()
     const get = (c: Column): FValue => {
@@ -405,7 +414,10 @@ async function renameRelationRefs(root: string, rel: string, from: string, to: s
       ...(await fs.readdir(dir)).filter((x) => x.endsWith('.md')).map((x) => join(dir, x)),
       ...(await fs.readdir(tplDir).catch(() => [] as string[])).filter((x) => x.endsWith('.md')).map((x) => join(tplDir, x))
     ]
+    // cloud-only files are not downloaded for this: their links keep the old row id (a known limitation)
+    const cloud = cloudScan(dir)
     for (const file of files) {
+      if (await cloud.isCloudOnly(file)) continue
       const parsed = parseMd(await fs.readFile(file, 'utf8'))
       let changed = false
       for (const c of cols) {
@@ -520,7 +532,8 @@ async function fillIds(root: string, rel: string, schema: Schema): Promise<void>
   const isNum = (v: unknown) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))
   for (const c of schema.columns.filter((x) => x.type === 'id')) {
     let n = db.rows.reduce((m, r) => (isNum(r.values[c.id]) ? Math.max(m, Number(r.values[c.id])) : m), 0)
-    for (const r of db.rows) if (!isNum(r.values[c.id])) await writeRow(root, rel, r.id, schema, { [c.id]: ++n }, false)
+    // cloud-only rows are left alone (numbering them would download every one); they get no number
+    for (const r of db.rows) if (!r.cloudOnly && !isNum(r.values[c.id])) await writeRow(root, rel, r.id, schema, { [c.id]: ++n }, false)
   }
 }
 

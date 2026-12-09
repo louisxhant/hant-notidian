@@ -1,6 +1,7 @@
 import { promises as fs } from 'fs'
 import { join, basename } from 'path'
 import { makeZip, readZip, collectFiles, extractTo } from './zip'
+import { cloudScan } from './cloudfiles'
 
 /** Weekly .zip copies of the workspace kept outside OneDrive. */
 export const KEEP = 8
@@ -30,7 +31,9 @@ export const skipInSnapshot = (rel: string): boolean => rel === '.workspace/tras
 
 export async function createSnapshot(root: string, dir: string, now = new Date()): Promise<Snapshot> {
   await fs.mkdir(dir, { recursive: true })
-  const files = await collectFiles(root, skipInSnapshot)
+  // the weekly snapshot runs on its own: cloud-only files stay in the cloud and out of the zip
+  const cloud = cloudScan(root)
+  const files = await collectFiles(root, skipInSnapshot, '', (f) => cloud.isCloudOnly(f))
   const zip = makeZip(files, now)
   const file = join(dir, `snapshot-${stamp(now)}.zip`)
   const tmp = `${file}.tmp`

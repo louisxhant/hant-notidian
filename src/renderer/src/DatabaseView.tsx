@@ -88,9 +88,15 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   }
 
   // grouped by a multi-select a row shows once per option, so the group is part of its key
+  // a cloud-only row (OneDrive Files On-Demand) is not read until opened: its file name and a marker, no cells to edit
+  const cloudCells = (r: Database['rows'][number]) => (
+    <td colSpan={Math.max(visible.length, 1)} className="cloudrow">
+      <span title={tr('Tệp chỉ có trên đám mây: mở dòng để tải tệp này về')}>☁ {r.id}</span> <span className="cloudhint">{tr('Chỉ trên đám mây – mở để tải')}</span>
+    </td>
+  )
   const body = (list: typeof rows, group = '') => list.map((r) => (
     <tr key={`${group}/${r.id}`}>
-      {visible.map((c) => <td key={c.id} className={`t-${c.type}`}>{cell(c, r)}</td>)}
+      {r.cloudOnly ? cloudCells(r) : visible.map((c) => <td key={c.id} className={`t-${c.type}`}>{cell(c, r)}</td>)}
       <td className="rowbtns">{onOpenRow && <button onClick={() => void openRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>↗ {tr('Mở')}</button>}<button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button></td>
     </tr>
   ))

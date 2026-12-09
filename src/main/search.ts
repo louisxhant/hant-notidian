@@ -2,6 +2,7 @@ import { promises as fs } from 'fs'
 import { join } from 'path'
 import { DatabaseSync } from 'node:sqlite'
 import matter from 'gray-matter'
+import { cloudScan } from './cloudfiles'
 
 export interface SearchHit {
   path: string
@@ -52,14 +53,18 @@ export class SearchIndex {
           removed++
         }
       }
+      const cloud = cloudScan(root)
       for (const [path, mtime] of found) {
         if (known.get(path) === mtime) continue
-        const raw = await fs.readFile(join(root, path), 'utf8')
-        const { title, body } = extract(path, raw)
+        // a cloud-only page is indexed by its name only; reading it would make OneDrive download it.
+        // Downloading does not change mtime, so it is stored as CLOUD_MTIME and looked at again next time.
+        const cloudOnly = await cloud.isCloudOnly(join(root, path))
+        if (cloudOnly && known.get(path) === CLOUD_MTIME) continue
+        const { title, body } = cloudOnly ? { title: fileTitle(path), body: '' } : extract(path, await fs.readFile(join(root, path), 'utf8'))
         del.run(path)
         ins.run(path, title, body, foldD(`${title}
 ${body}`))
-        upF.run(path, mtime)
+        upF.run(path, cloudOnly ? CLOUD_MTIME : mtime)
         indexed++
       }
       this.db.exec('COMMIT')
@@ -94,11 +99,15 @@ export function toMatch(query: string): string {
   return words.map((w) => `"${w}"*`).join(' ')
 }
 
+/** mtime stored for a page indexed by name only because it was cloud-only. */
+export const CLOUD_MTIME = -1
+const fileTitle = (path: string) => path.split('/').pop()!.replace(/\.md$/, '')
+
 export function extract(path: string, raw: string): { title: string; body: string } {
   const parsed = matter(raw)
   const fm = parsed.data as Record<string, unknown>
   const heading = /^#\s+(.+)$/m.exec(parsed.content)?.[1]
-  const fallback = path.split('/').pop()!.replace(/\.md$/, '')
+  const fallback = fileTitle(path)
   const title = (typeof fm.title === 'string' && fm.title) || heading || fallback
   const props = Object.values(fm).filter((v) => typeof v === 'string' || typeof v === 'number').join(' ')
   return { title, body: `${props}\n${parsed.content}` }

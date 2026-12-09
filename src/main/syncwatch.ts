@@ -2,6 +2,7 @@ import { watch as fsWatch, promises as fs, type FSWatcher } from 'fs'
 import { createHash } from 'crypto'
 import { join } from 'path'
 import { syncStatus, type SyncStatus } from './syncstatus'
+import { cloudScan } from './cloudfiles'
 
 /** Something worth telling the user about, noticed while the app is open. */
 export type SyncEvent =
@@ -51,8 +52,11 @@ export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
   const status = o.status ?? syncStatus
   const debounce = o.debounceMs ?? 1500
   const own = new Map<string, Promise<string>>() // what each page held after the app's last write
-  const digest = (rel: string): Promise<string> =>
-    fs.readFile(join(root, rel)).then((b) => createHash('sha1').update(b).digest('hex'), () => 'missing')
+  // a cloud-only file (e.g. inside a renamed folder) is not read just to fingerprint it
+  const digest = async (rel: string): Promise<string> =>
+    (await cloudScan(root).isCloudOnly(join(root, rel)).catch(() => false))
+      ? 'cloud-only'
+      : fs.readFile(join(root, rel)).then((b) => createHash('sha1').update(b).digest('hex'), () => 'missing')
   const pages = new Map<string, ReturnType<typeof setTimeout>>()
   let prev: SyncStatus | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -89,6 +93,9 @@ export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
       clearTimeout(pages.get(rel))
       pages.set(rel, setTimeout(async () => {
         pages.delete(rel)
+        // OneDrive freeing up space (or a cloud-only file changing in the cloud) is not a change to read:
+        // looking at its content would download it again
+        if (await cloudScan(root).isCloudOnly(join(root, rel)).catch(() => false)) return
         const mine = own.get(rel)
         if (mine && (await mine) === (await digest(rel))) return
         if (stopped) return

@@ -33,21 +33,23 @@ export async function saveAttachment(root: string, pageRel: string, name: string
   return { path, href: relFromPage(pageRel, path), image: isImage(file), name: file }
 }
 
-function flatten(nodes: PageNode[], out: string[] = []): string[] {
-  for (const n of nodes) n.isDir ? flatten(n.children ?? [], out) : out.push(n.path)
+function flatten(nodes: PageNode[], out: PageNode[] = []): PageNode[] {
+  for (const n of nodes) n.isDir ? flatten(n.children ?? [], out) : out.push(n)
   return out
 }
 
-export const allPages = async (root: string) => flatten(await listPages(root))
+export const allPages = async (root: string) => flatten(await listPages(root)).map((n) => n.path)
 
 export interface Backlink { path: string; title: string }
 
-/** Pages that link to `pageRel` through [[wiki]] or relative Markdown links. */
+/** Pages that link to `pageRel` through [[wiki]] or relative Markdown links. Cloud-only pages are not downloaded to look. */
 export async function backlinks(root: string, pageRel: string): Promise<Backlink[]> {
-  const pages = await allPages(root)
+  const nodes = flatten(await listPages(root))
+  const pages = nodes.map((n) => n.path)
+  const cloud = new Set(nodes.filter((n) => n.cloudOnly).map((n) => n.path))
   const out: Backlink[] = []
   for (const p of pages) {
-    if (p === pageRel) continue
+    if (p === pageRel || cloud.has(p)) continue
     const text = await fs.readFile(join(root, p), 'utf8')
     const hit = extractLinks(text).some((l) => (l.kind === 'wiki' ? findPage(l.target, pages, p) : resolveFromPage(p, l.target)) === pageRel)
     if (hit) out.push({ path: p, title: p.replace(/\.md$/, '') })

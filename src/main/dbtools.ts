@@ -201,6 +201,7 @@ export interface Issue { row: string; column: string; problem: string }
 export function validateRows(db: Pick<Database, 'schema' | 'rows' | 'relations'>): Issue[] {
   const out: Issue[] = []
   for (const r of db.rows) {
+    if (r.cloudOnly) continue // not downloaded, so not read: nothing to check
     for (const c of db.schema.columns) {
       if (isComputed(c)) continue // worked out on read, never in the file
       const v = r.values[c.id]

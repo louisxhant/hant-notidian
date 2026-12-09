@@ -3,6 +3,7 @@ import { join, relative, resolve, isAbsolute } from 'path'
 import { userInfo } from 'os'
 import matter from 'gray-matter'
 import { keepCreatedTime } from './rowtimes'
+import { cloudScan, forgetCloudListings, type CloudScan } from './cloudfiles'
 
 const osUser = () => { try { return userInfo().username } catch { return '' } }
 
@@ -11,6 +12,7 @@ export interface PageNode {
   path: string // relative to workspace root, '/' separated
   isDir: boolean
   icon?: string // frontmatter `icon` of a page
+  cloudOnly?: boolean // only in the cloud (OneDrive Files On-Demand): not read until opened
   children?: PageNode[]
 }
 
@@ -36,8 +38,10 @@ export function safeJoin(root: string, rel: string): string {
  * Name and icon of a page for the sidebar. Pages named by id (page-xxxx.md) show the title stored in
  * their frontmatter; any page may carry an `icon`.
  */
-async function pageMeta(root: string, rel: string, stem: string): Promise<{ name: string; icon?: string }> {
+async function pageMeta(root: string, rel: string, stem: string, cloud: CloudScan): Promise<{ name: string; icon?: string; cloudOnly?: boolean }> {
   try {
+    // a cloud-only page shows its file name: reading its frontmatter would download it
+    if (await cloud.isCloudOnly(join(root, rel))) return { name: stem, cloudOnly: true }
     const raw = await fs.readFile(join(root, rel), 'utf8')
     if (!raw.startsWith('---')) return { name: stem }
     const data = matter(raw).data
@@ -48,7 +52,7 @@ async function pageMeta(root: string, rel: string, stem: string): Promise<{ name
   } catch { return { name: stem } }
 }
 
-export async function listPages(root: string, dir = ''): Promise<PageNode[]> {
+export async function listPages(root: string, dir = '', cloud: CloudScan = cloudScan(join(root, dir))): Promise<PageNode[]> {
   const entries = await fs.readdir(join(root, dir), { withFileTypes: true })
   const nodes: PageNode[] = []
   for (const e of entries) {
@@ -58,16 +62,18 @@ export async function listPages(root: string, dir = ''): Promise<PageNode[]> {
       // a folder holding schema.json is a database, shown separately from pages
       const isDb = await fs.access(join(root, rel, 'schema.json')).then(() => true, () => false)
       if (isDb) continue
-      nodes.push({ name: e.name, path: rel, isDir: true, children: await listPages(root, rel) })
+      nodes.push({ name: e.name, path: rel, isDir: true, children: await listPages(root, rel, cloud) })
     } else if (e.name.endsWith('.md')) {
-      nodes.push({ ...(await pageMeta(root, rel, e.name.replace(/\.md$/, ''))), path: rel, isDir: false })
+      nodes.push({ ...(await pageMeta(root, rel, e.name.replace(/\.md$/, ''), cloud)), path: rel, isDir: false })
     }
   }
   return nodes.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, 'vi'))
 }
 
+/** Opening a page reads it, which downloads it when it was cloud-only (only this one file). */
 export async function readPage(root: string, rel: string): Promise<PageContent> {
   const raw = await fs.readFile(safeJoin(root, rel), 'utf8')
+  forgetCloudListings()
   const parsed = matter(raw)
   return { path: rel, data: parsed.data, body: parsed.content }
 }
@@ -129,5 +135,7 @@ export async function createPage(root: string, rel: string, opts: NewPageOpts = 
 }
 
 export async function readRaw(root: string, rel: string): Promise<string> {
-  return fs.readFile(safeJoin(root, rel), 'utf8')
+  const raw = await fs.readFile(safeJoin(root, rel), 'utf8')
+  forgetCloudListings()
+  return raw
 }
