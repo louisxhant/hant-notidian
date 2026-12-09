@@ -12,6 +12,7 @@ import { extname, join, resolve, sep } from 'path'
 import { createCore, type Core, type Host } from '../main/core'
 import { safeJoin } from '../main/workspace'
 import { isImage } from '../main/attachments'
+import { createMirror, httpApi, MIRROR, type Mirror } from './hkb'
 
 export interface ServerConfig {
   workspace: string
@@ -23,6 +24,8 @@ export interface ServerConfig {
   user: string
   /** When set, every request must carry it in `X-Notidian-Key` (the proxy adds it). */
   key?: string
+  /** HKB mirror (pages and tasks of HKB under `HKB/`); off when unset. */
+  hkb?: { url: string; host?: string; key: string; pollMs: number }
   /** Largest request body (uploads: CSV, Notion zip, attachments). */
   maxBody: number
 }
@@ -38,6 +41,9 @@ export function serverConfig(env: Record<string, string | undefined> = process.e
     port: Number(env['NOTIDIAN_PORT'] || 8744),
     user: env['NOTIDIAN_USER'] || userInfo().username,
     ...(env['NOTIDIAN_KEY'] ? { key: env['NOTIDIAN_KEY'] } : {}),
+    ...(env['NOTIDIAN_HKB_URL'] && (env['NOTIDIAN_HKB_KEY'] || env['NOTIDIAN_KEY'])
+      ? { hkb: { url: env['NOTIDIAN_HKB_URL'], ...(env['NOTIDIAN_HKB_HOST'] ? { host: env['NOTIDIAN_HKB_HOST'] } : {}), key: (env['NOTIDIAN_HKB_KEY'] || env['NOTIDIAN_KEY'])!, pollMs: Number(env['NOTIDIAN_HKB_POLL_S'] || 15) * 1000 } }
+      : {}),
     maxBody: Number(env['NOTIDIAN_MAX_BODY_MB'] || 200) * 1024 * 1024
   }
 }
@@ -81,6 +87,7 @@ const contentDisposition = (kind: 'inline' | 'attachment', name: string) =>
 export interface WebServer {
   server: Server
   core: Core
+  mirror: Mirror | null
   /** Address the server listens on, once started. */
   url(): string
   close(): Promise<void>
@@ -127,6 +134,19 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     for (const [k, v] of downloads) if (v.until < now) downloads.delete(k)
   }, 60_000)
   sweep.unref()
+
+  let mirror: Mirror | null = null
+  let soon: NodeJS.Timeout | null = null
+  if (cfg.hkb) {
+    mirror = createMirror(cfg.workspace, join(cfg.dataDir, 'hkb-state.json'), httpApi(cfg.hkb))
+    mirror.start(cfg.hkb.pollMs)
+  }
+  /** An edit of an HKB page or task goes to HKB within a second, not at the next round. */
+  const pushSoon = (path: string) => {
+    if (!mirror || !(path === '' || path === MIRROR || path.startsWith(`${MIRROR}/`))) return
+    if (soon) clearTimeout(soon)
+    soon = setTimeout(() => { soon = null; void mirror!.sync().catch(() => undefined) }, 1000)
+  }
 
   /**
    * One server serves every open page, and the watcher does not report the app's own writes: tell the other pages
@@ -188,7 +208,7 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
       const value = await upload.run({ ...(file ? { file } : {}) }, async () => fn(...args))
       send(res, 200, { value: value === undefined ? null : value })
       const changed = changedPath(channel, args)
-      if (changed !== null) tellOthers(String(req.headers['x-notidian-client'] ?? ''), changed)
+      if (changed !== null) { tellOthers(String(req.headers['x-notidian-client'] ?? ''), changed); pushSoon(changed) }
     } catch (e) {
       send(res, 500, { error: (e as Error).message || String(e) })
     } finally {
@@ -277,12 +297,15 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
   return {
     server,
     core,
+    mirror,
     url() {
       const a = server.address()
       return typeof a === 'object' && a ? `http://${cfg.host}:${a.port}` : ''
     },
     async close() {
       clearInterval(sweep)
+      mirror?.stop()
+      if (soon) clearTimeout(soon)
       for (const r of listeners.keys()) r.end()
       core.close()
       await new Promise<void>((ok) => server.close(() => ok()))

@@ -1,0 +1,406 @@
+/**
+ * HKB mirror (louisxhant/hant-copy#97): HKB documents become pages under `HKB/` and HKB tasks the database
+ * `HKB/Tasks`, so every Notidian feature (search, links, views) works on them. What the owner edits there is sent
+ * back to HKB through its internal API, which records revisions as for any HKB write; HKB stays the source of truth.
+ *
+ * - A document edited on both sides: HKB's text stays in the page and the Notidian edit is kept next to it as
+ *   `<name>-NOTIDIAN.md`, which the conflict panel shows. `knowledge/journal.md` is read-only (HKB writes it with
+ *   log_session): an edit there is kept the same way.
+ * - A task row: only the properties changed in Notidian are sent, so HKB's other changes stay. When the page body
+ *   was changed on both sides, HKB's body stays and the Notidian body is kept in `HKB/Xung đột/`.
+ * - Deleting or renaming an HKB page or row in Notidian does not delete anything in HKB: the next round writes it back.
+ */
+import { createHash } from 'crypto'
+import { promises as fs } from 'fs'
+import { request as httpRequest } from 'http'
+import { request as httpsRequest } from 'https'
+import { dirname, join } from 'path'
+import matter from 'gray-matter'
+import { safeJoin } from '../main/workspace'
+
+export const MIRROR = 'HKB'
+export const TASKS = `${MIRROR}/Tasks`
+const CONFLICTS = `${MIRROR}/Xung đột`
+const COPY = /-NOTIDIAN\.md$/
+const DOC_PATH = /^(?:[A-Za-z0-9][A-Za-z0-9_-]*\/){0,3}[A-Za-z0-9][A-Za-z0-9._-]*\.md$/
+
+export interface HkbConfig {
+  url: string // e.g. http://127.0.0.1:8743
+  host?: string // Host header HKB expects (kb.hantsolo.com)
+  key: string
+}
+
+export interface Index {
+  docs: { path: string; version: string }[]
+  tasks: { id: number; version: number }[]
+  types: { slug: string; label: string }[]
+  statuses: string[]
+  priorities: string[]
+  readonly: string[]
+}
+export interface HkbTask {
+  id: number; key: string; title: string; type: string; status: string; priority: string; project: string
+  due: string | null; next_action: string; summary: string; source_url: string; categories: string[]; body: string
+  version: number
+}
+export interface HkbApi {
+  index(): Promise<Index>
+  fetch(docs: string[], tasks: number[]): Promise<{ docs: { path: string; body: string; version: string }[]; tasks: HkbTask[] }>
+  saveDoc(path: string, body: string, expected: string | null): Promise<{ version?: string; conflict?: boolean }>
+  saveTask(id: number | null, changes: Record<string, unknown>, expected: number | null): Promise<{ task?: HkbTask; conflict?: boolean; version?: number }>
+}
+
+/** Thrown for an answer HKB refused (bad path, read-only document…), as opposed to a network error. */
+export class Refused extends Error {
+  constructor(public status: number, message: string) { super(message) }
+}
+
+export function httpApi(cfg: HkbConfig): HkbApi {
+  const call = (method: 'GET' | 'POST', path: string, body?: unknown): Promise<any> => new Promise((ok, fail) => {
+    const url = new URL(path, cfg.url)
+    const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body))
+    const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
+      method,
+      headers: {
+        'X-Notidian-Key': cfg.key,
+        ...(cfg.host ? { Host: cfg.host } : {}),
+        ...(data ? { 'Content-Type': 'application/json', 'Content-Length': String(data.length) } : {})
+      },
+      timeout: 30_000
+    }, (res) => {
+      const parts: Buffer[] = []
+      res.on('data', (c: Buffer) => parts.push(c))
+      res.on('end', () => {
+        let json: any = {}
+        try { json = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}') } catch { /* not JSON */ }
+        if ((res.statusCode ?? 500) >= 400) fail(new Refused(res.statusCode ?? 500, json.error || `HKB trả ${res.statusCode}`))
+        else ok(json)
+      })
+    })
+    req.on('timeout', () => req.destroy(new Error('HKB không trả lời')))
+    req.on('error', fail)
+    req.end(data)
+  })
+  return {
+    index: () => call('GET', '/internal/notes/index'),
+    fetch: (docs, tasks) => call('POST', '/internal/notes/fetch', { docs, tasks }),
+    saveDoc: (path, body, expected) => call('POST', '/internal/notes/doc', { path, body, expected_version: expected }),
+    saveTask: (id, changes, expected) => call('POST', '/internal/notes/task', { id, changes, expected_version: expected })
+  }
+}
+
+/** Task fields shown as columns (HKB field → column). `hkb_id` ties a row file to its task. */
+const FIELDS = ['title', 'status', 'type', 'priority', 'project', 'due', 'next_action', 'categories', 'summary', 'source_url', 'key'] as const
+type Field = (typeof FIELDS)[number]
+const READONLY: Field[] = ['key']
+
+export function tasksSchema(ix: Index, categories: string[]): Record<string, unknown> {
+  return {
+    name: 'Tasks',
+    icon: '✅',
+    description: 'Bảng tasks của HKB (chỉ đọc khoá; sửa ở đây được ghi về HKB). Task nhạy cảm không hiện.',
+    defaultView: 'table',
+    columns: [
+      { id: 'title', name: 'Tên', type: 'text' },
+      { id: 'status', name: 'Trạng thái', type: 'select', options: ix.statuses },
+      { id: 'type', name: 'Loại', type: 'select', options: ix.types.map((t) => t.slug) },
+      { id: 'priority', name: 'Ưu tiên', type: 'select', options: ix.priorities },
+      { id: 'project', name: 'Dự án', type: 'text' },
+      { id: 'due', name: 'Hạn', type: 'date' },
+      { id: 'next_action', name: 'Việc tiếp', type: 'text' },
+      { id: 'categories', name: 'Category', type: 'multi_select', options: categories },
+      { id: 'summary', name: 'Tóm tắt', type: 'text', hidden: true },
+      { id: 'source_url', name: 'Nguồn', type: 'url', hidden: true },
+      { id: 'key', name: 'Khoá', type: 'text', hidden: true },
+      { id: 'hkb_id', name: 'HKB #', type: 'number' }
+    ]
+  }
+}
+
+const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+
+/** A frontmatter value as HKB stores it (gray-matter reads `2026-12-09` as a Date). */
+function plain(v: unknown): unknown {
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v.toISOString().replace(/T00:00:00\.000Z$/, '').replace(/\.000Z$/, 'Z')
+  if (Array.isArray(v)) return v.map((x) => String(plain(x)))
+  return v === undefined ? null : v
+}
+export function rowValues(task: HkbTask): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const f of FIELDS) out[f] = f === 'due' ? (task.due || null) : task[f]
+  out['hkb_id'] = task.id
+  return out
+}
+const same = (a: unknown, b: unknown) => JSON.stringify(plain(a) ?? null) === JSON.stringify(plain(b) ?? null)
+
+/** What the owner changed in a row, against the values last written from HKB. */
+export function rowChanges(local: Record<string, unknown>, base: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const f of FIELDS) {
+    if (READONLY.includes(f) || same(local[f], base[f])) continue
+    let v = plain(local[f])
+    if (f === 'categories') v = Array.isArray(v) ? v : v ? String(v).split(',').map((s) => s.trim()).filter(Boolean) : []
+    else if (f === 'due') v = v ? String(v) : ''
+    else v = v === null ? '' : String(v)
+    out[f] = v
+  }
+  return out
+}
+
+interface DocState { version: string; hash: string }
+interface TaskState { version: number; hash: string; file: string; values: Record<string, unknown>; body: string }
+interface State { docs: Record<string, DocState>; tasks: Record<string, TaskState> }
+
+/** Text of a page without frontmatter (Notidian may add an icon). */
+const bodyOf = (text: string) => (text.startsWith('---') ? matter(text).content : text)
+const rowText = (values: Record<string, unknown>, body: string) => matter.stringify(body, values)
+
+async function readText(abs: string): Promise<string | null> {
+  return fs.readFile(abs, 'utf8').catch(() => null)
+}
+async function writeAtomic(abs: string, text: string): Promise<void> {
+  await fs.mkdir(dirname(abs), { recursive: true })
+  const tmp = `${abs}.${process.pid}.${Date.now()}.tmp`
+  await fs.writeFile(tmp, text, 'utf8')
+  await fs.rename(tmp, abs)
+}
+async function walk(root: string, dir: string, out: string[]): Promise<void> {
+  const entries = await fs.readdir(join(root, dir), { withFileTypes: true }).catch(() => [])
+  for (const e of entries) {
+    if (e.name.startsWith('.') || e.name.startsWith('_')) continue
+    const rel = `${dir}/${e.name}`
+    if (e.isDirectory()) await walk(root, rel, out)
+    else if (e.isFile() && e.name.endsWith('.md')) out.push(rel)
+  }
+}
+const stamp = () => new Date().toISOString().replace(/[-:]/g, '').slice(0, 13)
+
+export interface Mirror {
+  /** One round: pull HKB changes, push Notidian edits. */
+  sync(): Promise<{ pulled: number; pushed: number; conflicts: number }>
+  start(pollMs: number): void
+  stop(): void
+}
+
+export function createMirror(root: string, stateFile: string, api: HkbApi, opts: { onChange?: (path: string) => void; log?: (msg: string) => void } = {}): Mirror {
+  const log = opts.log ?? ((m: string) => console.log(`[hkb] ${m}`))
+  const changed = (p: string) => opts.onChange?.(p)
+  let timer: NodeJS.Timeout | null = null
+  let running: Promise<{ pulled: number; pushed: number; conflicts: number }> | null = null
+  const loadState = async (): Promise<State> => {
+    const t = await readText(stateFile)
+    try { return t ? (JSON.parse(t) as State) : { docs: {}, tasks: {} } } catch { return { docs: {}, tasks: {} } }
+  }
+  const saveState = (s: State) => writeAtomic(stateFile, JSON.stringify(s))
+  const abs = (rel: string) => safeJoin(root, rel)
+
+  async function syncDocs(ix: Index, state: State, n: { pulled: number; pushed: number; conflicts: number }) {
+    const remote = new Map(ix.docs.map((d) => [d.path, d.version]))
+    const pull: string[] = []
+    const keepCopy = async (path: string, text: string) => {
+      const rel = `${MIRROR}/${path}`.replace(/\.md$/, '-NOTIDIAN.md')
+      await writeAtomic(abs(rel), text)
+      changed(rel)
+      n.conflicts++
+    }
+    for (const [path, version] of remote) {
+      const rel = `${MIRROR}/${path}`
+      const st = state.docs[path]
+      const text = await readText(abs(rel))
+      if (!st || text === null) { pull.push(path); continue }
+      if (sha(text) === st.hash) { if (st.version !== version) pull.push(path); continue }
+      // edited in Notidian
+      const body = bodyOf(text)
+      try {
+        if (ix.readonly.includes(path)) throw new Refused(403, 'chỉ đọc')
+        const r = await api.saveDoc(path, body, st.version)
+        if (r.conflict) { await keepCopy(path, text); pull.push(path); continue }
+        state.docs[path] = { version: r.version!, hash: sha(text) }
+        n.pushed++
+      } catch (e) {
+        if (!(e instanceof Refused)) throw e
+        log(`không ghi được ${path}: ${e.message}`)
+        await keepCopy(path, text)
+        pull.push(path)
+      }
+    }
+    // pages added in Notidian under HKB/ become new documents
+    const files: string[] = []
+    await walk(root, MIRROR, files)
+    for (const rel of files) {
+      if (rel.startsWith(`${TASKS}/`) || rel.startsWith(`${CONFLICTS}/`) || COPY.test(rel)) continue
+      const path = rel.slice(MIRROR.length + 1)
+      if (remote.has(path) || !DOC_PATH.test(path)) continue
+      const text = (await readText(abs(rel))) ?? ''
+      if (state.docs[path] && state.docs[path].hash === sha(text)) continue // refused before and not edited since
+      try {
+        const r = await api.saveDoc(path, bodyOf(text), null)
+        if (r.version) { state.docs[path] = { version: r.version, hash: sha(text) }; n.pushed++ }
+      } catch (e) {
+        if (!(e instanceof Refused)) throw e
+        log(`không tạo được ${path}: ${e.message}`)
+        state.docs[path] = { version: '', hash: sha(text) } // do not retry every round; an edit retries
+      }
+    }
+    // documents gone from HKB: drop the page unless it was edited here
+    for (const path of Object.keys(state.docs)) {
+      if (remote.has(path)) continue
+      const rel = `${MIRROR}/${path}`
+      const text = await readText(abs(rel))
+      if (text !== null && sha(text) === state.docs[path].hash && state.docs[path].version) { await fs.rm(abs(rel), { force: true }); changed(rel) }
+      if (text === null || state.docs[path].version) delete state.docs[path]
+    }
+    if (pull.length) {
+      const got = await api.fetch(pull, [])
+      for (const d of got.docs) {
+        const rel = `${MIRROR}/${d.path}`
+        await writeAtomic(abs(rel), d.body)
+        state.docs[d.path] = { version: d.version, hash: sha(d.body) }
+        changed(rel)
+        n.pulled++
+      }
+    }
+  }
+
+  async function syncTasks(ix: Index, state: State, n: { pulled: number; pushed: number; conflicts: number }) {
+    const remote = new Map(ix.tasks.map((t) => [String(t.id), t.version]))
+    const schemaFile = abs(`${TASKS}/schema.json`)
+    // local rows by task id (from frontmatter, so a renamed row file still maps)
+    const rows = new Map<string, { file: string; text: string; data: Record<string, unknown>; body: string }>()
+    const fresh: { file: string; text: string; data: Record<string, unknown>; body: string }[] = []
+    const names = await fs.readdir(abs(TASKS)).catch(() => [] as string[])
+    for (const name of names) {
+      if (!name.endsWith('.md') || name.startsWith('.') || name.startsWith('_')) continue
+      const file = `${TASKS}/${name}`
+      const text = (await readText(abs(file))) ?? ''
+      const parsed = matter(text)
+      const id = parsed.data['hkb_id']
+      const row = { file, text, data: parsed.data as Record<string, unknown>, body: parsed.content }
+      if (id === undefined || id === null || id === '') fresh.push(row)
+      else rows.set(String(id), row)
+    }
+    const pull = new Set<string>()
+    const write = async (t: HkbTask, file: string) => {
+      const values = rowValues(t)
+      const text = rowText(values, t.body)
+      await writeAtomic(abs(file), text)
+      state.tasks[String(t.id)] = { version: t.version, hash: sha(text), file, values, body: t.body }
+      changed(file)
+    }
+    for (const [id, version] of remote) {
+      const st = state.tasks[id]
+      const row = rows.get(id)
+      if (!st || !row) { pull.add(id); continue }
+      if (sha(row.text) === st.hash) { if (st.version !== version) pull.add(id); continue }
+      // edited in Notidian
+      const changes = rowChanges(row.data, st.values)
+      const bodyEdited = row.body !== st.body && row.body.trim() !== st.body.trim()
+      if (bodyEdited) changes['body'] = row.body
+      if (!Object.keys(changes).length) { st.hash = sha(row.text); st.file = row.file; continue }
+      try {
+        let r = await api.saveTask(Number(id), changes, bodyEdited ? st.version : null)
+        if (r.conflict) {
+          const now = (await api.fetch([], [Number(id)])).tasks[0]
+          if (now && now.body === st.body) r = await api.saveTask(Number(id), changes, now.version)
+          else {
+            const rel = `${CONFLICTS}/task-${id}-${stamp()}.md`
+            await writeAtomic(abs(rel), `# Task ${id}: nội dung sửa trên Notidian (HKB đã đổi cùng lúc)\n\n${row.body}`)
+            changed(rel)
+            n.conflicts++
+            delete changes['body']
+            r = Object.keys(changes).length ? await api.saveTask(Number(id), changes, null) : { task: now }
+          }
+        }
+        if (r.task) await write(r.task, row.file)
+        n.pushed++
+      } catch (e) {
+        if (!(e instanceof Refused)) throw e
+        log(`không ghi được task ${id}: ${e.message}`)
+        pull.add(id) // HKB refused (bad value…): show HKB's values again
+      }
+    }
+    for (const row of fresh) {
+      const changes = rowChanges(row.data, {})
+      if (!changes['title'] && !row.body.trim()) continue // an empty row just added: wait for a title
+      if (row.body.trim()) changes['body'] = row.body
+      try {
+        const r = await api.saveTask(null, changes, null)
+        if (r.task) { await write(r.task, row.file); n.pushed++ }
+      } catch (e) {
+        if (!(e instanceof Refused)) throw e
+        log(`không tạo được task từ ${row.file}: ${e.message}`)
+      }
+    }
+    // tasks gone from HKB (or now sensitive): drop the row unless it was edited here
+    for (const id of Object.keys(state.tasks)) {
+      if (remote.has(id)) continue
+      const row = rows.get(id)
+      if (row && sha(row.text) === state.tasks[id].hash) { await fs.rm(abs(row.file), { force: true }); changed(row.file) }
+      delete state.tasks[id]
+    }
+    if (pull.size) {
+      const ids = [...pull].map(Number)
+      for (let i = 0; i < ids.length; i += 500) {
+        const got = await api.fetch([], ids.slice(i, i + 500))
+        for (const t of got.tasks) {
+          await write(t, rows.get(String(t.id))?.file ?? state.tasks[String(t.id)]?.file ?? `${TASKS}/task-${t.id}.md`)
+          n.pulled++
+        }
+      }
+    }
+    // the schema: our columns with HKB's current option lists; other settings the owner chose stay
+    const categories = new Set<string>()
+    for (const st of Object.values(state.tasks)) for (const c of (st.values['categories'] as string[] | undefined) ?? []) categories.add(c)
+    const wanted = tasksSchema(ix, [...categories].sort()) as { columns: { id: string }[] }
+    const current = await readText(schemaFile).then((t) => (t ? JSON.parse(t) as Record<string, unknown> : null)).catch(() => null)
+    if (!current) {
+      await writeAtomic(schemaFile, JSON.stringify(wanted, null, 2))
+    } else {
+      const cols = (current['columns'] as { id: string; options?: string[] }[] | undefined) ?? []
+      let dirty = false
+      for (const w of wanted.columns as { id: string; options?: string[] }[]) {
+        const c = cols.find((x) => x.id === w.id)
+        if (!c) { cols.push(w); dirty = true } else if (w.options) {
+          const merged = [...new Set([...w.options, ...(c.options ?? [])])]
+          if (JSON.stringify(c.options) !== JSON.stringify(merged)) { c.options = merged; dirty = true }
+        }
+      }
+      if (dirty) await writeAtomic(schemaFile, JSON.stringify({ ...current, columns: cols }, null, 2))
+    }
+  }
+
+  async function round() {
+    const n = { pulled: 0, pushed: 0, conflicts: 0 }
+    const ix = await api.index()
+    const state = await loadState()
+    try {
+      await syncDocs(ix, state, n)
+      await syncTasks(ix, state, n)
+    } finally {
+      await saveState(state)
+    }
+    if (n.pulled || n.pushed || n.conflicts) log(`lấy ${n.pulled}, ghi ${n.pushed}, xung đột ${n.conflicts}`)
+    return n
+  }
+
+  return {
+    sync() {
+      // one round at a time; a call while one runs waits for it
+      if (!running) running = round().finally(() => { running = null })
+      return running
+    },
+    start(pollMs) {
+      const tick = () => {
+        this.sync().catch((e) => log(`lỗi đồng bộ: ${(e as Error).message}`)).finally(() => {
+          if (timer !== null) timer = setTimeout(tick, pollMs)
+        })
+      }
+      timer = setTimeout(tick, 0)
+    },
+    stop() {
+      if (timer) clearTimeout(timer)
+      timer = null
+    }
+  }
+}
+
