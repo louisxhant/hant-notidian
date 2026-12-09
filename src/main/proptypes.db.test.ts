@@ -72,6 +72,50 @@ describe('new property types in a database', () => {
     expect(Number.isNaN(Date.parse(String((await readDatabase(root, p)).rows[0].values.ct)))).toBe(false)
   })
 
+  it('writes the fallback creation time into the row before the file is replaced', async () => {
+    const p = await createDatabase(root, { name: 'Cũ2', columns: [{ id: 'title', name: 'Tên', type: 'text' }] })
+    const r = await addRow(root, p)
+    await updateSchema(root, p, [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'ct', name: 'Tạo', type: 'created_time' }])
+    const before = String((await readDatabase(root, p)).rows[0].values.ct)
+    await new Promise((ok) => setTimeout(ok, 20))
+    await updateCell(root, p, r.id, 'title', 'Sửa')
+    const file = join(root, p, `${r.id}.md`)
+    expect(readFileSync(file, 'utf8')).toMatch(/ct:/)
+    expect((await readDatabase(root, p)).rows[0].values.ct).toBe(before)
+    // a page-body save too
+    const q = await createDatabase(root, { name: 'Cũ3', columns: [{ id: 'title', name: 'Tên', type: 'text' }] })
+    const s = await addRow(root, q)
+    await updateSchema(root, q, [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'ct', name: 'Tạo', type: 'created_time' }])
+    const was = String((await readDatabase(root, q)).rows[0].values.ct)
+    await writePage(root, `${q}/${s.id}.md`, {}, 'Thân\n')
+    expect(readFileSync(join(root, q, `${s.id}.md`), 'utf8')).toMatch(/ct:/)
+    expect((await readDatabase(root, q)).rows[0].values.ct).toBe(was)
+  })
+
+  it('never hands out one id twice to overlapping row additions', async () => {
+    const p = await createDatabase(root, { name: 'Song song', columns: [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'no', name: 'Mã', type: 'id' }] })
+    await Promise.all(Array.from({ length: 6 }, () => addRow(root, p)))
+    const ids = (await readDatabase(root, p)).rows.map((r) => r.values.no as number).sort((a, b) => a - b)
+    expect(ids).toEqual([1, 2, 3, 4, 5, 6])
+  })
+
+  it('renaming a key updates a rollup over a relation to the same database', async () => {
+    const p = await createDatabase(root, { name: 'Tự liên kết', columns: [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'pts', name: 'Điểm', type: 'number' }] })
+    await updateSchema(root, p, [
+      { id: 'title', name: 'Tên', type: 'text' }, { id: 'pts', name: 'Điểm', type: 'number' },
+      { id: 'parent', name: 'Cha', type: 'relation', relation: { database: p } },
+      { id: 'sum', name: 'Tổng', type: 'rollup', rollup: { relation: 'parent', property: 'pts', aggregate: 'sum' } }
+    ])
+    const a = await addRow(root, p)
+    const b = await addRow(root, p)
+    await updateCell(root, p, a.id, 'pts', 7)
+    await updateCell(root, p, b.id, 'parent', [a.id])
+    await renameColumnKey(root, p, 'pts', 'diem')
+    const db = await readDatabase(root, p)
+    expect(db.schema.columns.find((c) => c.id === 'sum')?.rollup?.property).toBe('diem')
+    expect(db.rows.find((r) => r.id === b.id)?.values.sum).toBe(7)
+  })
+
   it('computes formulas on read and never writes them', async () => {
     const cols: Column[] = [
       { id: 'title', name: 'Tên', type: 'text' },
@@ -139,6 +183,28 @@ describe('new property types in a database', () => {
     const imported = (await readDatabase(root, tp)).rows.find((x) => x.values.title === 'Mới')!
     expect(imported.values.proj).toEqual([a.id, renamed])
     expect(validateRows(await readDatabase(root, tp))).toEqual([])
+  })
+
+  it('CSV keeps relation titles with commas and numbers in full through export and import', async () => {
+    const pp = await createDatabase(root, { name: 'Đích', columns: projects })
+    const a = await addRow(root, pp)
+    const b = await addRow(root, pp)
+    await updateCell(root, pp, a.id, 'title', 'Hello, world')
+    await updateCell(root, pp, b.id, 'title', 'Beta')
+    const cols: Column[] = [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'n', name: 'Số', type: 'number' }, { id: 'rel', name: 'LK', type: 'relation', relation: { database: pp } }]
+    const tp = await createDatabase(root, { name: 'Nguồn', columns: cols })
+    const t = await addRow(root, tp)
+    await updateCell(root, tp, t.id, 'n', 123456789012345)
+    await updateCell(root, tp, t.id, 'rel', [a.id, b.id])
+    const csv = toCsv(await readDatabase(root, tp))
+    expect(csv).toContain('123456789012345')
+    await importCsvRows(root, tp, csv.replace(/^﻿/, ''))
+    const rows = (await readDatabase(root, tp)).rows
+    expect(rows).toHaveLength(2)
+    for (const r of rows) {
+      expect(r.values.n).toBe(123456789012345)
+      expect(r.values.rel).toEqual([a.id, b.id])
+    }
   })
 
   it('refuses a relation without a database and a rollup without a relation column', async () => {

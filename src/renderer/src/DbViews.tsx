@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { localToday } from '../../main/dbquery'
 import type { Column, Row } from '../../main/databases'
 import { groupRows } from '../../main/dbquery'
-import { optionsOf, valueText } from '../../main/proptypes'
+import { optionsOf, valueText, type RelationTitles } from '../../main/proptypes'
 import { tr } from './i18n'
 
 const titleOf = (cols: Column[], r: Row) => String(r.values[cols.find((c) => c.type === 'text')?.id ?? ''] ?? '') || tr('(không tên)')
@@ -11,7 +11,7 @@ const titleOf = (cols: Column[], r: Row) => String(r.values[cols.find((c) => c.t
 export function Kanban({ columns, rows, by, onMove, onAdd, onOpen, titles }: {
   onOpen?: (id: string) => void
   /** Row id -> title, for relation values on the cards. */
-  titles?: Record<string, string>
+  titles?: RelationTitles
   columns: Column[]
   rows: Row[]
   by: Column

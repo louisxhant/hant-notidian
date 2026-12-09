@@ -5,8 +5,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { Column, Database } from '../../main/databases'
-import { valueText } from '../../main/proptypes'
-import { allTitles } from './PropValue'
+import { valueText, titleMaps, type RelationTitles } from '../../main/proptypes'
 import { resolveFromPage } from '../../main/linkpaths'
 import { tr } from './i18n'
 
@@ -14,7 +13,7 @@ const MAX_ROWS = 8
 const MAX_COLS = 6
 
 /** How a cell value reads in the compact table (with its column: lists, ids, times, relation titles…). */
-export function cellText(v: unknown, col?: Column, titles?: Record<string, string>): string {
+export function cellText(v: unknown, col?: Column, titles?: RelationTitles): string {
   if (v === true) return '✓'
   if (v === false || v === undefined || v === null) return ''
   if (col) return valueText(col, v, { titles })
@@ -43,7 +42,7 @@ export function InlineDb({ path, onOpen }: { path: string; onOpen: (path: string
   if (db.schema.display !== 'inline') return null
   const cols = db.schema.columns.filter((c) => c.type !== 'button').slice(0, MAX_COLS)
   const shown = db.rows.slice(0, MAX_ROWS)
-  const titles = allTitles(db)
+  const titles = titleMaps(db.relations)
   return (
     <div className="inline-db" contentEditable={false}>
       <div className="inline-db-bar">

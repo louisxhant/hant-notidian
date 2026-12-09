@@ -1,5 +1,5 @@
 import type { Column, Row } from './databases'
-import { asList, isList, optionsOf, valueText } from './proptypes'
+import { asList, isList, optionsOf, valueText, type RelationTitles } from './proptypes'
 
 export type SortDir = 'asc' | 'desc'
 export interface Sort { column: string; dir: SortDir }
@@ -98,8 +98,8 @@ export function isActive(f: Filter): boolean {
   return !!(f.values?.length || f.groups?.length || (f.text ?? '') !== '')
 }
 
-/** `titles` (row id -> title) lets a relation be filtered by the titles it shows. */
-export function filterRows(rows: Row[], columns: Column[], filters: Filter[], today = localToday(), titles?: Record<string, string>): Row[] {
+/** `titles` (database -> row id -> title) lets a relation be filtered by the titles it shows. */
+export function filterRows(rows: Row[], columns: Column[], filters: Filter[], today = localToday(), titles?: RelationTitles): Row[] {
   const active = filters.filter((f) => isActive(f) && columns.some((c) => c.id === f.column))
   if (!active.length) return rows
   return rows.filter((r) =>
@@ -135,7 +135,7 @@ export function dateGroupCounts(rows: Row[], col: Column, today = localToday()):
 }
 
 /** Free-text search over every cell (accents and case ignored). */
-export function searchRows(rows: Row[], columns: Column[], q: string, titles?: Record<string, string>): Row[] {
+export function searchRows(rows: Row[], columns: Column[], q: string, titles?: RelationTitles): Row[] {
   const f = fold(q.trim())
   if (!f) return rows
   return rows.filter((r) => columns.some((c) => fold(valueText(c, r.values[c.id], { titles })).includes(f)))

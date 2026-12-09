@@ -145,19 +145,50 @@ export function formatDateTime(v: unknown): string {
 
 export const formatId = (c: Column, v: unknown): string => (v === undefined || v === null || v === '' ? '' : c.idPrefix ? `${c.idPrefix}-${v}` : String(v))
 
+/** Titles of linked rows: database folder -> row id -> title (row ids are unique only within one database). */
+export type RelationTitles = Record<string, Record<string, string>>
+
+export function titleMaps(relations: Record<string, { id: string; title: string }[]> | undefined): RelationTitles {
+  return Object.fromEntries(Object.entries(relations ?? {}).map(([db, list]) => [db, Object.fromEntries(list.map((x) => [x.id, x.title]))]))
+}
+
+/**
+ * A list in one CSV cell: items joined by ", " with "\" escaping commas and backslashes inside an item,
+ * so a title like "Hello, world" stays one item. splitCsvList reads it back; plain "a, b" still reads as two.
+ */
+export const joinCsvList = (items: string[]): string => items.map((x) => x.replace(/\\/g, '\\\\').replace(/,/g, '\\,')).join(', ')
+
+export function splitCsvList(text: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (ch === '\\' && (text[i + 1] === ',' || text[i + 1] === '\\')) { cur += text[++i]; continue }
+    if (ch === ',') { out.push(cur); cur = ''; continue }
+    cur += ch
+  }
+  out.push(cur)
+  return [...new Set(out.map((x) => x.trim()).filter(Boolean))]
+}
+
 /**
  * Text of a cell. `titles` turns relation row ids into row titles. `csv` keeps true/false for
- * checkboxes (so an exported file imports again) where the screen shows ✓.
+ * checkboxes (so an exported file imports again) where the screen shows ✓, writes numbers in full
+ * and escapes commas inside list items (see joinCsvList).
  */
-export function valueText(c: Column, v: unknown, opts: { titles?: Record<string, string>; csv?: boolean } = {}): string {
+export function valueText(c: Column, v: unknown, opts: { titles?: RelationTitles; csv?: boolean } = {}): string {
   if (c.type === 'checkbox') return opts.csv ? String(Boolean(v)) : v ? '✓' : ''
   if (v === undefined || v === null) return ''
-  if (c.type === 'relation') return asList(v).map((id) => opts.titles?.[id] ?? id).join(', ')
-  if (Array.isArray(v)) return v.map((x) => (typeof x === 'boolean' ? (opts.csv ? String(x) : x ? '✓' : '') : String(x))).filter(Boolean).join(', ')
+  const join = (items: string[]) => (opts.csv ? joinCsvList(items) : items.join(', '))
+  if (c.type === 'relation') {
+    const map = opts.titles?.[c.relation?.database ?? '']
+    return join(asList(v).map((id) => map?.[id] ?? id))
+  }
+  if (Array.isArray(v)) return join(v.map((x) => (typeof x === 'boolean' ? (opts.csv ? String(x) : x ? '✓' : '') : String(x))).filter(Boolean))
   if (c.type === 'id') return formatId(c, v)
-  if (c.type === 'created_time' || c.type === 'last_edited_time') return formatDateTime(v)
+  if (c.type === 'created_time' || c.type === 'last_edited_time') return opts.csv ? String(v) : formatDateTime(v)
   if (typeof v === 'boolean') return opts.csv ? String(v) : v ? '✓' : '—'
-  if (typeof v === 'number') return formatValue(v)
+  if (typeof v === 'number') return opts.csv ? String(v) : formatValue(v)
   return String(v)
 }
 

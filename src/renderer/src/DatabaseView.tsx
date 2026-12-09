@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Column, Database, DbView } from '../../main/databases'
 import { sortRows, filterRows, searchRows, groupRows, nextSort, isActive, isGroupable, type Filter, type Sort } from '../../main/dbquery'
-import { PropValue, allTitles } from './PropValue'
+import { PropValue } from './PropValue'
+import { titleMaps } from '../../main/proptypes'
 import { Icon } from './Icon'
 import { FilterMenu, describeFilter } from './DbFilter'
 import { Kanban, Calendar } from './DbViews'
@@ -54,7 +55,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
 
   const rows = useMemo(() => {
     if (!db) return []
-    const titles = allTitles(db)
+    const titles = titleMaps(db.relations)
     const found = filterRows(searchRows(db.rows, columns, q, titles), columns, filters, undefined, titles)
     return sortRows(found, columns.find((c) => c.id === sort?.column), sort?.dir ?? 'asc')
   }, [db, columns, filters, q, sort])
@@ -214,7 +215,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
 
       {current === 'table' && table}
       {current === 'kanban' && (selectCols.length
-        ? <Kanban onOpen={onOpenRow} titles={allTitles(db)} columns={columns} rows={rows} by={selectCols.find((c) => c.id === groupBy) ?? selectCols[0]}
+        ? <Kanban onOpen={onOpenRow} titles={titleMaps(db.relations)} columns={columns} rows={rows} by={selectCols.find((c) => c.id === groupBy) ?? selectCols[0]}
             onMove={(id, v) => run(() => window.api.updateCell(path, id, (selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id, v))}
             onAdd={(v) => addRow(undefined, { [(selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id]: v })} />
         : <p className="status">{tr('Kanban cần một cột kiểu “Lựa chọn” (ví dụ Trạng thái). Thêm cột trong Cài đặt database › Thuộc tính.')}</p>)}
