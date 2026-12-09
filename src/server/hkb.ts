@@ -314,7 +314,20 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
     const pull = new Set<string>()
     /** Write HKB's task into its row. `before` is the row text the round started from. */
     const write = async (t: HkbTask, file: string, before?: string) => {
-      const now = await readText(abs(file))
+      let now = await readText(abs(file))
+      if (before !== undefined && now === null) {
+        // renamed while HKB answered (a title given to a `row-…` row renames its file): never bring the old name
+        // back, which would leave a second row and a second task; write into the renamed file, or wait
+        const moved = await findMoved(before)
+        if (!moved) {
+          // a task just created keeps its record, so the next round does not create it again
+          state.tasks[String(t.id)] ??= { version: t.version, hash: '', file, values: rowValues(t), body: t.body }
+          return false
+        }
+        file = moved
+        now = await readText(abs(file))
+        if (now === null) return false
+      }
       // Notidian's own keys (page id of comments, icon, columns the owner added) stay; HKB owns its fields
       const parsed = now !== null ? matter(now) : null
       const local = (parsed?.data ?? {}) as Record<string, unknown>
@@ -331,18 +344,43 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       const old = matter(before)
       const delta: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(local)) if (k !== 'hkb_id' && !same(v, old.data[k])) delta[k] = v
-      const bodyEdited = parsed!.content !== old.content
+      let bodyEdited = parsed!.content !== old.content
+      if (bodyEdited && t.body !== old.content) {
+        // the body changed on both sides: HKB's body stays, the Notidian body is kept as a conflict copy
+        await keepTaskCopy(t.id, parsed!.content)
+        bodyEdited = false
+      }
       const text = rowText({ ...local, ...values, ...delta }, bodyEdited ? parsed!.content : t.body)
       await writeAtomic(abs(file), text)
       state.tasks[String(t.id)] = { version: t.version, hash: '', file, values, body: t.body }
       changed(file)
       return false
     }
+    const keepTaskCopy = async (id: number, body: string) => {
+      const rel = `${CONFLICTS}/task-${id}-${stamp()}.md`
+      await writeAtomic(abs(rel), `# Task ${id}: nội dung sửa trên Notidian (HKB đã đổi cùng lúc)\n\n${body}`)
+      changed(rel)
+      n.conflicts++
+    }
+    /** The file a row moved to during this round: a row file no task holds, without `hkb_id`, with the same body. */
+    const findMoved = async (before: string): Promise<string | null> => {
+      const held = new Set(Object.values(state.tasks).map((st) => st.file))
+      const body = matter(before).content
+      const found: string[] = []
+      for (const name of await fs.readdir(abs(TASKS)).catch(() => [] as string[])) {
+        const file = `${TASKS}/${name}`
+        if (!name.endsWith('.md') || name.startsWith('.') || name.startsWith('_') || held.has(file)) continue
+        const m = matter((await readText(abs(file))) ?? '')
+        const cell = m.data['hkb_id']
+        if ((cell === undefined || cell === null || cell === '') && m.content === body) found.push(file)
+      }
+      return found.length === 1 ? found[0] : null
+    }
     for (const [id, version] of remote) {
       const st = state.tasks[id]
       const row = rows.get(id)
       if (!st || !row) { pull.add(id); continue }
-      if (sha(row.text) === st.hash) { if (st.version !== version) pull.add(id); continue }
+      if (sha(row.text) === st.hash) { st.file = row.file; if (st.version !== version) pull.add(id); continue }
       // edited in Notidian
       const changes = rowChanges(row.data, st.values)
       const bodyEdited = row.body !== st.body && row.body.trim() !== st.body.trim()
@@ -350,9 +388,14 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       if (!Object.keys(changes).length) {
         st.file = row.file
         if (same(row.data['hkb_id'], Number(id))) { st.hash = sha(row.text); continue }
-        // only the `HKB #` cell changed: put the task's number back
-        const text = rowText({ ...row.data, hkb_id: Number(id) }, row.body)
+        // only the `HKB #` cell changed: put the task's number back, on the row as it is now (it may have been
+        // edited since the scan: that edit goes out next round)
+        const current = await readText(abs(row.file))
+        if (current === null) continue
+        const m = matter(current)
+        const text = rowText({ ...m.data, hkb_id: Number(id) }, m.content)
         await writeAtomic(abs(row.file), text)
+        if (current !== row.text) { st.hash = ''; changed(row.file); continue }
         st.hash = sha(text)
         changed(row.file)
         continue
@@ -386,6 +429,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       try {
         const r = await api.saveTask(null, changes, null)
         if (r.task) {
+          remote.set(String(r.task.id), r.task.version) // created this round: the cleanup below must keep it
           // write() keeps an edit made meanwhile; the state records the file, so it never becomes a second task
           await write(r.task, row.file, row.text)
           n.pushed++

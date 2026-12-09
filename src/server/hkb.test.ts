@@ -309,6 +309,81 @@ describe('HKB mirror keeps what belongs to Notidian', () => {
     expect(last.changes).toEqual({ status: 'doing' })
   })
 
+  it('puts the HKB # number back without losing an edit made during the round', async () => {
+    const h = fakeHkb()
+    const c = h.add({ title: 'C' })
+    const a = h.add({ title: 'A' })
+    await createMirror(ws, stateFile, h.api, { log: () => {} }).sync()
+    await updateCell(ws, 'HKB/Tasks', `task-${a}`, 'hkb_id', '')
+    await updateCell(ws, 'HKB/Tasks', `task-${c}`, 'status', 'doing')
+    let done = false
+    const m = createMirror(ws, stateFile, {
+      ...h.api,
+      async saveTask(id, ch, e) {
+        const r = await h.api.saveTask(id, ch, e)
+        if (!done) { done = true; await updateCell(ws, 'HKB/Tasks', `task-${a}`, 'priority', 'urgent') } // typed meanwhile
+        return r
+      }
+    }, { log: () => {} })
+    await m.sync()
+    await m.sync()
+    const row = matter(read(`HKB/Tasks/task-${a}.md`)).data
+    expect(row['priority']).toBe('urgent')
+    expect(row['hkb_id']).toBe(a)
+    expect(h.tasks.get(a)!.priority).toBe('urgent')
+  })
+
+  it('keeps a task body changed on both sides during a fetch as a conflict copy', async () => {
+    const h = fakeHkb()
+    const id = h.add({ title: 'A', body: 'cũ\n' })
+    const file = join(ws, `HKB/Tasks/task-${id}.md`)
+    let typing = false
+    const slow: HkbApi = {
+      ...h.api,
+      async fetch(paths, ids) {
+        const r = await h.api.fetch(paths, ids)
+        if (typing && ids.length) writeFileSync(file, readFileSync(file, 'utf8').replace('cũ', 'cũ + sửa'))
+        return r
+      }
+    }
+    const m = createMirror(ws, stateFile, slow, { log: () => {} })
+    await m.sync()
+    Object.assign(h.tasks.get(id)!, { body: 'mới từ HKB\n', version: 2 })
+    typing = true
+    await m.sync()
+    typing = false
+    await m.sync()
+    expect(h.tasks.get(id)!.body).toBe('mới từ HKB\n')
+    expect(matter(readFileSync(file, 'utf8')).content.trim()).toBe('mới từ HKB')
+    const copies = readdirSync(join(ws, 'HKB/Xung đột'))
+    expect(copies).toHaveLength(1)
+    expect(read(`HKB/Xung đột/${copies[0]}`)).toContain('cũ + sửa')
+  })
+
+  it('does not bring back a row renamed while its task was being created', async () => {
+    const h = fakeHkb()
+    await createMirror(ws, stateFile, h.api, { log: () => {} }).sync()
+    const row = await addRow(ws, 'HKB/Tasks')
+    const f = join(ws, `HKB/Tasks/${row.id}.md`)
+    writeFileSync(f, readFileSync(f, 'utf8') + 'nội dung\n')
+    let once = false
+    const m = createMirror(ws, stateFile, {
+      ...h.api,
+      async saveTask(id, c, e) {
+        const r = await h.api.saveTask(id, c, e)
+        if (id === null && !once) { once = true; await updateCell(ws, 'HKB/Tasks', row.id, 'title', 'Tên mới', 'title') }
+        return r
+      }
+    }, { log: () => {} })
+    await m.sync()
+    await m.sync()
+    await m.sync()
+    expect(h.tasks.size).toBe(1)
+    expect(readdirSync(join(ws, 'HKB/Tasks')).filter((n) => n.endsWith('.md'))).toEqual(['Tên mới.md'])
+    expect(matter(read('HKB/Tasks/Tên mới.md')).data['hkb_id']).toBe([...h.tasks.keys()][0])
+    expect(h.tasks.get([...h.tasks.keys()][0])!.title).toBe('Tên mới')
+  })
+
   it('fails a call when HKB cuts the answer short, so the next round can retry', async () => {
     const srv = createServer((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '100' })
