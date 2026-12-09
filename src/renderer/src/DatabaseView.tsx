@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Column, Database, DbView } from '../../main/databases'
-import { sortRows, filterRows, searchRows, groupRows, nextSort, isActive, type Filter, type Sort } from '../../main/dbquery'
+import { sortRows, filterRows, searchRows, groupRows, nextSort, isActive, isGroupable, type Filter, type Sort } from '../../main/dbquery'
+import { PropValue } from './PropValue'
+import { titleMaps } from '../../main/proptypes'
 import { Icon } from './Icon'
 import { FilterMenu, describeFilter } from './DbFilter'
 import { Kanban, Calendar } from './DbViews'
@@ -43,14 +45,18 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   const columns = db?.schema.columns ?? []
   const visible = columns.filter((c) => !c.hidden)
   const current: DbView = view ?? db?.schema.defaultView ?? 'table'
-  const selectCols = columns.filter((c) => c.type === 'select')
-  const dateCols = columns.filter((c) => c.type === 'date')
+  // Kanban lanes come from a select or status column; a table can also be grouped by a multi-select
+  const selectCols = columns.filter((c) => c.type === 'select' || c.type === 'status')
+  const groupCols = columns.filter(isGroupable)
+  // the calendar uses a date column, else when rows were created / last edited
+  const dateCols = [...columns.filter((c) => c.type === 'date'), ...columns.filter((c) => c.type === 'created_time' || c.type === 'last_edited_time')]
   // a column can be removed or have its key renamed while a filter on it is set: ignore that filter
   const activeFilters = filters.filter((x) => isActive(x) && columns.some((c) => c.id === x.column))
 
   const rows = useMemo(() => {
     if (!db) return []
-    const found = filterRows(searchRows(db.rows, columns, q), columns, filters)
+    const titles = titleMaps(db.relations)
+    const found = filterRows(searchRows(db.rows, columns, q, titles), columns, filters, undefined, titles)
     return sortRows(found, columns.find((c) => c.id === sort?.column), sort?.dir ?? 'asc')
   }, [db, columns, filters, q, sort])
 
@@ -64,36 +70,21 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   const addRow = (tpl?: string, extra?: Record<string, unknown>) => run(() => window.api.addRow(path, tpl, extra))
 
   const cell = (c: Column, r: Database['rows'][number]) => {
-    const v = r.values[c.id]
-    const label = `${c.name} – ${r.id}`
-    const save = (val: unknown) => run(() => {
-      const p = window.api.updateCell(path, r.id, c.id, val)
+    const track = (p: Promise<string>) => {
       saving.current.set(r.id, p)
       return p.finally(() => { if (saving.current.get(r.id) === p) saving.current.delete(r.id) })
-    })
-    if (c.type === 'checkbox') return <input type="checkbox" aria-label={label} checked={Boolean(v)} onChange={(e) => save(e.target.checked)} />
-    if (c.type === 'select') {
-      return (
-        <select aria-label={label} className={`opt opt-${c.optionColors?.[String(v ?? '')] ?? 'gray'}`} value={String(v ?? '')} onChange={(e) => save(e.target.value)}>
-          <option value="" />
-          {c.options?.map((o) => <option key={o} value={o}>{o}</option>)}
-        </select>
-      )
     }
     return (
-      <input
-        aria-label={label}
-        type={c.type === 'number' ? 'number' : c.type === 'date' ? 'date' : 'text'}
-        defaultValue={String(v ?? '')}
-        key={String(v ?? '')}
-        onBlur={(e) => { if (e.target.value !== String(v ?? '')) save(e.target.value) }}
-      />
+      <PropValue col={c} value={r.values[c.id]} db={db} label={`${c.name} – ${r.id}`}
+        onSave={(val) => run(() => track(window.api.updateCell(path, r.id, c.id, val)))}
+        onPress={() => run(() => track(window.api.pressButton(path, r.id, c.id)))} />
     )
   }
 
-  const body = (list: typeof rows) => list.map((r) => (
-    <tr key={r.id}>
-      {visible.map((c) => <td key={c.id}>{cell(c, r)}</td>)}
+  // grouped by a multi-select a row shows once per option, so the group is part of its key
+  const body = (list: typeof rows, group = '') => list.map((r) => (
+    <tr key={`${group}/${r.id}`}>
+      {visible.map((c) => <td key={c.id} className={`t-${c.type}`}>{cell(c, r)}</td>)}
       <td className="rowbtns">{onOpenRow && <button onClick={() => void openRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>↗ {tr('Mở')}</button>}<button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button></td>
     </tr>
   ))
@@ -112,9 +103,11 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
                   <button className="thbtn" onClick={() => setSort(nextSort(sort, c.id))} title={tr('Bấm để sắp xếp: tăng, giảm, bỏ')}>
                     {c.name}{dir && <Icon name={dir === 'asc' ? 'up' : 'down'} size={12} />}
                   </button>
-                  <button className={'fbtn' + (filtered ? ' on' : '')} aria-label={tr('Lọc {name}', { name: c.name })} aria-expanded={menu === `filter:${c.id}`} onClick={() => pick(`filter:${c.id}`)}>
-                    <Icon name="filter" size={12} />
-                  </button>
+                  {c.type !== 'button' && (
+                    <button className={'fbtn' + (filtered ? ' on' : '')} aria-label={tr('Lọc {name}', { name: c.name })} aria-expanded={menu === `filter:${c.id}`} onClick={() => pick(`filter:${c.id}`)}>
+                      <Icon name="filter" size={12} />
+                    </button>
+                  )}
                 </span>
                 {menu === `filter:${c.id}` && <FilterMenu col={c} rows={db.rows} filter={filters.find((f) => f.column === c.id)} onChange={setFilter} onClose={() => setMenu(null)} />}
               </th>
@@ -127,7 +120,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
         {groupCol
           ? groupRows(rows, groupCol).flatMap((g) => [
               <tr key={`g-${g.key}`} className="grouprow"><th colSpan={visible.length + 1} scope="colgroup">{g.key === '' ? tr(g.label) : g.label} <span className="status">{g.rows.length}</span></th></tr>,
-              ...body(g.rows)
+              ...body(g.rows, `g-${g.key}`)
             ])
           : body(rows)}
       </tbody>
@@ -174,7 +167,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
               <div className="popover" role="dialog" aria-label={tr('Nhóm')}>
                 <select aria-label={tr('Nhóm theo cột')} value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
                   <option value="">{tr('Không nhóm')}</option>
-                  {selectCols.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  {groupCols.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </div>
             )}
@@ -202,7 +195,13 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
             <div className="popover" role="menu" aria-label={tr('Tạo dòng mới')}>
               <button role="menuitem" onClick={() => { setMenu(null); void addRow('') }}>{tr('Dòng trống')}</button>
               {templates.map((t) => <button key={t} role="menuitem" onClick={() => { setMenu(null); void addRow(t) }}>{t === db.schema.defaultTemplate ? tr('Từ mẫu “{name}” (mặc định)', { name: t }) : tr('Từ mẫu “{name}”', { name: t })}</button>)}
-              <button role="menuitem" onClick={() => { setMenu(null); void run(async () => { const r = await window.api.importCsv(path); if (r) setMsg(r.skipped.length ? tr('Đã nhập {n} dòng; bỏ qua cột không khớp: {cols}', { n: r.rows, cols: r.skipped.join(', ') }) : tr('Đã nhập {n} dòng', { n: r.rows })) }) }}>{tr('Nhập từ CSV…')}</button>
+              <button role="menuitem" onClick={() => { setMenu(null); void run(async () => { const r = await window.api.importCsv(path)
+                if (!r) return
+                setMsg([
+                  r.skipped.length ? tr('Đã nhập {n} dòng; bỏ qua cột không khớp: {cols}', { n: r.rows, cols: r.skipped.join(', ') }) : tr('Đã nhập {n} dòng', { n: r.rows }),
+                  ...(r.ambiguous.length ? [tr('bỏ qua liên kết vì nhiều dòng trùng tên: {list}', { list: r.ambiguous.join('; ') })] : []),
+                  ...(r.unmatched.length ? [tr('bỏ qua liên kết không tìm thấy: {list}', { list: r.unmatched.join('; ') })] : [])
+                ].join(' · ')) }) }}>{tr('Nhập từ CSV…')}</button>
             </div>
           )}
         </div>
@@ -222,12 +221,12 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
 
       {current === 'table' && table}
       {current === 'kanban' && (selectCols.length
-        ? <Kanban onOpen={onOpenRow} columns={columns} rows={rows} by={selectCols.find((c) => c.id === groupBy) ?? selectCols[0]}
+        ? <Kanban onOpen={onOpenRow} titles={titleMaps(db.relations)} columns={columns} rows={rows} by={selectCols.find((c) => c.id === groupBy) ?? selectCols[0]}
             onMove={(id, v) => run(() => window.api.updateCell(path, id, (selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id, v))}
             onAdd={(v) => addRow(undefined, { [(selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id]: v })} />
         : <p className="status">{tr('Kanban cần một cột kiểu “Lựa chọn” (ví dụ Trạng thái). Thêm cột trong Cài đặt database › Thuộc tính.')}</p>)}
       {current === 'calendar' && (dateCols.length
-        ? <Calendar onOpen={onOpenRow} columns={columns} rows={rows} by={dateCols[0]} onAdd={(d) => addRow(undefined, { [dateCols[0].id]: d })} />
+        ? <Calendar onOpen={onOpenRow} columns={columns} rows={rows} by={dateCols[0]} onAdd={dateCols[0].type === 'date' ? (d) => addRow(undefined, { [dateCols[0].id]: d }) : undefined} />
         : <p className="status">{tr('Lịch cần một cột kiểu “Ngày”. Thêm cột trong Cài đặt database › Thuộc tính.')}</p>)}
       {current !== 'calendar' && empty}
 

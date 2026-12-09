@@ -56,7 +56,7 @@ describe('CSV', () => {
   it('imports into an existing database by column name and reports skipped columns', async () => {
     await createDatabase(root, { name: 'Có sẵn', columns: [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'st', name: 'TT', type: 'select', options: ['A', 'B'] }] })
     const r = await importCsvRows(root, 'Có sẵn', 'tên,tt,lạ\nX,A,1\nY,Z,2\n')
-    expect(r).toEqual({ rows: 2, skipped: ['lạ'] })
+    expect(r).toEqual({ rows: 2, skipped: ['lạ'], ambiguous: [], unmatched: [] })
     const db = await readDatabase(root, 'Có sẵn')
     expect(db.rows.map((x) => x.values.st).sort()).toEqual(['', 'A']) // Z is not an option
   })

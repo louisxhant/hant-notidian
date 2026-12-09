@@ -2,13 +2,16 @@ import { useState } from 'react'
 import { localToday } from '../../main/dbquery'
 import type { Column, Row } from '../../main/databases'
 import { groupRows } from '../../main/dbquery'
+import { optionsOf, valueText, type RelationTitles } from '../../main/proptypes'
 import { tr } from './i18n'
 
 const titleOf = (cols: Column[], r: Row) => String(r.values[cols.find((c) => c.type === 'text')?.id ?? ''] ?? '') || tr('(không tên)')
 
-/** Cards in one lane per option of a select column; drag a card (or use its menu) to change the value. */
-export function Kanban({ columns, rows, by, onMove, onAdd, onOpen }: {
+/** Cards in one lane per option of a select / status column; drag a card (or use its menu) to change the value. */
+export function Kanban({ columns, rows, by, onMove, onAdd, onOpen, titles }: {
   onOpen?: (id: string) => void
+  /** Row id -> title, for relation values on the cards. */
+  titles?: RelationTitles
   columns: Column[]
   rows: Row[]
   by: Column
@@ -17,7 +20,7 @@ export function Kanban({ columns, rows, by, onMove, onAdd, onOpen }: {
 }) {
   const [over, setOver] = useState<string | null>(null)
   const lanes = groupRows(rows, by)
-  const shown = columns.filter((c) => !c.hidden && c.id !== by.id && c.type !== 'text').slice(0, 3)
+  const shown = columns.filter((c) => !c.hidden && c.id !== by.id && c.type !== 'text' && c.type !== 'button').slice(0, 3)
   return (
     <div className="kanban" role="list" aria-label={tr('Kanban theo {name}', { name: by.name })}>
       {lanes.map((l) => (
@@ -28,10 +31,13 @@ export function Kanban({ columns, rows, by, onMove, onAdd, onOpen }: {
           {l.rows.map((r) => (
             <article key={r.id} className="card" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', r.id)}>
               {onOpen ? <button className="cardtitle" onClick={() => onOpen(r.id)} title={tr('Mở thành trang')}>{titleOf(columns, r)}</button> : <strong>{titleOf(columns, r)}</strong>}
-              {shown.map((c) => r.values[c.id] !== '' && r.values[c.id] !== undefined && <div key={c.id} className="status">{c.name}: {c.type === 'checkbox' ? (r.values[c.id] ? '✓' : '—') : String(r.values[c.id])}</div>)}
+              {shown.map((c) => {
+                const text = c.type === 'checkbox' ? (r.values[c.id] ? '✓' : '—') : valueText(c, r.values[c.id], { titles })
+                return text && <div key={c.id} className="status">{c.name}: {text}</div>
+              })}
               <select aria-label={tr('Chuyển “{title}” tới', { title: titleOf(columns, r) })} value={String(r.values[by.id] ?? '')} onChange={(e) => onMove(r.id, e.target.value)}>
                 <option value="">{tr('(trống)')}</option>
-                {by.options?.map((o) => <option key={o} value={o}>{o}</option>)}
+                {optionsOf(by).map((o) => <option key={o} value={o}>{o}</option>)}
               </select>
             </article>
           ))}
@@ -61,10 +67,17 @@ export const shiftMonth = (ym: string, d: number): string => {
 }
 
 /** Month view: rows sit on the day in their date column; "+" on a day adds a row for it. */
-export function Calendar({ columns, rows, by, onAdd, onOpen }: { columns: Column[]; rows: Row[]; by: Column; onAdd: (date: string) => void; onOpen?: (id: string) => void }) {
+export function Calendar({ columns, rows, by, onAdd, onOpen }: { columns: Column[]; rows: Row[]; by: Column; onAdd?: (date: string) => void; onOpen?: (id: string) => void }) {
   const [ym, setYm] = useState(() => localToday().slice(0, 7))
   const weeks = monthGrid(ym)
-  const undated = rows.filter((r) => !/^\d{4}-\d{2}-\d{2}/.test(String(r.values[by.id] ?? ''))).length
+  // a time stamp (created / last edited) sits on its local day
+  const dayOf = (r: Row): string => {
+    const v = String(r.values[by.id] ?? '')
+    if (by.type === 'date') return v.slice(0, 10)
+    const t = new Date(v)
+    return Number.isNaN(t.getTime()) ? '' : localToday(t)
+  }
+  const undated = rows.filter((r) => !/^\d{4}-\d{2}-\d{2}$/.test(dayOf(r))).length
   return (
     <div className="calendar">
       <div className="row">
@@ -82,8 +95,8 @@ export function Calendar({ columns, rows, by, onAdd, onOpen }: { columns: Column
               {w.map((d, j) => (
                 <td key={j} className="day">
                   {d && <>
-                    <div className="status">{Number(d.slice(8))} <button aria-label={tr('Thêm dòng ngày {date}', { date: d })} onClick={() => onAdd(d)}>+</button></div>
-                    {rows.filter((r) => String(r.values[by.id] ?? '').slice(0, 10) === d).map((r) => onOpen ? <button key={r.id} className="chip" onClick={() => onOpen(r.id)} title={tr('Mở thành trang')}>{titleOf(columns, r)}</button> : <div key={r.id} className="chip">{titleOf(columns, r)}</div>)}
+                    <div className="status">{Number(d.slice(8))} {onAdd && <button aria-label={tr('Thêm dòng ngày {date}', { date: d })} onClick={() => onAdd(d)}>+</button>}</div>
+                    {rows.filter((r) => dayOf(r) === d).map((r) => onOpen ? <button key={r.id} className="chip" onClick={() => onOpen(r.id)} title={tr('Mở thành trang')}>{titleOf(columns, r)}</button> : <div key={r.id} className="chip">{titleOf(columns, r)}</div>)}
                   </>}
                 </td>
               ))}
