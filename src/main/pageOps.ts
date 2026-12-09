@@ -1,0 +1,213 @@
+import { promises as fs } from 'fs'
+import { join, dirname, basename } from 'path'
+import matter from 'gray-matter'
+import { safeJoin } from './workspace'
+import { listDatabases } from './databases'
+import { findPage, relFromPage, resolveFromPage } from './linkpaths'
+
+/** Characters Windows refuses in a file name, plus control characters. */
+const BAD_NAME = /[\\/:*?"<>|\x00-\x1f]/
+
+export function checkName(name: string): string {
+  const n = name.trim()
+  if (!n) throw new Error('Tên không được để trống')
+  if (BAD_NAME.test(n) || n.startsWith('.') || /[. ]$/.test(n)) throw new Error('Tên có ký tự không dùng được trong tên file')
+  return n
+}
+
+const exists = (p: string) => fs.access(p).then(() => true, () => false)
+
+/** An icon is one short emoji or symbol; empty removes it. */
+export function checkIcon(icon: string): string {
+  const v = icon.trim()
+  if ([...v].length > 8) throw new Error('Icon quá dài')
+  return v
+}
+
+/** Rename a page (.md) or a folder in place; returns the new relative path. */
+export async function renameEntry(root: string, rel: string, name: string): Promise<string> {
+  const from = safeJoin(root, rel)
+  const isPage = rel.endsWith('.md')
+  const next = checkName(name.replace(/\.md$/i, '')) + (isPage ? '.md' : '')
+  const parent = dirname(rel) === '.' ? '' : dirname(rel).replace(/\\/g, '/')
+  const to = parent ? `${parent}/${next}` : next
+  if (to === rel) return rel
+  const target = safeJoin(root, to)
+  // a case-only rename on Windows finds the same file there; a different file must never be overwritten
+  if (await exists(target)) {
+    const [a, b] = await Promise.all([fs.stat(from, { bigint: true }), fs.stat(target, { bigint: true })])
+    if (a.ino !== b.ino || a.dev !== b.dev) throw new Error('Đã có trang hoặc thư mục cùng tên')
+  }
+  await fs.rename(from, target)
+  return to
+}
+
+/** Copy a page next to itself as "Name (bản sao).md", "Name (bản sao 2).md"…; the copy gets no page id. */
+export async function duplicatePage(root: string, rel: string): Promise<string> {
+  const raw = await fs.readFile(safeJoin(root, rel), 'utf8')
+  const parsed = matter(raw)
+  delete parsed.data['id'] // comments belong to the original
+  const parent = dirname(rel) === '.' ? '' : dirname(rel).replace(/\\/g, '/')
+  const base = basename(rel, '.md')
+  let n = 1
+  let to = ''
+  do {
+    const name = `${base} (bản sao${n > 1 ? ` ${n}` : ''}).md`
+    to = parent ? `${parent}/${name}` : name
+    n++
+  } while (await exists(safeJoin(root, to)))
+  await fs.writeFile(safeJoin(root, to), Object.keys(parsed.data).length ? matter.stringify(parsed.content, parsed.data) : parsed.content, 'utf8')
+  return to
+}
+
+/** Set or clear the icon of a page (frontmatter `icon`). */
+export async function setPageIcon(root: string, rel: string, icon: string): Promise<void> {
+  const file = safeJoin(root, rel)
+  const parsed = matter(await fs.readFile(file, 'utf8'))
+  const v = checkIcon(icon)
+  if (v) parsed.data['icon'] = v
+  else delete parsed.data['icon']
+  const text = Object.keys(parsed.data).length ? matter.stringify(parsed.content, parsed.data) : parsed.content
+  const tmp = `${file}.${process.pid}.tmp`
+  await fs.writeFile(tmp, text, 'utf8')
+  await fs.rename(tmp, file)
+}
+
+/** Set or clear the icon of a database (schema.json `icon`). */
+export async function setDatabaseIcon(root: string, rel: string, icon: string): Promise<void> {
+  const file = join(safeJoin(root, rel), 'schema.json')
+  const schema = JSON.parse(await fs.readFile(file, 'utf8'))
+  const v = checkIcon(icon)
+  if (v) schema.icon = v
+  else delete schema.icon
+  const tmp = `${file}.${process.pid}.tmp`
+  await fs.writeFile(tmp, JSON.stringify(schema, null, 2) + '\n', 'utf8')
+  await fs.rename(tmp, file)
+}
+
+/** Rename a database: its folder and the name in schema.json. Returns the new folder path. */
+export async function renameDatabase(root: string, rel: string, name: string): Promise<string> {
+  const n = checkName(name)
+  const to = await renameEntry(root, rel, n)
+  const file = join(safeJoin(root, to), 'schema.json')
+  const schema = JSON.parse(await fs.readFile(file, 'utf8'))
+  schema.name = n
+  await fs.writeFile(file, JSON.stringify(schema, null, 2) + '\n', 'utf8')
+  return to
+}
+
+/** Databases with their icon, for the sidebar. */
+export async function listDatabasesWithIcons(root: string): Promise<{ path: string; name: string; icon?: string }[]> {
+  const out: { path: string; name: string; icon?: string }[] = []
+  for (const d of await listDatabases(root)) {
+    // only schema.json: reading every row just for the sidebar would be slow on big databases
+    const icon = await fs.readFile(join(safeJoin(root, d.path), 'schema.json'), 'utf8').then((t) => JSON.parse(t).icon as unknown).catch(() => undefined) // a damaged schema: list it without an icon
+    out.push(typeof icon === 'string' && icon ? { ...d, icon } : d)
+  }
+  return out
+}
+
+/** New folder `name` inside `parent` ('' = workspace root); never reuses an existing one. */
+export async function createFolder(root: string, rel: string): Promise<string> {
+  const parts = rel.split('/')
+  const name = checkName(parts.pop() ?? '')
+  const to = [...parts, name].filter(Boolean).join('/')
+  const full = safeJoin(root, to)
+  if (await exists(full)) throw new Error('Đã có trang hoặc thư mục cùng tên')
+  await fs.mkdir(full)
+  return to
+}
+
+/** Every .md file in the workspace, database rows included; hidden folders and the trash are skipped. */
+async function allMarkdown(root: string, dir = ''): Promise<string[]> {
+  const out: string[] = []
+  for (const e of await fs.readdir(dir ? safeJoin(root, dir) : root, { withFileTypes: true }).catch(() => [])) {
+    if (e.name.startsWith('.')) continue
+    const rel = dir ? `${dir}/${e.name}` : e.name
+    if (e.isDirectory()) out.push(...(await allMarkdown(root, rel)))
+    else if (e.name.toLowerCase().endsWith('.md')) out.push(rel)
+  }
+  return out
+}
+
+/** Apply `fn` to the text outside fenced code blocks and `inline code`: those are examples, not links. */
+export function outsideCode(text: string, fn: (part: string) => string): string {
+  const code = /(^|\n)[ ]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ ]{0,3}\2[^\n]*(?=\n|$)|$)|(`+)[^`]*?\3/g
+  const saved: string[] = []
+  // code becomes a placeholder, so a link whose label holds `code` still reaches `fn` in one piece
+  const masked = text.replace(code, (m) => `\u0000${saved.push(m) - 1}\u0000`)
+  return fn(masked).replace(/\u0000(\d+)\u0000/g, (_, i: string) => saved[Number(i)])
+}
+
+/**
+ * After `from` (a page, folder or database folder) was renamed to `to`, point every
+ * [[wiki]] and [text](href) link that meant it, or anything inside it, at the new path.
+ * `write` saves a changed file; returns the files changed.
+ */
+export async function rewriteLinks(root: string, from: string, to: string, write: (rel: string, text: string) => Promise<void> = async (rel, text) => fs.writeFile(safeJoin(root, rel), text, 'utf8')): Promise<string[]> {
+  const { now, pagesNow, back } = await linkContext(root, from, to)
+  const changed: string[] = []
+  for (const p of now) {
+    const text = await fs.readFile(safeJoin(root, p), 'utf8')
+    const next = relinkText(text, p, back(p), from, to, pagesNow)
+    if (next !== text) { await write(p, next); changed.push(p) }
+  }
+  return changed
+}
+
+/** The workspace's Markdown files after a rename, the pages among them, and how to map a path back to before it. */
+async function linkContext(root: string, from: string, to: string) {
+  const back = (p: string) => (p === to || p.startsWith(`${to}/`) ? from + p.slice(to.length) : p)
+  const now = await allMarkdown(root)
+  // [[wiki]] links resolve among pages only, as in the editor: database rows are not candidates
+  const dirs = [...new Set(now.map((f) => (f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '')))]
+  const dbDirs = new Set((await Promise.all(dirs.map(async (d) => ((await exists(join(d ? safeJoin(root, d) : root, 'schema.json'))) ? d : null)))).filter((d): d is string => d !== null))
+  const pagesNow = now.filter((f) => !dbDirs.has(f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : ''))
+  return { now, pagesNow, back }
+}
+
+/**
+ * Text the editor still holds from before a rename (an edit typed while it ran): give it the same
+ * link rewrite the files on disk got, so saving it does not bring the old links back.
+ */
+export async function relinkPending(root: string, from: string, to: string, page: string, text: string): Promise<string> {
+  const { pagesNow, back } = await linkContext(root, from, to)
+  return relinkText(text, page, back(page), from, to, pagesNow)
+}
+
+/** One file's text with links to `from` (and anything inside it) pointed at `to`; `p` is its path now, `old` before the rename. */
+export function relinkText(text: string, p: string, old: string, from: string, to: string, pagesNow: string[]): string {
+  const moved = (x: string) => x === from || x.startsWith(`${from}/`)
+  const remap = (x: string) => to + x.slice(from.length)
+  const back = (x: string) => (x === to || x.startsWith(`${to}/`) ? from + x.slice(to.length) : x)
+  const before = pagesNow.map(back)
+  {
+    // frontmatter is YAML: left exactly as written, only the Markdown body is rewritten
+    const fm = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[0] ?? ''
+    return fm + outsideCode(text.slice(fm.length), (part) => part
+      .replace(/\[\[([^\]\n|]+)((?:\|[^\]\n]*)?)\]\]/g, (all, target: string, alias: string) => {
+        const hit = findPage(target, before, old)
+        if (!hit) return all
+        if (!moved(hit)) {
+          // the renamed page may now be a nearer match for this link: name its own target in full
+          return findPage(target, pagesNow, p) === hit ? all : `[[${hit.replace(/\.md$/i, '')}${alias}]]`
+        }
+        const full = remap(hit)
+        const np = full.replace(/\.md$/i, '')
+        const short = np.split('/').pop()!
+        // keep the short form only while it still finds the same page
+        return `[[${!target.includes('/') && findPage(short, pagesNow, p) === full ? short : np}${alias}]]`
+      })
+      // images too: they move with a renamed folder
+      // an optional link title ("…", '…' or (…)) is kept as written
+      // the destination may hold backslash-escaped characters such as a\(1\).png
+      .replace(/(!?\[[^\]\n]*\]\()((?:\\.|[^)\s\\])+)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)\)/g, (all, head: string, raw: string, title: string) => {
+        const href = raw.replace(/\\(.)/g, '$1')
+        const target = resolveFromPage(old, href)
+        if (target === null || !moved(target)) return all
+        const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
+        const dest = `${relFromPage(p, remap(target))}${hash}`.replace(/[()]/g, (c) => `\\${c}`)
+        return `${head}${dest}${title})`
+      }))
+  }
+}

@@ -313,3 +313,26 @@ select.opt option { color:var(--text); font-weight:400 }
 .searchbox .kindtag.db { background:var(--ok-bg); color:var(--ok) }
 .searchbox .path, .searchbox .snip { padding-left:26px }
 .searchbox .snip mark { background:var(--mark); color:inherit; border-radius:2px; padding:0 1px }
+.ctxmenu { position:fixed; z-index:120; min-width:210px; padding:4px; background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 32px var(--shadow-lg) }
+.ctxmenu button { display:block; width:100%; text-align:left; padding:7px 10px; border:0; border-radius:6px; background:transparent; color:var(--text); font:inherit; cursor:pointer }
+.ctxmenu button:hover, .ctxmenu button:focus { background:var(--hover); outline:none }
+.ctxmenu button.danger { color:var(--danger) }
+.ctxmenu hr { border:0; border-top:1px solid var(--line); margin:4px 2px }
+.iconpicker { position:fixed; z-index:121; width:340px; padding:10px; background:var(--bg); border:1px solid var(--line); border-radius:12px; box-shadow:0 12px 32px var(--shadow-lg); display:flex; flex-direction:column; gap:8px }
+.iconpicker .iconhead { display:flex; justify-content:space-between; align-items:center; font-size:13px; color:var(--muted); font-weight:600 }
+.iconpicker .iconhead .link { border:0; background:none; color:var(--danger); cursor:pointer; font:inherit }
+.iconpicker .icongrid { display:grid; grid-template-columns:repeat(10, 1fr); gap:2px; max-height:220px; overflow:auto }
+.iconpicker .icongrid button { font-size:20px; line-height:1; padding:5px 0; border:0; border-radius:6px; background:transparent; cursor:pointer }
+.iconpicker .icongrid button:hover, .iconpicker .icongrid button.on { background:var(--hover) }
+.iconpicker .iconcustom { display:flex; gap:6px }
+.iconpicker .iconcustom input { flex:1; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text) }
+.iconpicker .iconcustom button { padding:6px 12px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; cursor:pointer }
+.nodeicon { display:inline-block; width:1.4em; margin-right:4px; text-align:center; flex:none }
+.side-gap { flex:1; min-height:24px }
+.pageicon { display:block; margin:4px 0 -4px; padding:2px 4px; border:0; border-radius:8px; background:transparent; font-size:44px; line-height:1.15; cursor:pointer; color:var(--text) }
+.pageicon:hover { background:var(--hover) }
+.pageicon.noicon { font-size:13px; color:var(--muted); opacity:0; transition:opacity .15s; padding:4px 8px }
+.doc:hover .pageicon.noicon, .pageicon.noicon:focus { opacity:1 }
+.pageicon.inline { display:inline-block; font-size:inherit; margin:0 6px 0 -4px; vertical-align:baseline }
+.pageicon.inline.noicon { font-size:inherit; opacity:.45; padding:2px 4px }
+.dbtitle { display:flex; align-items:center }

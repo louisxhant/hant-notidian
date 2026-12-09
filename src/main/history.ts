@@ -91,3 +91,28 @@ export async function restoreVersion(root: string, page: string, id: string, now
   await fs.writeFile(tmp, text, 'utf8')
   await fs.rename(tmp, target)
 }
+
+/**
+ * Keep version history with a page that was renamed or moved: `from`/`to` are a page (.md)
+ * or a folder/database. Call it after the move: the pages now under `to` say which histories
+ * move, so an unrelated page whose encoded name merely starts the same way is left alone.
+ */
+export async function moveHistory(root: string, from: string, to: string): Promise<void> {
+  const base = join(root, '.workspace', 'history')
+  const key = (p: string) => p.replace(/\.md$/, '').split('/').join('__')
+  const pages: string[] = []
+  const walk = async (rel: string): Promise<void> => {
+    const st = await fs.stat(join(root, rel)).catch(() => null)
+    if (st?.isDirectory()) for (const n of await fs.readdir(join(root, rel))) await walk(`${rel}/${n}`)
+    else if (st && rel.toLowerCase().endsWith('.md')) pages.push(rel)
+  }
+  await walk(to)
+  for (const now of pages) {
+    const was = from + now.slice(to.length)
+    const src = join(base, key(was))
+    const dst = join(base, key(now))
+    if (src === dst || !(await fs.access(src).then(() => true, () => false))) continue
+    if (await fs.access(dst).then(() => true, () => false)) continue // never mix two pages' versions
+    await fs.rename(src, dst)
+  }
+}

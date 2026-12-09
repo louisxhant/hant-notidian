@@ -10,6 +10,8 @@ import { tr, setLang, loadLang, type Lang } from './i18n'
 import { Settings, loadAppearance, applyAppearance, type Appearance } from './Settings'
 import { SearchBox } from './SearchBox'
 import { DatabaseView } from './DatabaseView'
+import { ContextMenu, type MenuItem } from './ContextMenu'
+import { IconPicker } from './IconPicker'
 import { RowProps } from './RowProps'
 import { ConflictPanel, type Conflict } from './ConflictPanel'
 import { NewDatabase } from './NewDatabase'
@@ -21,23 +23,26 @@ import { Logo } from './Logo'
 import { describeSync, type Notice } from './syncNotice'
 import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
-interface PageNode { name: string; path: string; isDir: boolean; children?: PageNode[] }
+interface PageNode { name: string; path: string; isDir: boolean; icon?: string; children?: PageNode[] }
 interface Page { path: string; data: Record<string, unknown>; body: string }
 
-function Tree({ nodes, active, onOpen }: { nodes: PageNode[]; active: string | null; onOpen: (p: string) => void }) {
+type Target = { kind: 'page' | 'folder' | 'db'; path: string; name: string; icon?: string }
+
+function Tree({ nodes, active, onOpen, onMenu }: { nodes: PageNode[]; active: string | null; onOpen: (p: string) => void; onMenu: (e: React.MouseEvent, t: Target) => void }) {
   return (
     <>
       {nodes.map((n) =>
         n.isDir ? (
           <details key={n.path} open>
-            <summary className="node">{n.name}</summary>
+            <summary className="node" onContextMenu={(e) => onMenu(e, { kind: 'folder', path: n.path, name: n.name })}>{n.name}</summary>
             <div style={{ paddingLeft: 16 }}>
-              <Tree nodes={n.children ?? []} active={active} onOpen={onOpen} />
+              <Tree nodes={n.children ?? []} active={active} onOpen={onOpen} onMenu={onMenu} />
             </div>
           </details>
         ) : (
-          <button key={n.path} className={'node' + (n.path === active ? ' active' : '')} onClick={() => onOpen(n.path)}>
-            {n.name}
+          <button key={n.path} className={'node' + (n.path === active ? ' active' : '')} onClick={() => onOpen(n.path)}
+            onContextMenu={(e) => onMenu(e, { kind: 'page', path: n.path, name: n.name, icon: n.icon })}>
+            <span className="nodeicon" aria-hidden="true">{n.icon ?? '📄'}</span>{n.name}
           </button>
         )
       )}
@@ -64,7 +69,10 @@ export function App() {
   const [page, setPage] = useState<Page | null>(null)
   const [status, setStatus] = useState('')
   const [conflicts, setConflicts] = useState<Conflict[]>([])
-  const [dbs, setDbs] = useState<{ path: string; name: string }[]>([])
+  const [dbs, setDbs] = useState<{ path: string; name: string; icon?: string }[]>([])
+  const [menu, setMenu] = useState<{ x: number; y: number; target: Target | null } | null>(null)
+  const [iconFor, setIconFor] = useState<{ x: number; y: number; target: Target } | null>(null)
+  const [dbIconTick, setDbIconTick] = useState(0) // bumps the database view after its icon changed
   const [view, setView] = useState<View>('page')
   const [appearance, setAppearance] = useState<Appearance>(loadAppearance)
   const [lang, setLangState] = useState<Lang>(loadLang)
@@ -92,6 +100,8 @@ export function App() {
   const pageRef = useRef<Page | null>(null)
   pageRef.current = page
   const timer = useRef<number | undefined>(undefined)
+  const moving = useRef<string | null>(null) // path being renamed right now
+  const renamed = useRef<{ from: string; to: string } | null>(null) // the last rename, for edits still queued under the old path
   const pending = useRef<{ path: string; data: Record<string, unknown>; md: string } | null>(null)
 
   const refresh = useCallback(async () => {
@@ -105,7 +115,17 @@ export function App() {
   const flush = useCallback(async () => {
     window.clearTimeout(timer.current)
     const p = pending.current
+    // while its page (or a folder above it) is being renamed, hold the edit: it is saved under the new path afterwards
+    const m = moving.current
+    if (p && m && (p.path === m || p.path.startsWith(`${m}/`))) return
     pending.current = null
+    // an edit queued under a path that was just renamed belongs to the page's new path
+    const r = renamed.current
+    if (p && r) {
+      if (p.path === r.from || p.path.startsWith(`${r.from}/`)) p.path = r.to + p.path.slice(r.from.length)
+      // the files got their links rewritten by the rename; this text, typed meanwhile, gets the same
+      p.md = await window.api.relinkPending(r.from, r.to, p.path, p.md).catch(() => p.md)
+    }
     if (p) await window.api.writePage(p.path, p.data, p.md)
   }, [])
 
@@ -202,10 +222,10 @@ export function App() {
     await refresh()
     await openDatabase(path)
   }
-  const newPage = async () => {
+  const newPage = async (folder = '') => {
     const name = (await askText(tr('Tên trang mới')))?.trim()
     if (!name) return
-    const rel = `${name}.md`
+    const rel = folder ? `${folder}/${name}.md` : `${name}.md`
     try {
       const made = await window.api.createPage(rel)
       await refresh()
@@ -230,6 +250,96 @@ export function App() {
     await window.api.deletePage(page.path)
     setPage(null)
     await refresh()
+  }
+
+  // ---- sidebar right-click menu, rename, icons ----
+  const showMenu = (e: React.MouseEvent, target: Target | null) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setMenu({ x: e.clientX, y: e.clientY, target })
+  }
+  const act = async (fn: () => Promise<unknown>) => {
+    // IPC errors arrive as "Error invoking remote method 'x': Error: <message>"; show only the message
+    try { await fn() } catch (err) { setStatus((err as Error).message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')) }
+  }
+  /** Rename keeps the open page/database open under its new path. */
+  const renameTarget = (t: Target) => act(async () => {
+    const name = (await askText(tr('Tên mới'), t.name))?.trim()
+    if (!name || name === t.name) return
+    await flush()
+    const shown = page ? (await window.api.readPage(page.path)).body : null
+    moving.current = t.path
+    let to: string
+    try {
+      to = t.kind === 'db' ? await window.api.renameDatabase(t.path, name) : await window.api.renameEntry(t.path, name)
+      renamed.current = { from: t.path, to } // edits typed during or just after the rename follow the page
+    } finally {
+      moving.current = null
+    }
+    await refresh()
+    if (openDb && (openDb === t.path || openDb.startsWith(`${t.path}/`))) await openDatabase(to + openDb.slice(t.path.length))
+    else if (page && (page.path === t.path || page.path.startsWith(`${t.path}/`))) await open(to + page.path.slice(t.path.length), rowDb && rowDb.startsWith(t.path) ? to + rowDb.slice(t.path.length) : rowDb)
+    else if (page && shown !== null && (await window.api.readPage(page.path)).body !== shown) { setPage(null); await open(page.path, rowDb) } // its links were rewritten
+    await flush()
+    renamed.current = null // the editor now uses the new path; a new page at the old name must keep its own
+  })
+  const setIcon = (t: Target, icon: string) => act(async () => {
+    await flush()
+    if (t.kind === 'db') await window.api.setDatabaseIcon(t.path, icon)
+    else await window.api.setPageIcon(t.path, icon)
+    await refresh()
+    if (page?.path === t.path) setPage(await window.api.readPage(t.path))
+    if (t.kind === 'db' && openDb === t.path) setDbIconTick((n) => n + 1)
+  })
+  const trashTarget = (t: Target) => act(async () => {
+    if (t.kind === 'db') {
+      if (!window.confirm(tr('Chuyển database “{name}” và mọi dòng của nó vào thùng rác?', { name: t.name }))) return
+      if (page && page.path.startsWith(`${t.path}/`)) { window.clearTimeout(timer.current); pending.current = null; setPage(null); setRowDb(null) }
+      await window.api.deleteDatabase(t.path)
+      if (openDb === t.path) { setOpenDb(null); setView('page') }
+    } else {
+      if (!window.confirm(tr('Chuyển “{path}” vào thùng rác?', { path: t.path }))) return
+      if (page && (page.path === t.path || page.path.startsWith(`${t.path}/`))) { window.clearTimeout(timer.current); pending.current = null; setPage(null); setRowDb(null) }
+      if (openDb && openDb.startsWith(`${t.path}/`)) { setOpenDb(null); setView('page') }
+      await window.api.deletePage(t.path)
+    }
+    await refresh()
+  })
+  const newFolder = (parent: string) => act(async () => {
+    const name = (await askText(tr('Tên thư mục mới')))?.trim()
+    if (!name) return
+    await window.api.createFolder(parent ? `${parent}/${name}` : name)
+    await refresh()
+  })
+  const menuItems = (t: Target | null): MenuItem[] => {
+    if (!t) return [
+      { label: tr('+ Trang mới'), onClick: () => void newPage() },
+      { label: tr('+ Thư mục mới'), onClick: () => void newFolder('') },
+      { label: tr('+ Database mới'), onClick: () => void go('newdb') }
+    ]
+    const iconItem = { label: tr('Đổi icon…'), onClick: () => setIconFor({ x: menu?.x ?? 200, y: menu?.y ?? 200, target: t }) }
+    if (t.kind === 'folder') return [
+      { label: tr('+ Trang mới trong thư mục'), onClick: () => void newPage(t.path) },
+      { label: tr('+ Thư mục con'), onClick: () => void newFolder(t.path) },
+      { label: tr('Đổi tên…'), onClick: () => void renameTarget(t), separator: true },
+      { label: tr('Mở trong Explorer'), onClick: () => void window.api.reveal(t.path) },
+      { label: tr('Chuyển vào thùng rác'), onClick: () => void trashTarget(t), danger: true, separator: true }
+    ]
+    if (t.kind === 'db') return [
+      { label: tr('Mở'), onClick: () => void openDatabase(t.path) },
+      { label: tr('Đổi tên…'), onClick: () => void renameTarget(t), separator: true },
+      iconItem,
+      { label: tr('Mở thư mục'), onClick: () => void window.api.revealDatabase(t.path) },
+      { label: tr('Chuyển vào thùng rác'), onClick: () => void trashTarget(t), danger: true, separator: true }
+    ]
+    return [
+      { label: tr('Mở'), onClick: () => void open(t.path) },
+      { label: tr('Đổi tên…'), onClick: () => void renameTarget(t), separator: true },
+      iconItem,
+      { label: tr('Nhân bản'), onClick: () => void act(async () => { await flush(); const to = await window.api.duplicatePage(t.path); await refresh(); await open(to) }) },
+      { label: tr('Mở trong Explorer'), onClick: () => void window.api.reveal(t.path) },
+      { label: tr('Chuyển vào thùng rác'), onClick: () => void trashTarget(t), danger: true, separator: true }
+    ]
   }
 
   /** Load the version another machine wrote; edits typed since the notice must not be saved over it. */
@@ -367,7 +477,7 @@ export function App() {
         </div>
         <button onClick={() => setSearching(true)}>{tr('Tìm kiếm')} <span style={{ float: 'right', color: 'var(--muted)' }}>{keymap.search ? displayKey(keymap.search, isMac) : ''}</span></button>
         <button onClick={journal}>{tr('Nhật ký hôm nay')}</button>
-        <button onClick={newPage}>{tr('+ Trang mới')}</button>
+        <button onClick={() => void newPage()}>{tr('+ Trang mới')}</button>
         <button onClick={() => go('newdb')}>{tr('+ Database mới')}</button>
         {conflicts.length > 0 && (
           <button className="warnbtn" onClick={() => go('conflicts')}>
@@ -377,11 +487,13 @@ export function App() {
         <button onClick={refresh}>{tr('Làm mới')}</button>
         {dbs.length > 0 && <div className="ws">{tr('Database')}</div>}
         {dbs.map((d) => (
-          <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => openDatabase(d.path)}>
-            ▦ {d.name}
+          <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => openDatabase(d.path)}
+            onContextMenu={(e) => showMenu(e, { kind: 'db', path: d.path, name: d.name, icon: d.icon })}>
+            <span className="nodeicon" aria-hidden="true">{d.icon ?? '▦'}</span>{d.name}
           </button>
         ))}
-        <Tree nodes={tree} active={page?.path ?? null} onOpen={open} />
+        <Tree nodes={tree} active={page?.path ?? null} onOpen={open} onMenu={showMenu} />
+        <div className="side-gap" onContextMenu={(e) => showMenu(e, null)} />
         <div style={{ marginTop: 'auto' }} className="side-foot">
           {inOneDrive !== null && (
             <div className="syncline" role="status">{inOneDrive ? tr('✓ Trong thư mục OneDrive') : tr('⚠ Không nằm trong OneDrive')}</div>
@@ -414,7 +526,7 @@ export function App() {
         ) : view === 'trash' ? (
           <TrashView onChanged={refresh} />
         ) : view === 'db' && openDb ? (
-          <DatabaseView key={openDb} path={openDb} onDeleted={() => { setOpenDb(null); setView('page'); void refresh() }} onOpenRow={(id) => void open(`${openDb}/${id}.md`, openDb)} />
+          <DatabaseView key={`${openDb}#${dbIconTick}`} path={openDb} onIcon={(x, y, icon) => setIconFor({ x, y, target: { kind: 'db', path: openDb, name: openDb, icon } })} onDeleted={() => { setOpenDb(null); setView('page'); void refresh() }} onOpenRow={(id) => void open(`${openDb}/${id}.md`, openDb)} />
         ) : page ? (
           <div className="pagewrap">
             <div className="doc">
@@ -427,6 +539,12 @@ export function App() {
                 <button onClick={() => window.api.reveal(page.path)}>{tr('Mở trong Explorer')}</button>
                 <button onClick={deletePage}>{tr('Xoá trang')}</button>
               </div>
+              {!rowDb && (
+                <button className={'pageicon' + (typeof page.data['icon'] === 'string' && page.data['icon'] ? '' : ' noicon')} aria-label={tr('Đổi icon')}
+                  onClick={(e) => setIconFor({ x: e.clientX, y: e.clientY + 12, target: { kind: 'page', path: page.path, name: page.path, icon: typeof page.data['icon'] === 'string' ? page.data['icon'] : undefined } })}>
+                  {typeof page.data['icon'] === 'string' && page.data['icon'] ? page.data['icon'] : tr('☺ Thêm icon')}
+                </button>
+              )}
               {rowDb && <RowProps key={rowDb} db={rowDb} id={page.path.split('/').pop()!.replace(/\.md$/, '')} beforeChange={flush} onBack={() => void openDatabase(rowDb)} onRenamed={(id) => { const to = `${rowDb}/${id}.md`; if (pending.current?.path === page.path) pending.current = { ...pending.current, path: to }; void open(to, rowDb) }} />}
               <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
@@ -480,6 +598,8 @@ export function App() {
           </div>
         ))}
       </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.target)} onClose={() => setMenu(null)} />}
+      {iconFor && <IconPicker x={iconFor.x} y={iconFor.y} current={iconFor.target.icon} onPick={(i) => void setIcon(iconFor.target, i)} onClose={() => setIconFor(null)} />}
       {searching && (
         <SearchBox
           onClose={() => { setSearching(false); setPicker(null) }}

@@ -26,6 +26,7 @@ export interface Schema {
   defaultView?: DbView
   display?: 'page' | 'inline'
   defaultTemplate?: string // name of a row template in _templates/
+  icon?: string // emoji shown in the sidebar and the database header
 }
 
 export interface Row {

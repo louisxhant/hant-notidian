@@ -10,7 +10,7 @@ import { tr } from './i18n'
 const views = (): [DbView, string, string][] => [['table', tr('Bảng'), 'table'], ['kanban', 'Kanban', 'kanban'], ['calendar', tr('Lịch'), 'calendar']]
 type Menu = null | 'sort' | 'group' | 'cols' | 'new' | `filter:${string}`
 
-export function DatabaseView({ path, onDeleted, onOpenRow }: { path: string; onDeleted: () => void; onOpenRow?: (id: string) => void }) {
+export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: string; onDeleted: () => void; onOpenRow?: (id: string) => void; onIcon?: (x: number, y: number, current?: string) => void }) {
   const [db, setDb] = useState<Database | null>(null)
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
@@ -143,7 +143,10 @@ export function DatabaseView({ path, onDeleted, onOpenRow }: { path: string; onD
 
   return (
     <div className="doc dbview">
-      <h1>{db.schema.name}</h1>
+      <h1 className="dbtitle">
+        {onIcon && <button className={'pageicon inline' + (db.schema.icon ? '' : ' noicon')} aria-label={tr('Đổi icon')} onClick={(e) => onIcon(e.clientX, e.clientY + 12, db.schema.icon)}>{db.schema.icon || '▦'}</button>}
+        {db.schema.name}
+      </h1>
       {db.schema.description && <p className="status">{db.schema.description}</p>}
 
       <div className="toolbar" role="toolbar" aria-label={tr('Công cụ database')}>
