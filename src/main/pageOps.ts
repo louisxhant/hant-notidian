@@ -192,3 +192,44 @@ export async function rewriteLinks(root: string, from: string, to: string, write
   }
   return changed
 }
+
+/** The page's title: its first line when that is a "# heading", Markdown escapes removed. */
+export function titleOf(body: string): string | null {
+  const first = body.split(/\r?\n/).find((l) => l.trim() !== '')
+  const m = first ? /^ {0,3}#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(first) : null
+  return m ? m[1].replace(/\\([\\`*_{}[\]()#+\-.!|<>~])/g, '$1').trim() || null : null
+}
+
+/** A file name Windows accepts for a title: bad characters become "-", no trailing dot/space, at most 120 characters. */
+export function fileNameFor(title: string): string | null {
+  const n = title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120).replace(/[. ]+$/, '').replace(/^\.+/, '')
+  return n || null
+}
+
+/**
+ * Keep a page's file name in step with its title, as Notion does. Rows of a database keep the
+ * database's naming; id-named pages ("page-…") keep their file and get the title in the frontmatter.
+ * Returns the page's path afterwards (unchanged when there is nothing to do or the name is taken).
+ */
+export async function syncTitle(root: string, rel: string): Promise<{ path: string; renamed: boolean; taken?: boolean }> {
+  const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : ''
+  if (await exists(join(dir ? safeJoin(root, dir) : root, 'schema.json'))) return { path: rel, renamed: false }
+  const raw = await fs.readFile(safeJoin(root, rel), 'utf8')
+  const parsed = matter(raw)
+  const title = titleOf(parsed.content)
+  if (!title) return { path: rel, renamed: false }
+  const stem = basename(rel, '.md')
+  if (/^page-[a-z0-9]+$/.test(stem)) {
+    if (parsed.data['title'] === title) return { path: rel, renamed: false }
+    parsed.data['title'] = title
+    await fs.writeFile(safeJoin(root, rel), matter.stringify(parsed.content, parsed.data), 'utf8')
+    return { path: rel, renamed: false }
+  }
+  const name = fileNameFor(title)
+  if (!name || name === stem) return { path: rel, renamed: false }
+  try {
+    return { path: await renameEntry(root, rel, name), renamed: true }
+  } catch {
+    return { path: rel, renamed: false, taken: true } // another page has that name: keep this one's file
+  }
+}

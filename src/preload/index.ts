@@ -26,6 +26,7 @@ const api = {
   resolveConflict: (c: Conflict, how: Resolution, merged?: string): Promise<void> => ipcRenderer.invoke('conflicts:resolve', c, how, merged),
   listDatabases: (): Promise<{ path: string; name: string; icon?: string }[]> => ipcRenderer.invoke('db:list'),
   renameEntry: (rel: string, name: string): Promise<string> => ipcRenderer.invoke('pages:rename', rel, name),
+  syncTitle: (rel: string): Promise<{ path: string; renamed: boolean; taken?: boolean }> => ipcRenderer.invoke('pages:syncTitle', rel),
   duplicatePage: (rel: string): Promise<string> => ipcRenderer.invoke('pages:duplicate', rel),
   setPageIcon: (rel: string, icon: string): Promise<void> => ipcRenderer.invoke('pages:setIcon', rel, icon),
   setDatabaseIcon: (rel: string, icon: string): Promise<void> => ipcRenderer.invoke('db:setIcon', rel, icon),
