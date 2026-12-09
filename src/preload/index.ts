@@ -5,7 +5,7 @@ import type { Attached, Backlink } from '../main/attachments'
 import type { TrashEntry } from '../main/trash'
 import type { Thread } from '../main/comments'
 import type { WorkspaceConfig } from '../main/config'
-import type { SearchHit } from '../main/search'
+import type { TypedHit } from '../main/search'
 import type { Schema, Column, Database } from '../main/databases'
 import type { Issue } from '../main/dbtools'
 import type { Conflict, Resolution } from '../main/conflicts'
@@ -41,7 +41,7 @@ const api = {
   importCsv: (rel?: string, name?: string): Promise<{ path: string; rows: number; skipped: string[] } | null> => ipcRenderer.invoke('db:importCsv', rel, name),
   updateCell: (rel: string, id: string, col: string, v: unknown): Promise<string> => ipcRenderer.invoke('db:updateCell', rel, id, col, v),
   deleteRow: (rel: string, id: string): Promise<void> => ipcRenderer.invoke('db:deleteRow', rel, id),
-  search: (q: string): Promise<SearchHit[]> => ipcRenderer.invoke('search:query', q),
+  search: (q: string): Promise<TypedHit[]> => ipcRenderer.invoke('search:query', q),
   readKeymap: (): Promise<Keymap> => ipcRenderer.invoke('keymap:read'),
   writeKeymap: (m: Keymap): Promise<Keymap> => ipcRenderer.invoke('keymap:write', m),
   readConfig: (): Promise<WorkspaceConfig> => ipcRenderer.invoke('config:read'),

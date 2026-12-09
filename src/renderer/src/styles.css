@@ -303,3 +303,13 @@ select.opt option { color:var(--text); font-weight:400 }
 .card .cardtitle { display:block; width:100%; padding:0; border:0; background:none; font:inherit; font-weight:700; text-align:left; color:var(--text); cursor:pointer; min-height:0 }
 .card .cardtitle:hover { color:var(--accent-strong); text-decoration:underline }
 .dbview button.chip { border:0; cursor:pointer; text-align:left; font:inherit; min-height:0; padding:2px 6px }
+
+/* search results say what they are */
+.searchbox .hithead { display:flex; align-items:center; gap:8px; width:100% }
+.searchbox .hithead strong { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.searchbox .hitkind { width:18px; text-align:center; color:var(--muted); flex:none }
+.searchbox .kindtag { flex:none; font-size:11px; font-weight:600; padding:1px 7px; border-radius:4px; background:var(--side); color:var(--muted); max-width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.searchbox .kindtag.row { background:var(--sel); color:var(--accent) }
+.searchbox .kindtag.db { background:var(--ok-bg); color:var(--ok) }
+.searchbox .path, .searchbox .snip { padding-left:26px }
+.searchbox .snip mark { background:var(--mark); color:inherit; border-radius:2px; padding:0 1px }

@@ -4,7 +4,7 @@ import { readKeymap, writeKeymap } from './keymapStore'
 import { readConfig, writeConfig, exportWorkspace, importFolder, type WorkspaceConfig } from './config'
 import { userInfo } from 'os'
 import { listThreads, addThread, reply, setResolved } from './comments'
-import { SearchIndex } from './search'
+import { SearchIndex, typeHits } from './search'
 import { app, BrowserWindow, dialog, ipcMain, shell, protocol, net } from 'electron'
 import { pathToFileURL } from 'url'
 import { extname } from 'path'
@@ -235,7 +235,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('search:query', async (_e, q: string) => {
     if (!index) throw new Error('Chưa chọn workspace')
     await index.reindex(need())
-    return index.search(q)
+    const dbs = await listDatabases(need()).catch(() => [])
+    const named = await Promise.all(dbs.map(async (d) => ({ path: d.path, name: await fsp.readFile(join(need(), d.path, 'schema.json'), 'utf8').then((t) => (JSON.parse(t) as { name?: string }).name || d.name).catch(() => d.name) })))
+    return typeHits(index.search(q), q, named)
   })
   ipcMain.handle('keymap:read', () => readKeymap(need()))
   ipcMain.handle('keymap:write', (_e, m: unknown) => writeKeymap(need(), m))
