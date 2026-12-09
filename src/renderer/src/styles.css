@@ -455,3 +455,46 @@ body.resizing { cursor:col-resize; user-select:none }
 .coleditor .colcfg { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted) }
 .coleditor .colgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:8px }
 .coleditor .mono { font-family:'JetBrains Mono', monospace }
+
+/* ---- row opened as a page: Notion-like header ---- */
+.rowprops { margin:0 0 18px; padding-bottom:14px; border-bottom:1px solid var(--line) }
+.rowprops > .crumb { display:inline-flex; gap:6px; align-items:center; font-size:13px; color:var(--muted); padding:2px 6px; margin-left:-6px; border-radius:6px; min-height:0; border:0 }
+.rowprops > .crumb:hover { background:var(--hover); color:var(--text) }
+.rowprops .pageicon { margin-top:10px }
+.rowtitle { display:block; width:100%; margin:6px 0 14px; padding:0; border:0; outline:none; resize:none; background:transparent; color:var(--text); font:700 40px/1.2 var(--content-font); field-sizing:content; overflow:hidden; overflow-wrap:anywhere }
+.rowtitle::placeholder { color:var(--muted); opacity:.5 }
+.proplist { display:flex; flex-direction:column; gap:1px }
+.proplist .prop { display:grid; grid-template-columns:minmax(120px, 200px) 1fr; align-items:start; gap:8px; min-height:34px }
+.proplist .prop.hidden { opacity:.6 }
+.rowprops .propname { display:flex; align-items:center; gap:8px; width:100%; min-height:32px; padding:4px 6px; border:0; border-radius:6px; background:transparent; color:var(--muted); font:inherit; font-size:14px; text-align:left; cursor:pointer }
+.rowprops .propname:hover { background:var(--hover) }
+.propicon { width:18px; flex:none; text-align:center; font-size:13px }
+.proplabel { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.propval { min-width:0; padding:1px 0 }
+.propval input:not([type=checkbox]), .propval select, .propval textarea { width:100%; max-width:100%; min-width:0 !important }
+.propval .propro { display:block; padding:6px 8px; color:var(--text) }
+.rowprops .propmore { align-self:flex-start; border:0; background:transparent; color:var(--muted); font:inherit; font-size:14px; padding:4px 6px; border-radius:6px; min-height:30px; cursor:pointer }
+.rowprops .propmore:hover { background:var(--hover); color:var(--text) }
+textarea.wraptext { display:block; width:100%; resize:none; field-sizing:content; min-height:34px; font:inherit; line-height:1.45; padding:6px 8px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--text); overflow:hidden; overflow-wrap:anywhere }
+textarea.wraptext:hover, textarea.wraptext:focus { border-color:var(--line); background:var(--bg); outline:none }
+.rowprops dd, .rowprops dl { margin:0 }
+
+/* ---- table: property icons, add column, wrap or one line ---- */
+.thicon { display:inline-block; width:1.3em; margin-right:4px; text-align:center; color:var(--muted); font-weight:400 }
+.dbview th.addcol { width:1%; text-align:right }
+.dbview th.addcol button.ghost { font-size:16px; padding:0 8px; min-height:26px; border:0; opacity:.7 }
+.dbview th.addcol button.ghost:hover { opacity:1 }
+.dbview table.nowrapcells th { white-space:nowrap }
+.dbview table.nowrapcells td select, .dbview table.nowrapcells td input { text-overflow:ellipsis }
+.dbview table.wrapcells th { white-space:normal }
+.dbview table.wrapcells td { vertical-align:top }
+.dbview .toolbar button.on { background:var(--hover); color:var(--text) }
+.coleditor .colicon { width:34px; min-height:34px; padding:0; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--muted); font-size:15px; cursor:pointer; flex:none }
+.coleditor .colicon:hover { background:var(--hover); color:var(--text) }
+.propedit { width:min(760px, 94vw) }
+
+.propval input:not([type=checkbox]), .propval select { border:1px solid transparent !important; background:transparent !important; border-radius:6px; min-height:32px; padding:4px 8px; font:inherit; color:var(--text) }
+.propval input:not([type=checkbox]):hover, .propval select:hover, .propval input:not([type=checkbox]):focus, .propval select:focus { background:var(--hover) !important; outline:none }
+.propval input[type=checkbox] { margin:9px 8px }
+.rowprops button.pageicon { border:0; min-height:0 }
+.rowprops button.pageicon.noicon { padding:2px 6px }
