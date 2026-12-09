@@ -20,6 +20,7 @@ import { CommentsPanel } from './CommentsPanel'
 import type { Thread } from '../../main/comments'
 import { Onboarding, type Location } from './Onboarding'
 import { Logo } from './Logo'
+import { usePanel } from './panels'
 import { describeSync, type Notice } from './syncNotice'
 import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
@@ -94,6 +95,15 @@ export function App() {
   const [focusThread, setFocusThread] = useState<string | null>(null)
   const [compose, setCompose] = useState(0)
   const [showComments, setShowComments] = useState(() => localStorage.getItem('showComments') !== '0')
+  const side = usePanel('panel.side', 260, 180, 480, 'right')
+  const right = usePanel('panel.right', 300, 220, 560, 'left')
+  const [fullWidth, setFullWidth] = useState(() => localStorage.getItem('fullWidth') === '1')
+  // Ctrl+\ hides or shows the sidebar, like Notion
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key === '\\') { e.preventDefault(); side.setOpen(!side.open) } }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [side])
   const [keymap, setKeymap] = useState<Keymap>(DEFAULT_KEYMAP)
   const [notices, setNotices] = useState<(Notice & { id: number })[]>([])
   const noticeId = useRef(0)
@@ -450,7 +460,8 @@ export function App() {
 
   return (
     <div className="app">
-      <nav className="side" aria-label={tr('Điều hướng workspace')}>
+      {side.open && <nav className="side" style={{ width: side.width }} aria-label={tr('Điều hướng workspace')}>
+        <button className="ghost panelclose" title={`${tr('Ẩn thanh bên')} (Ctrl+\\)`} aria-label={`${tr('Ẩn thanh bên')} (Ctrl+\\)`} onClick={() => side.setOpen(false)}>«</button>
         <div className="switcher">
           <button className="wsbtn" aria-haspopup="menu" aria-expanded={switcher} onClick={() => setSwitcher(!switcher)}>
             <span aria-hidden="true"><Logo size={28} /></span>
@@ -501,8 +512,10 @@ export function App() {
           <button onClick={() => go('trash')}>{tr('Thùng rác')}</button>
           <button onClick={() => { setSettingsTab(undefined); void go('settings') }}>{tr('Cài đặt')}</button>
         </div>
-      </nav>
+      </nav>}
+      {side.open && <div className="resizer" role="separator" aria-orientation="vertical" aria-label={tr('Kéo để đổi độ rộng')} title={tr('Kéo để đổi độ rộng, bấm đúp để về mặc định')} aria-valuenow={side.width} aria-valuemin={side.min} aria-valuemax={side.max} tabIndex={0} onPointerDown={side.startDrag} onKeyDown={side.onKey} onDoubleClick={side.reset} />}
       <main className="main">
+        {!side.open && <button className="ghost panelopen" title={`${tr('Hiện thanh bên')} (Ctrl+\\)`} aria-label={`${tr('Hiện thanh bên')} (Ctrl+\\)`} onClick={() => side.setOpen(true)}>»</button>}
         {view === 'settings' ? (
           <Settings key={settingsVisit} initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} lang={lang} onLang={changeLang} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle); setEditorOpts(pickOpts(c)) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
         ) : view === 'onboarding' ? (
@@ -529,7 +542,7 @@ export function App() {
           <DatabaseView key={`${openDb}#${dbIconTick}`} path={openDb} onIcon={(x, y, icon) => setIconFor({ x, y, target: { kind: 'db', path: openDb, name: openDb, icon } })} onDeleted={() => { setOpenDb(null); setView('page'); void refresh() }} onOpenRow={(id) => void open(`${openDb}/${id}.md`, openDb)} />
         ) : page ? (
           <div className="pagewrap">
-            <div className="doc">
+            <div className={fullWidth ? 'doc full' : 'doc'}>
               <div className="pagebar">
                 <span className="status" role="status">{status}</span>
                 <button aria-pressed={showComments} onClick={() => { const v = !showComments; setShowComments(v); localStorage.setItem('showComments', v ? '1' : '0') }}>
@@ -538,6 +551,8 @@ export function App() {
                 <button onClick={() => setShowHistory(true)}>{tr('Lịch sử phiên bản')}</button>
                 <button onClick={() => window.api.reveal(page.path)}>{tr('Mở trong Explorer')}</button>
                 <button onClick={deletePage}>{tr('Xoá trang')}</button>
+                <button aria-pressed={fullWidth} title={tr('Toàn chiều rộng')} onClick={() => { setFullWidth(!fullWidth); localStorage.setItem('fullWidth', fullWidth ? '0' : '1') }}>{fullWidth ? '⇥⇤' : '⇤⇥'}</button>
+                <button aria-pressed={right.open} title={right.open ? tr('Ẩn panel bên phải') : tr('Hiện panel bên phải')} aria-label={right.open ? tr('Ẩn panel bên phải') : tr('Hiện panel bên phải')} onClick={() => right.setOpen(!right.open)}>{right.open ? '⇥' : '⇤'}</button>
               </div>
               {!rowDb && (
                 <button className={'pageicon' + (typeof page.data['icon'] === 'string' && page.data['icon'] ? '' : ' noicon')} aria-label={tr('Đổi icon')}
@@ -548,11 +563,12 @@ export function App() {
               {rowDb && <RowProps key={rowDb} db={rowDb} id={page.path.split('/').pop()!.replace(/\.md$/, '')} beforeChange={flush} onBack={() => void openDatabase(rowDb)} onRenamed={(id) => { const to = `${rowDb}/${id}.md`; if (pending.current?.path === page.path) pending.current = { ...pending.current, path: to }; void open(to, rowDb) }} />}
               <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
-            <div className="rightcol">
+            {right.open && <div className="resizer" role="separator" aria-orientation="vertical" aria-label={tr('Kéo để đổi độ rộng')} title={tr('Kéo để đổi độ rộng, bấm đúp để về mặc định')} aria-valuenow={right.width} aria-valuemin={right.min} aria-valuemax={right.max} tabIndex={0} onPointerDown={right.startDrag} onKeyDown={right.onKey} onDoubleClick={right.reset} />}
+            {right.open && <div className="rightcol" style={{ width: right.width }}>
               <TocPanel items={outline} onJump={(pos) => tiptap?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()} />
               <BacklinksPanel key={'b' + page.path} page={page.path} onOpen={open} />
               {showComments && <CommentsPanel key={page.path} page={page.path} selection={selection} threads={threads} onThreads={(t) => { if (pageRef.current?.path === page.path) setThreads(t) }} me={me} focusId={focusThread} composeSignal={compose} />}
-            </div>
+            </div>}
           </div>
         ) : (
           <div className="doc status">{tr('Chọn một trang ở thanh bên hoặc tạo trang mới.')} {status}</div>

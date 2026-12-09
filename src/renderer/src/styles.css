@@ -430,3 +430,28 @@ button.ghost:hover, button.ghost.on { background:var(--hover); color:var(--text)
 .dbview .rowbtns button { border-color:transparent; color:var(--muted); opacity:0; min-height:28px; padding:2px 8px }
 .dbview tr:hover .rowbtns button, .dbview .rowbtns button:focus-visible { opacity:1 }
 .dbview .rowbtns button:hover { background:var(--hover); color:var(--text) }
+
+/* ---- panels: hide/show and drag to resize ---- */
+.side { position:relative; flex:none; width:260px }
+.panelclose { position:absolute; top:14px; right:6px; z-index:2; width:auto !important; opacity:0; font-size:14px !important }
+.side:hover .panelclose, .panelclose:focus-visible { opacity:1 }
+.panelopen { position:fixed; top:10px; left:10px; z-index:15; font-size:15px; padding:4px 9px; border:1px solid var(--line); background:var(--bg) }
+.resizer { flex:none; width:6px; margin:0 -3px; cursor:col-resize; position:relative; z-index:3; align-self:stretch; background:transparent; transition:background .15s }
+.resizer:hover, .resizer:focus-visible, body.resizing .resizer { background:var(--accent); opacity:.35; outline:none }
+body.resizing { cursor:col-resize; user-select:none }
+.pagewrap .resizer { min-height:60vh; margin:0 -14px }
+.rightcol { flex:none; max-width:none; width:300px }
+.doc.full { max-width:none }
+.pagewrap .doc.full { flex-basis:auto }
+.pagewrap { flex-wrap:nowrap }
+.pagewrap .doc { flex:1 1 auto; max-width:var(--page-w) }
+.pagewrap .doc.full { max-width:none }
+@media (max-width: 900px) {
+  .pagewrap { flex-wrap:wrap }
+  .pagewrap .resizer { display:none }
+  .pagewrap .rightcol { width:100% !important }
+}
+.pagewrap .doc { min-width:min(420px, 100%) }
+.pagewrap .rightcol { flex:0 1 auto; min-width:220px }
+.pagebar { flex-wrap:wrap }
+.pagebar button { white-space:nowrap }
