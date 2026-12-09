@@ -152,7 +152,11 @@ export async function rewriteLinks(root: string, from: string, to: string, write
   const remap = (p: string) => to + p.slice(from.length)
   const back = (p: string) => (p === to || p.startsWith(`${to}/`) ? from + p.slice(to.length) : p)
   const now = await allMarkdown(root)
-  const before = now.map(back)
+  // [[wiki]] links resolve among pages only, as in the editor: database rows are not candidates
+  const dirs = [...new Set(now.map((f) => (f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '')))]
+  const dbDirs = new Set((await Promise.all(dirs.map(async (d) => ((await exists(join(d ? safeJoin(root, d) : root, 'schema.json'))) ? d : null)))).filter((d): d is string => d !== null))
+  const pagesNow = now.filter((f) => !dbDirs.has(f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : ''))
+  const before = pagesNow.map(back)
   const changed: string[] = []
   for (const p of now) {
     const old = back(p)
@@ -165,7 +169,7 @@ export async function rewriteLinks(root: string, from: string, to: string, write
         const np = full.replace(/\.md$/i, '')
         const short = np.split('/').pop()!
         // keep the short form only while it still finds the same page
-        return `[[${!target.includes('/') && findPage(short, now, p) === full ? short : np}${alias}]]`
+        return `[[${!target.includes('/') && findPage(short, pagesNow, p) === full ? short : np}${alias}]]`
       })
       // images too: they move with a renamed folder
       .replace(/(!?\[[^\]\n]*\]\()([^)\s]+)\)/g, (all, head: string, href: string) => {

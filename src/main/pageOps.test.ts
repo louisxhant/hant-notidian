@@ -116,3 +116,16 @@ describe('rename safety', () => {
     expect(await renameEntry(root, 'Foo.md', 'foo')).toBe('foo.md')
   })
 })
+
+describe('wiki targets ignore database rows', () => {
+  it('resolves [[Old]] to the page, not a row with the same name', async () => {
+    mkdirSync(join(root, 'Notes'), { recursive: true })
+    mkdirSync(join(root, 'A'), { recursive: true })
+    writeFileSync(join(root, 'A', 'schema.json'), '{"name":"A","columns":[]}')
+    writeFileSync(join(root, 'A', 'Old.md'), 'row')
+    writeFileSync(join(root, 'Notes', 'New.md'), 'x')
+    writeFileSync(join(root, 'Home.md'), '[[Old]]\n')
+    await rewriteLinks(root, 'Notes/Old.md', 'Notes/New.md')
+    expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('[[New]]\n')
+  })
+})
