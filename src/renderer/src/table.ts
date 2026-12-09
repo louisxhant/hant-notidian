@@ -31,8 +31,9 @@ function installTableSyntax(md: MD): void {
       t.attrSet('data-md', lines.slice(t.map[0], t.map[1]).join('\n').replace(/\s+$/, ''))
     }
   })
-  // <br>, <br/>, <br /> inside a cell → line break
-  md.core.ruler.push('table_br', (state: MD) => {
+  // <br>, <br/>, <br /> inside a cell → line break. Runs before text_join, so \<br/> and &lt;br/&gt;
+  // (still separate text_special tokens then) stay literal text
+  md.core.ruler.before('text_join', 'table_br', (state: MD) => {
     let inCell = false
     for (const t of state.tokens as MD[]) {
       if (t.type === 'th_open' || t.type === 'td_open') inCell = true
@@ -92,14 +93,17 @@ const escapePipes = (s: string) => s.replace(/(\\*)\|/g, (m, bs: string) => (bs.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function cellMarkdown(state: any, cell: PMNode): string {
   const parts: string[] = []
-  cell.descendants((n) => {
-    if (!n.isTextblock) return true
+  cell.descendants((n, _pos, parent, index) => {
+    // a block leaf such as an image pasted into a cell is written inline (![alt](src)), not dropped
+    const leaf = n.isBlock && n.isLeaf && typeof state.nodes?.[n.type.name] === 'function'
+    if (!n.isTextblock && !leaf) return true
     // render into a scratch buffer: the leading "x" keeps the text from being treated as a line start
     const out = state.out, closed = state.closed
     state.out = 'x'
     state.closed = null
-    state.renderInline(n, false)
-    parts.push((state.out as string).slice(1))
+    if (leaf) state.nodes[n.type.name](state, n, parent, index)
+    else state.renderInline(n, false)
+    parts.push((state.out as string).slice(1).trim())
     state.out = out
     state.closed = closed
     return false

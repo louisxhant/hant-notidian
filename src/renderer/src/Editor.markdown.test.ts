@@ -410,6 +410,27 @@ describe('markdown tables (GFM)', () => {
     // outside a table <br/> is still plain text
     expect(make('một<br/>hai').getHTML()).not.toContain('<br>')
   })
+  it('escaped \\<br/> and &lt;br/&gt; in a cell stay literal text', () => {
+    const e = make('| a |\n| --- |\n| x\\<br/>y &lt;br/&gt; z |')
+    const cell = tables(e)[0].child(1).firstChild
+    expect(cell.textContent).toBe('x<br/>y <br/> z')
+    expect(e.getHTML()).not.toContain('<br>')
+    into(e, 'a')
+    type(e, '!')
+    const saved = md(e)
+    expect(saved).not.toMatch(/\| x<br\/>y/)
+    expect(tables(make(saved))[0].child(1).firstChild.textContent).toBe('x<br/>y <br/> z')
+  })
+  it('an image in a cell is written back, not dropped', () => {
+    const e = make('| a |\n| --- |\n| b |')
+    into(e, 'b')
+    e.chain().setImage({ src: 'anh.png', alt: 'ảnh' }).run()
+    into(e, 'a')
+    type(e, '!')
+    const saved = md(e)
+    expect(saved).toContain('![ảnh](anh.png)')
+    expect(make(saved).getHTML()).toContain('anh.png')
+  })
   it('Enter in a cell adds a line break, Tab goes to the next cell', () => {
     const e = make('| a | b |\n| --- | --- |\n| c | d |')
     into(e, 'c')
