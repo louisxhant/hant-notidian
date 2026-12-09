@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import type { Editor as TipTapEditor } from '@tiptap/react'
 import { mergeAttributes } from '@tiptap/core'
@@ -14,6 +14,8 @@ import type { Thread } from '../../main/comments'
 import { Keys } from './keys'
 import { askText } from './AskText'
 import { tr } from './i18n'
+import { CodeBlock } from './codeblock'
+import { BlockMenu, selectBlock } from './BlockMenu'
 import { DEFAULT_KEYMAP, type Keymap } from '../../main/keymap'
 import { Syntax, TextColor, TEXT_COLORS, QuoteRule, FoldHeadingRule, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
 
@@ -94,7 +96,7 @@ export function makeExtensions(pagePath = '', onThread: (id: string) => void = (
     }
   })
   return [
-    StarterKit.configure({ underline: false }), UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
+    StarterKit.configure({ underline: false, codeBlock: false }), CodeBlock, UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
     Syntax, TextColor, QuoteRule, FoldHeadingRule, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath), CommentMarks(onThread), Keys(getKeymap),
     Markdown.configure({ tightLists: true, html: false }),
     ...(inlineDb ? [InlineDatabases(inlineDb)] : [])
@@ -202,7 +204,6 @@ async function copyCode(e: TipTapEditor, say?: (m: string) => void): Promise<voi
   }
 }
 
-const LANGS = ['', 'javascript', 'typescript', 'json', 'html', 'css', 'python', 'bash', 'sql', 'yaml', 'markdown']
 
 export interface EditorOpts { markdownShortcuts: boolean; autoClose: boolean; linkPreview: boolean; spellcheck: boolean }
 export const DEFAULT_OPTS: EditorOpts = { markdownShortcuts: true, autoClose: true, linkPreview: true, spellcheck: true }
@@ -231,6 +232,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
   const [sel, setSel] = useState(0)
   const [bar, setBar] = useState<{ x: number; y: number } | null>(null)
   const [handle, setHandle] = useState<{ top: number; left: number; pos: number } | null>(null)
+  const [blockMenu, setBlockMenu] = useState<{ pos: number; x: number; y: number; current: string } | null>(null)
   const wrap = useRef<HTMLDivElement>(null)
   // handlers inside useEditor are created once, so they read the latest state through refs
   const menuRef = useRef(menu)
@@ -382,7 +384,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
     onSelectionUpdate: ({ editor: e }) => {
       const { from, to, empty } = e.state.selection
       onSelect?.(empty ? '' : e.state.doc.textBetween(from, to, ' '))
-      if (empty && !e.isActive('codeBlock') && !e.isActive('callout')) return setBar(null)
+      if (empty && !e.isActive('callout')) return setBar(null)
       const c = e.view.coordsAtPos(from)
       setBar({ x: c.left, y: Math.max(c.top - 46, 4) })
     }
@@ -393,6 +395,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
     if (editor && !editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(commentsKey, threads ?? []))
   }, [editor, threads])
 
+  const closeBlockMenu = useCallback(() => setBlockMenu(null), [])
   const items = menu ? filterCommands(menu.q) : []
   const fmt = (label: string, aria: string, active: boolean, run: () => void) => (
     <button
@@ -418,7 +421,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
         {editor && handle && editor.isEditable && (
           <div className="handle" style={{ top: handle.top, left: handle.left }}>
             <button aria-label={tr('Thêm block bên dưới')} title={tr('Thêm block bên dưới')} onMouseDown={(ev) => { ev.preventDefault(); addBelow(editor, handle.pos) }}>+</button>
-            <button aria-label={tr('Kéo để di chuyển block')} title={tr('Kéo để di chuyển')} draggable onDragStart={(ev) => dragBlock(editor, handle.pos, ev.nativeEvent)}>⋮⋮</button>
+            <button aria-label={tr('Kéo để di chuyển block')} title={tr('Kéo để di chuyển, bấm để mở menu')} draggable onDragStart={(ev) => dragBlock(editor, handle.pos, ev.nativeEvent)} onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); selectBlock(editor, handle.pos); setBlockMenu({ pos: handle.pos, x: r.left, y: r.bottom + 4, current: blockTypeOf(editor) }) }}>⋮⋮</button>
           </div>
         )}
       </div>
@@ -456,17 +459,16 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
               {Object.entries(CALLOUTS).map(([t, n]) => <option key={t} value={t}>{tr(n)}</option>)}
             </select>
           )}
-          {editor.isActive('codeBlock') && <button aria-label={tr('Sao chép khối code')} onMouseDown={(ev) => { ev.preventDefault(); void copyCode(editor, props.current.onMessage) }}>⧉</button>}
-          {editor.isActive('codeBlock') && (
-            <select
-              aria-label={tr('Ngôn ngữ khối code')}
-              value={(editor.getAttributes('codeBlock').language as string) ?? ''}
-              onChange={(e) => editor.chain().focus().updateAttributes('codeBlock', { language: e.target.value || null }).run()}
-            >
-              {LANGS.map((l) => <option key={l} value={l}>{l || tr('Văn bản')}</option>)}
-            </select>
-          )}
         </div>
+      )}
+      {editor && blockMenu && (
+        <BlockMenu
+          editor={editor}
+          {...blockMenu}
+          turnInto={(type) => { selectBlock(editor, blockMenu.pos); setBlockType(editor, type) }}
+          onCopy={() => { selectBlock(editor, blockMenu.pos); void copyCode(editor, props.current.onMessage) }}
+          onClose={closeBlockMenu}
+        />
       )}
       {menu && (
         <div role="listbox" aria-label={tr('Chèn block')} className="slash" style={{ left: menu.x, top: menu.y }}>
