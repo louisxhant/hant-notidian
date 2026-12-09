@@ -1,6 +1,6 @@
 # Ký số bản cài đặt Windows
 
-Job `installer` trong `.github/workflows/ci.yml` chạy `npm run dist` trên Windows và đưa `Notidian-Setup-<phiên bản>.exe` lên mục Artifacts của lần chạy CI (giữ 3 ngày). Job chỉ chạy khi bấm **Actions → CI → Run workflow** (chọn nhánh `main`); merge vào `main` không build bộ cài.
+Job `installer` trong `.github/workflows/ci.yml` chạy `npm run dist` trên Windows và đưa `Notidian-Setup-<phiên bản>.exe` lên mục Artifacts của lần chạy CI (giữ 3 ngày). Job chỉ chạy khi bấm **Actions → CI → Run workflow** (thường chọn nhánh `main`; chọn nhánh khác thì được bộ cài của nhánh đó, bản web của nhánh đó không phát hành); merge vào `main` không build bộ cài.
 
 - **Chưa có chứng chỉ**: bản cài đặt vẫn build được nhưng **không ký**; Windows SmartScreen sẽ cảnh báo "nhà phát hành không xác định".
 - **Có chứng chỉ**: electron-builder tự ký khi thấy hai biến môi trường `CSC_LINK` (tệp `.pfx`) và `CSC_KEY_PASSWORD`. Workflow lấy chúng từ GitHub Secrets `WIN_CSC_LINK` và `WIN_CSC_KEY_PASSWORD`.
