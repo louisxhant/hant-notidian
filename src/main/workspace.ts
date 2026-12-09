@@ -6,6 +6,7 @@ export interface PageNode {
   name: string
   path: string // relative to workspace root, '/' separated
   isDir: boolean
+  icon?: string // frontmatter `icon` of a page
   children?: PageNode[]
 }
 
@@ -25,13 +26,20 @@ export function safeJoin(root: string, rel: string): string {
   return full
 }
 
-/** Pages named by id (page-xxxx.md) show the title stored in their frontmatter. */
-async function displayName(root: string, rel: string, stem: string): Promise<string> {
-  if (!/^page-[0-9a-z]+$/.test(stem)) return stem
+/**
+ * Name and icon of a page for the sidebar. Pages named by id (page-xxxx.md) show the title stored in
+ * their frontmatter; any page may carry an `icon`.
+ */
+async function pageMeta(root: string, rel: string, stem: string): Promise<{ name: string; icon?: string }> {
   try {
-    const t = matter(await fs.readFile(join(root, rel), 'utf8')).data['title']
-    return typeof t === 'string' && t.trim() ? t.trim() : stem
-  } catch { return stem }
+    const raw = await fs.readFile(join(root, rel), 'utf8')
+    if (!raw.startsWith('---')) return { name: stem }
+    const data = matter(raw).data
+    const t = data['title']
+    const name = /^page-[0-9a-z]+$/.test(stem) && typeof t === 'string' && t.trim() ? t.trim() : stem
+    const icon = typeof data['icon'] === 'string' && data['icon'] ? data['icon'] : undefined
+    return icon ? { name, icon } : { name }
+  } catch { return { name: stem } }
 }
 
 export async function listPages(root: string, dir = ''): Promise<PageNode[]> {
@@ -46,7 +54,7 @@ export async function listPages(root: string, dir = ''): Promise<PageNode[]> {
       if (isDb) continue
       nodes.push({ name: e.name, path: rel, isDir: true, children: await listPages(root, rel) })
     } else if (e.name.endsWith('.md')) {
-      nodes.push({ name: await displayName(root, rel, e.name.replace(/\.md$/, '')), path: rel, isDir: false })
+      nodes.push({ ...(await pageMeta(root, rel, e.name.replace(/\.md$/, ''))), path: rel, isDir: false })
     }
   }
   return nodes.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, 'vi'))

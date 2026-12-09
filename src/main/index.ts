@@ -12,6 +12,7 @@ import { snapshotBefore, listVersions, readVersion, restoreVersion } from './his
 import { syncStatus, oneDriveInfo } from './syncstatus'
 import { startSyncWatch, type SyncWatch } from './syncwatch'
 import { saveAttachment, allPages, backlinks, isImage } from './attachments'
+import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder } from './pageOps'
 import { addRecent, loadRecent, existingOnly, removeRecent } from './recent'
 import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
@@ -52,6 +53,23 @@ function watchRoot(): void {
   })
 }
 
+/**
+ * Tell the sync watcher that these paths (pages, or folders: every page inside) were just changed by the app,
+ * so it does not report them as edits from another machine.
+ */
+async function markOwn(rels: string[]): Promise<void> {
+  if (!watch || !root) return
+  const w = watch
+  const all: string[] = []
+  const walk = async (rel: string): Promise<void> => {
+    const st = await fsp.stat(join(root!, rel)).catch(() => null)
+    if (st?.isDirectory()) for (const n of await fsp.readdir(join(root!, rel))) await walk(`${rel}/${n}`)
+    else all.push(rel) // a page, or a path that no longer exists after a rename
+  }
+  for (const r of rels) await walk(r)
+  await Promise.all(all.map((r) => w.ownWrite(r, async () => undefined)))
+}
+
 /** Snapshots live in %LOCALAPPDATA%, never inside the synced workspace. */
 const snapshotDir = (ws: string) => join(dataDir(), 'snapshots', createHash('sha1').update(ws.toLowerCase()).digest('hex').slice(0, 12))
 
@@ -84,6 +102,8 @@ function createWindow(): void {
     height: 820,
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false }
   })
+  // Electron's stock File/Edit/View/Window bar does nothing for this app; editing keys work without it
+  win.removeMenu()
   // never let a link replace the app: external links open in the browser, everything else is blocked
   const w = win
   w.on('closed', () => { win = null })
@@ -201,7 +221,13 @@ app.whenReady().then(async () => {
   ipcMain.handle('pages:readRaw', (_e, rel: string) => readRaw(need(), rel))
   ipcMain.handle('conflicts:list', () => listConflicts(need()))
   ipcMain.handle('conflicts:resolve', (_e, c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged))
-  ipcMain.handle('db:list', () => listDatabases(need()))
+  ipcMain.handle('db:list', () => listDatabasesWithIcons(need()))
+  ipcMain.handle('pages:rename', async (_e, rel: string, name: string) => { const to = await renameEntry(need(), rel, name); await markOwn([rel, to]); return to })
+  ipcMain.handle('pages:duplicate', async (_e, rel: string) => { const to = await duplicatePage(need(), rel); await markOwn([to]); return to })
+  ipcMain.handle('pages:setIcon', (_e, rel: string, icon: string) => ownWrite(rel, () => setPageIcon(need(), rel, icon)))
+  ipcMain.handle('db:setIcon', (_e, rel: string, icon: string) => setDatabaseIcon(need(), rel, icon))
+  ipcMain.handle('db:rename', async (_e, rel: string, name: string) => { const to = await renameDatabase(need(), rel, name); await markOwn([rel, to]); return to })
+  ipcMain.handle('folders:create', (_e, rel: string) => createFolder(need(), rel))
   ipcMain.handle('db:create', (_e, schema: Schema) => createDatabase(need(), schema))
   ipcMain.handle('db:read', (_e, rel: string) => readDatabase(need(), rel))
   ipcMain.handle('db:updateSchema', (_e, rel: string, cols: Column[]) => updateSchema(need(), rel, cols))

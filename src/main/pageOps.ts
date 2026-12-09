@@ -1,0 +1,115 @@
+import { promises as fs } from 'fs'
+import { join, dirname, basename } from 'path'
+import matter from 'gray-matter'
+import { safeJoin } from './workspace'
+import { listDatabases } from './databases'
+
+/** Characters Windows refuses in a file name, plus control characters. */
+const BAD_NAME = /[\\/:*?"<>|\x00-\x1f]/
+
+export function checkName(name: string): string {
+  const n = name.trim()
+  if (!n) throw new Error('Tên không được để trống')
+  if (BAD_NAME.test(n) || n.startsWith('.') || /[. ]$/.test(n)) throw new Error('Tên có ký tự không dùng được trong tên file')
+  return n
+}
+
+const exists = (p: string) => fs.access(p).then(() => true, () => false)
+
+/** An icon is one short emoji or symbol; empty removes it. */
+export function checkIcon(icon: string): string {
+  const v = icon.trim()
+  if ([...v].length > 8) throw new Error('Icon quá dài')
+  return v
+}
+
+/** Rename a page (.md) or a folder in place; returns the new relative path. */
+export async function renameEntry(root: string, rel: string, name: string): Promise<string> {
+  const from = safeJoin(root, rel)
+  const isPage = rel.endsWith('.md')
+  const next = checkName(name.replace(/\.md$/i, '')) + (isPage ? '.md' : '')
+  const parent = dirname(rel) === '.' ? '' : dirname(rel).replace(/\\/g, '/')
+  const to = parent ? `${parent}/${next}` : next
+  if (to === rel) return rel
+  const target = safeJoin(root, to)
+  // a case-only rename is the same file on Windows; anything else must not overwrite
+  if (to.toLowerCase() !== rel.toLowerCase() && (await exists(target))) throw new Error('Đã có trang hoặc thư mục cùng tên')
+  await fs.rename(from, target)
+  return to
+}
+
+/** Copy a page next to itself as "Name (bản sao).md", "Name (bản sao 2).md"…; the copy gets no page id. */
+export async function duplicatePage(root: string, rel: string): Promise<string> {
+  const raw = await fs.readFile(safeJoin(root, rel), 'utf8')
+  const parsed = matter(raw)
+  delete parsed.data['id'] // comments belong to the original
+  const parent = dirname(rel) === '.' ? '' : dirname(rel).replace(/\\/g, '/')
+  const base = basename(rel, '.md')
+  let n = 1
+  let to = ''
+  do {
+    const name = `${base} (bản sao${n > 1 ? ` ${n}` : ''}).md`
+    to = parent ? `${parent}/${name}` : name
+    n++
+  } while (await exists(safeJoin(root, to)))
+  await fs.writeFile(safeJoin(root, to), Object.keys(parsed.data).length ? matter.stringify(parsed.content, parsed.data) : parsed.content, 'utf8')
+  return to
+}
+
+/** Set or clear the icon of a page (frontmatter `icon`). */
+export async function setPageIcon(root: string, rel: string, icon: string): Promise<void> {
+  const file = safeJoin(root, rel)
+  const parsed = matter(await fs.readFile(file, 'utf8'))
+  const v = checkIcon(icon)
+  if (v) parsed.data['icon'] = v
+  else delete parsed.data['icon']
+  const text = Object.keys(parsed.data).length ? matter.stringify(parsed.content, parsed.data) : parsed.content
+  const tmp = `${file}.${process.pid}.tmp`
+  await fs.writeFile(tmp, text, 'utf8')
+  await fs.rename(tmp, file)
+}
+
+/** Set or clear the icon of a database (schema.json `icon`). */
+export async function setDatabaseIcon(root: string, rel: string, icon: string): Promise<void> {
+  const file = join(safeJoin(root, rel), 'schema.json')
+  const schema = JSON.parse(await fs.readFile(file, 'utf8'))
+  const v = checkIcon(icon)
+  if (v) schema.icon = v
+  else delete schema.icon
+  const tmp = `${file}.${process.pid}.tmp`
+  await fs.writeFile(tmp, JSON.stringify(schema, null, 2) + '\n', 'utf8')
+  await fs.rename(tmp, file)
+}
+
+/** Rename a database: its folder and the name in schema.json. Returns the new folder path. */
+export async function renameDatabase(root: string, rel: string, name: string): Promise<string> {
+  const n = checkName(name)
+  const to = await renameEntry(root, rel, n)
+  const file = join(safeJoin(root, to), 'schema.json')
+  const schema = JSON.parse(await fs.readFile(file, 'utf8'))
+  schema.name = n
+  await fs.writeFile(file, JSON.stringify(schema, null, 2) + '\n', 'utf8')
+  return to
+}
+
+/** Databases with their icon, for the sidebar. */
+export async function listDatabasesWithIcons(root: string): Promise<{ path: string; name: string; icon?: string }[]> {
+  const out: { path: string; name: string; icon?: string }[] = []
+  for (const d of await listDatabases(root)) {
+    // only schema.json: reading every row just for the sidebar would be slow on big databases
+    const icon = await fs.readFile(join(safeJoin(root, d.path), 'schema.json'), 'utf8').then((t) => JSON.parse(t).icon as unknown, () => undefined)
+    out.push(typeof icon === 'string' && icon ? { ...d, icon } : d)
+  }
+  return out
+}
+
+/** New folder `name` inside `parent` ('' = workspace root); never reuses an existing one. */
+export async function createFolder(root: string, rel: string): Promise<string> {
+  const parts = rel.split('/')
+  const name = checkName(parts.pop() ?? '')
+  const to = [...parts, name].filter(Boolean).join('/')
+  const full = safeJoin(root, to)
+  if (await exists(full)) throw new Error('Đã có trang hoặc thư mục cùng tên')
+  await fs.mkdir(full)
+  return to
+}
