@@ -51,7 +51,8 @@ let rootsCache: { at: number; roots: Promise<string[]> } | null = null
 const listCache = new Map<string, { at: number; list: Promise<string[]> }>()
 
 const defaults: CloudDeps = {
-  platform: process.platform,
+  // this module also ends up in the renderer bundle (through shared modules), where there is no process
+  platform: typeof process === 'undefined' ? ('browser' as NodeJS.Platform) : process.platform,
   stat: (file) => fs.stat(file),
   syncRoots: () => {
     if (!rootsCache || Date.now() - rootsCache.at > ROOTS_TTL_MS) rootsCache = { at: Date.now(), roots: windowsSyncRoots() }
