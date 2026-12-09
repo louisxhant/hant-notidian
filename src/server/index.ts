@@ -182,6 +182,17 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     req.on('error', fail)
   })
 
+  /**
+   * Every open page shares this server: changes run one at a time, so two pages saving at once cannot interleave
+   * read-modify-write steps or temporary files. Reads do not wait.
+   */
+  let queue: Promise<unknown> = Promise.resolve()
+  const serial = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = queue.then(run, run)
+    queue = next.catch(() => undefined)
+    return next
+  }
+
   async function api(req: IncomingMessage, res: ServerResponse, channel: string): Promise<void> {
     const fn = core.handlers[channel]
     if (!fn) return send(res, 404, { error: 'Không có lệnh này' })
@@ -205,7 +216,8 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
       return send(res, (e as { status?: number }).status ?? 400, { error: (e as Error).message })
     }
     try {
-      const value = await upload.run({ ...(file ? { file } : {}) }, async () => fn(...args))
+      const run = () => upload.run({ ...(file ? { file } : {}) }, async () => fn(...args))
+      const value = await (changedPath(channel, args) === null ? run() : serial(run))
       send(res, 200, { value: value === undefined ? null : value })
       const changed = changedPath(channel, args)
       if (changed !== null) { tellOthers(String(req.headers['x-notidian-client'] ?? ''), changed); pushSoon(changed) }
@@ -233,7 +245,10 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     }
     if (opts.download) headers['Content-Disposition'] = contentDisposition('attachment', opts.download)
     res.writeHead(200, headers)
-    createReadStream(abs).pipe(res)
+    // the file can vanish or fail after stat: end this response, never the server
+    const stream = createReadStream(abs)
+    stream.on('error', () => res.destroy())
+    stream.pipe(res)
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {

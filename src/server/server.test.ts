@@ -133,6 +133,12 @@ describe('web server', () => {
     await a.stop(); await b.stop()
   })
 
+  it('runs saves from several pages one at a time', async () => {
+    const saves = await Promise.all(Array.from({ length: 12 }, (_, i) => call('pages:write', ['Chao.md', {}, `bản ${i}\n`])))
+    expect(saves.map((r) => r.status)).toEqual(Array(12).fill(200))
+    expect(readFileSync(join(ws, 'Chao.md'), 'utf8')).toContain('bản 11')
+  })
+
   it('names the row file for row edits', () => {
     expect(changedPath('db:updateCell', ['Việc', 'row-1', 'title', 'x'])).toBe('Việc/row-1.md')
     expect(changedPath('pages:read', ['a.md'])).toBeNull()

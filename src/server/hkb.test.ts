@@ -5,6 +5,7 @@ import { join } from 'path'
 import { createHash } from 'crypto'
 import { createMirror, rowChanges, Refused, type HkbApi, type HkbTask, type Index } from './hkb'
 import { readDatabase, updateCell, addRow } from '../main/databases'
+import matter from 'gray-matter'
 
 const ver = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12)
 
@@ -129,6 +130,9 @@ describe('HKB mirror', () => {
     writeFileSync(join(ws, 'HKB/knowledge/new-note.md'), '# Ghi chú mới\n')
     await m.sync()
     expect(h.docs.get('knowledge/new-note.md')).toBe('# Ghi chú mới\n')
+    expect(read('HKB/knowledge/new-note.md')).toBe('# Ghi chú mới\n') // not removed as "gone from HKB"
+    await m.sync()
+    expect(read('HKB/knowledge/new-note.md')).toBe('# Ghi chú mới\n')
   })
 
   it('sends only the cells changed in Notidian, so HKB changes to other fields stay', async () => {
@@ -185,6 +189,61 @@ describe('HKB mirror', () => {
     h.tasks.delete(id)
     await m.sync()
     expect(existsSync(join(ws, `HKB/Tasks/task-${id}.md`))).toBe(false)
+  })
+})
+
+describe('HKB mirror keeps what belongs to Notidian', () => {
+  it('keeps the page id of comments, icons and added columns on rows HKB rewrites', async () => {
+    const h = fakeHkb()
+    const id = h.add({ title: 'Có bình luận' })
+    const m = createMirror(ws, stateFile, h.api, { log: () => {} })
+    await m.sync()
+    const file = join(ws, `HKB/Tasks/task-${id}.md`)
+    writeFileSync(file, readFileSync(file, 'utf8').replace('hkb_id: 1', 'hkb_id: 1\nid: page-abc\nicon: 🔥\nghi_chu: riêng'))
+    await m.sync() // a local change with no HKB field changed: nothing sent
+    expect(h.calls.filter((c) => c.kind === 'task')).toHaveLength(0)
+    Object.assign(h.tasks.get(id)!, { title: 'Đổi từ HKB', version: 2 })
+    await m.sync()
+    const data = matter(readFileSync(file, 'utf8')).data
+    expect(data).toMatchObject({ title: 'Đổi từ HKB', id: 'page-abc', icon: '🔥', ghi_chu: 'riêng', hkb_id: 1 })
+  })
+
+  it('keeps a page icon when HKB text arrives', async () => {
+    const h = fakeHkb()
+    const m = createMirror(ws, stateFile, h.api, { log: () => {} })
+    await m.sync()
+    writeFileSync(join(ws, 'HKB/knowledge/index.md'), '---\nicon: 📚\n---\n# Mục lục\n')
+    await m.sync()
+    h.docs.set('knowledge/index.md', '# Mục lục v2\n')
+    await m.sync()
+    const page = matter(read('HKB/knowledge/index.md'))
+    expect(page.data).toEqual({ icon: '📚' })
+    expect(page.content).toContain('# Mục lục v2')
+    expect(h.docs.get('knowledge/index.md')).toBe('# Mục lục v2\n') // no echo back to HKB
+  })
+
+  it('does not overwrite a row edited while its change was being sent', async () => {
+    const h = fakeHkb()
+    const id = h.add({ title: 'A' })
+    const file = join(ws, `HKB/Tasks/task-${id}.md`)
+    const slow: HkbApi = {
+      ...h.api,
+      async saveTask(i, changes, expected) {
+        const r = await h.api.saveTask(i, changes, expected)
+        writeFileSync(file, readFileSync(file, 'utf8').replace('priority: normal', 'priority: urgent')) // typed meanwhile
+        return r
+      }
+    }
+    const m = createMirror(ws, stateFile, slow, { log: () => {} })
+    await m.sync()
+    await updateCell(ws, 'HKB/Tasks', `task-${id}`, 'status', 'doing')
+    await m.sync()
+    expect(readFileSync(file, 'utf8')).toContain('priority: urgent')
+    await m.sync() // the later edit is sent next round, alone
+    expect(h.tasks.get(id)!.priority).toBe('urgent')
+    expect(h.tasks.get(id)!.status).toBe('doing')
+    const last = h.calls.filter((c) => c.kind === 'task').pop()!.arg as { changes: Record<string, unknown> }
+    expect(last.changes).toEqual({ priority: 'urgent' })
   })
 })
 
