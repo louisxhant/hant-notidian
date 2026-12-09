@@ -13,7 +13,8 @@ import { PropertyMenu, AddPropertyMenu, propIcon } from './PropertyMenu'
 
 const views = (): [DbView, string, string][] => [['table', tr('Bảng'), 'table'], ['kanban', 'Kanban', 'kanban'], ['calendar', tr('Lịch'), 'calendar']]
 type Menu = null | 'sort' | 'group' | 'cols' | 'new' | `filter:${string}`
-const ROWBTNS_W = 120
+// the row actions (Open, Delete) scale with the font size and language, so their column is sized in em
+const ROWBTNS_W = '11em'
 const MIN_W = 60
 
 /** Starting width of a table column, by what it holds (a column can then be dragged wider or narrower). */
@@ -145,7 +146,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
 
   const groupCol = columns.find((c) => c.id === groupBy)
   const widthOf = (c: Column) => widths[c.id] ?? defaultWidth(c, c.id === columns[0]?.id)
-  const tableW = visible.reduce((s, c) => s + widthOf(c), 0) + ROWBTNS_W
+  const tableW = `calc(${visible.reduce((s, c) => s + widthOf(c), 0)}px + ${ROWBTNS_W})`
   const table = (
     <div className="tablescroll">
     <table className={'dbtable ' + (wrap ? 'wrapcells' : 'nowrapcells')} style={{ width: tableW }}>

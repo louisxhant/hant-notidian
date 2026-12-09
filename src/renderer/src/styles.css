@@ -587,3 +587,4 @@ textarea.wraptext:hover, textarea.wraptext:focus { border-color:var(--line); bac
 .optpop .optrow .optcreate { color:var(--muted); font-size:13px }
 .optpop .optedit { display:flex; align-items:center; gap:8px; margin:0; padding:8px 12px; border:0; border-top:1px solid var(--line); background:transparent; color:var(--text); font:inherit; text-align:left; cursor:pointer }
 .optpop .optedit:hover { background:var(--hover) }
+.dbview table.dbtable td.rowbtns { white-space:normal; text-overflow:clip }

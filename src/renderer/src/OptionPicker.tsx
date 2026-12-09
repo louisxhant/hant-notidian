@@ -64,7 +64,8 @@ export function OptionPicker({ col: c, value, label, onChange, onAddOption, onEd
     const r = anchor.current!.getBoundingClientRect()
     setQ('')
     setActive(0)
-    setOpen({ x: r.left, y: r.top, w: Math.max(r.width, 260) })
+    // never wider than the window (a widened column in a narrowed window)
+    setOpen({ x: r.left, y: r.top, w: Math.min(Math.max(r.width, 260), window.innerWidth - 16) })
   }
   const close = () => { setOpen(null); anchor.current?.focus() }
 
@@ -82,7 +83,7 @@ export function OptionPicker({ col: c, value, label, onChange, onAddOption, onEd
     const h = el.offsetHeight
     const below = open.y + h <= window.innerHeight - 8
     el.style.top = `${below ? open.y : Math.max(8, window.innerHeight - h - 8)}px`
-    el.style.left = `${Math.min(open.x, window.innerWidth - el.offsetWidth - 8)}px`
+    el.style.left = `${Math.max(8, Math.min(open.x, window.innerWidth - el.offsetWidth - 8))}px`
   })
 
   const choose = (o: string) => {
@@ -99,8 +100,12 @@ export function OptionPicker({ col: c, value, label, onChange, onAddOption, onEd
     setQ('')
   }
   const key = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') { e.preventDefault(); close() }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, total - 1)) }
+    // Enter that confirms an IME composition (Japanese, Vietnamese Telex...) is not a choice
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    if (e.key === 'Escape') { e.preventDefault(); close(); return }
+    // other buttons in the dropdown (remove a pill, Edit property) keep their own Enter / Space
+    if (e.target !== input.current) return
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, total - 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)) }
     else if (e.key === 'Enter') {
       e.preventDefault()
