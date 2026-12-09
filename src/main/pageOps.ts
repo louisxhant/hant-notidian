@@ -133,13 +133,10 @@ async function allMarkdown(root: string, dir = ''): Promise<string[]> {
 /** Apply `fn` to the text outside fenced code blocks and `inline code`: those are examples, not links. */
 export function outsideCode(text: string, fn: (part: string) => string): string {
   const code = /(^|\n)[ ]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ ]{0,3}\2[^\n]*(?=\n|$)|$)|(`+)[^`]*?\3/g
-  let out = ''
-  let at = 0
-  for (const m of text.matchAll(code)) {
-    out += fn(text.slice(at, m.index)) + m[0]
-    at = (m.index ?? 0) + m[0].length
-  }
-  return out + fn(text.slice(at))
+  const saved: string[] = []
+  // code becomes a placeholder, so a link whose label holds `code` still reaches `fn` in one piece
+  const masked = text.replace(code, (m) => `\u0000${saved.push(m) - 1}\u0000`)
+  return fn(masked).replace(/\u0000(\d+)\u0000/g, (_, i: string) => saved[Number(i)])
 }
 
 /**
@@ -148,22 +145,46 @@ export function outsideCode(text: string, fn: (part: string) => string): string 
  * `write` saves a changed file; returns the files changed.
  */
 export async function rewriteLinks(root: string, from: string, to: string, write: (rel: string, text: string) => Promise<void> = async (rel, text) => fs.writeFile(safeJoin(root, rel), text, 'utf8')): Promise<string[]> {
-  const moved = (p: string) => p === from || p.startsWith(`${from}/`)
-  const remap = (p: string) => to + p.slice(from.length)
+  const { now, pagesNow, back } = await linkContext(root, from, to)
+  const changed: string[] = []
+  for (const p of now) {
+    const text = await fs.readFile(safeJoin(root, p), 'utf8')
+    const next = relinkText(text, p, back(p), from, to, pagesNow)
+    if (next !== text) { await write(p, next); changed.push(p) }
+  }
+  return changed
+}
+
+/** The workspace's Markdown files after a rename, the pages among them, and how to map a path back to before it. */
+async function linkContext(root: string, from: string, to: string) {
   const back = (p: string) => (p === to || p.startsWith(`${to}/`) ? from + p.slice(to.length) : p)
   const now = await allMarkdown(root)
   // [[wiki]] links resolve among pages only, as in the editor: database rows are not candidates
   const dirs = [...new Set(now.map((f) => (f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '')))]
   const dbDirs = new Set((await Promise.all(dirs.map(async (d) => ((await exists(join(d ? safeJoin(root, d) : root, 'schema.json'))) ? d : null)))).filter((d): d is string => d !== null))
   const pagesNow = now.filter((f) => !dbDirs.has(f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : ''))
+  return { now, pagesNow, back }
+}
+
+/**
+ * Text the editor still holds from before a rename (an edit typed while it ran): give it the same
+ * link rewrite the files on disk got, so saving it does not bring the old links back.
+ */
+export async function relinkPending(root: string, from: string, to: string, page: string, text: string): Promise<string> {
+  const { pagesNow, back } = await linkContext(root, from, to)
+  return relinkText(text, page, back(page), from, to, pagesNow)
+}
+
+/** One file's text with links to `from` (and anything inside it) pointed at `to`; `p` is its path now, `old` before the rename. */
+export function relinkText(text: string, p: string, old: string, from: string, to: string, pagesNow: string[]): string {
+  const moved = (x: string) => x === from || x.startsWith(`${from}/`)
+  const remap = (x: string) => to + x.slice(from.length)
+  const back = (x: string) => (x === to || x.startsWith(`${to}/`) ? from + x.slice(to.length) : x)
   const before = pagesNow.map(back)
-  const changed: string[] = []
-  for (const p of now) {
-    const old = back(p)
-    const text = await fs.readFile(safeJoin(root, p), 'utf8')
+  {
     // frontmatter is YAML: left exactly as written, only the Markdown body is rewritten
     const fm = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[0] ?? ''
-    const next = fm + outsideCode(text.slice(fm.length), (part) => part
+    return fm + outsideCode(text.slice(fm.length), (part) => part
       .replace(/\[\[([^\]\n|]+)((?:\|[^\]\n]*)?)\]\]/g, (all, target: string, alias: string) => {
         const hit = findPage(target, before, old)
         if (!hit) return all
@@ -188,7 +209,5 @@ export async function rewriteLinks(root: string, from: string, to: string, write
         const dest = `${relFromPage(p, remap(target))}${hash}`.replace(/[()]/g, (c) => `\\${c}`)
         return `${head}${dest}${title})`
       }))
-    if (next !== text) { await write(p, next); changed.push(p) }
   }
-  return changed
 }

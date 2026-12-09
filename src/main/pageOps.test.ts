@@ -5,7 +5,7 @@ import { join } from 'path'
 import { writePage, listPages, readPage } from './workspace'
 import { createDatabase } from './databases'
 import { moveHistory } from './history'
-import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, checkName, rewriteLinks } from './pageOps'
+import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, checkName, rewriteLinks, relinkPending } from './pageOps'
 
 let root: string
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'ops-')) })
@@ -168,5 +168,18 @@ describe('rewrite edge cases', () => {
     mkdirSync(join(root, 'Bad'))
     writeFileSync(join(root, 'Bad', 'schema.json'), '{ broken')
     expect((await listDatabasesWithIcons(root)).map((d) => d.path).sort()).toEqual(['Bad', 'Good'])
+  })
+})
+
+describe('code inside link labels, and text typed during a rename', () => {
+  it('rewrites a link whose label is inline code', async () => {
+    writeFileSync(join(root, 'New.md'), 'x')
+    writeFileSync(join(root, 'Home.md'), '[`API`](Old.md) and `[[Old]]`\n')
+    await rewriteLinks(root, 'Old.md', 'New.md')
+    expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('[`API`](New.md) and `[[Old]]`\n')
+  })
+  it('relinks text the editor still holds', async () => {
+    writeFileSync(join(root, 'New.md'), 'x')
+    expect(await relinkPending(root, 'Old.md', 'New.md', 'New.md', 'self [[Old]] and [a](Old.md)')).toBe('self [[New]] and [a](New.md)')
   })
 })

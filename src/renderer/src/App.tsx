@@ -121,7 +121,11 @@ export function App() {
     pending.current = null
     // an edit queued under a path that was just renamed belongs to the page's new path
     const r = renamed.current
-    if (p && r && (p.path === r.from || p.path.startsWith(`${r.from}/`))) p.path = r.to + p.path.slice(r.from.length)
+    if (p && r) {
+      if (p.path === r.from || p.path.startsWith(`${r.from}/`)) p.path = r.to + p.path.slice(r.from.length)
+      // the files got their links rewritten by the rename; this text, typed meanwhile, gets the same
+      p.md = await window.api.relinkPending(r.from, r.to, p.path, p.md).catch(() => p.md)
+    }
     if (p) await window.api.writePage(p.path, p.data, p.md)
   }, [])
 

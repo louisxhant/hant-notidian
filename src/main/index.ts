@@ -12,7 +12,7 @@ import { snapshotBefore, listVersions, readVersion, restoreVersion, moveHistory 
 import { syncStatus, oneDriveInfo } from './syncstatus'
 import { startSyncWatch, type SyncWatch } from './syncwatch'
 import { saveAttachment, allPages, backlinks, isImage } from './attachments'
-import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, rewriteLinks } from './pageOps'
+import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, rewriteLinks, relinkPending } from './pageOps'
 import { addRecent, loadRecent, existingOnly, removeRecent } from './recent'
 import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
@@ -230,6 +230,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('conflicts:list', () => listConflicts(need()))
   ipcMain.handle('conflicts:resolve', (_e, c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged))
   ipcMain.handle('db:list', () => listDatabasesWithIcons(need()))
+  ipcMain.handle('pages:relinkPending', (_e, from: string, to: string, page: string, text: string) => relinkPending(need(), from, to, page, text))
   ipcMain.handle('pages:rename', async (_e, rel: string, name: string) => { const to = await renameEntry(need(), rel, name); await markOwn([rel, to]); await relink(rel, to); return to })
   ipcMain.handle('pages:duplicate', async (_e, rel: string) => { const to = await duplicatePage(need(), rel); await markOwn([to]); return to })
   ipcMain.handle('pages:setIcon', (_e, rel: string, icon: string) => ownWrite(rel, () => setPageIcon(need(), rel, icon)))
