@@ -22,7 +22,7 @@ type Node =
 
 export class FormulaError extends Error {}
 
-type Tok = { t: 'num' | 'str' | 'id' | 'op'; v: string; at: number }
+type Tok = { t: 'num' | 'str' | 'id' | 'op'; v: string; at: number; end?: number }
 
 const MAX_LEN = 4000
 const MAX_DEPTH = 64
@@ -48,7 +48,7 @@ function tokenize(src: string): Tok[] {
         if (src[j] === '\\' && j + 1 < src.length) { j++; s += src[j] === 'n' ? '\n' : src[j] } else s += src[j]
       }
       if (j >= src.length) throw new FormulaError('Thiếu dấu đóng chuỗi')
-      out.push({ t: 'str', v: s, at: i })
+      out.push({ t: 'str', v: s, at: i, end: j + 1 })
       i = j + 1
       continue
     }
@@ -315,4 +315,47 @@ export function evaluateFormula(src: string | Node, ctx: FormulaContext): FValue
   const v = evalNode(node, ctx)
   if (typeof v === 'number' && !Number.isFinite(v)) throw new FormulaError('Kết quả không phải số hữu hạn')
   return v
+}
+
+/**
+ * Properties a formula reads: the literal names in prop("…"), and `dynamic` when a prop() name is
+ * computed (then any property may be read). Throws FormulaError when it does not parse.
+ */
+export function formulaRefs(src: string): { names: string[]; dynamic: boolean } {
+  const names = new Set<string>()
+  let dynamic = false
+  const walk = (n: Node): void => {
+    if (n.k === 'call') {
+      if (n.name === 'prop') {
+        if (n.args[0]?.k === 'str') names.add(n.args[0].v)
+        else dynamic = true
+      }
+      n.args.forEach(walk)
+    } else if (n.k === 'un') walk(n.a)
+    else if (n.k === 'bin') { walk(n.a); walk(n.b) }
+  }
+  walk(parseFormula(src))
+  return { names: [...names], dynamic }
+}
+
+/**
+ * The formula with every prop("old") written as prop("new") for renamed properties (`renames`: old
+ * name -> new name; names compare without case, as prop() looks them up). Text that does not
+ * tokenize is returned unchanged.
+ */
+export function renameFormulaProps(src: string, renames: Map<string, string>): string {
+  let toks: Tok[]
+  try { toks = tokenize(src) } catch { return src }
+  const byLower = new Map([...renames].map(([k, v]) => [k.toLowerCase(), v]))
+  let out = ''
+  let last = 0
+  for (let i = 0; i + 3 < toks.length; i++) {
+    const [f, open, s, close] = toks.slice(i, i + 4)
+    if (f.t !== 'id' || f.v.toLowerCase() !== 'prop' || open.t !== 'op' || open.v !== '(' || s.t !== 'str' || close.t !== 'op' || close.v !== ')') continue
+    const to = byLower.get(s.v.toLowerCase())
+    if (to === undefined) continue
+    out += src.slice(last, s.at) + JSON.stringify(to)
+    last = s.end!
+  }
+  return out + src.slice(last)
 }

@@ -535,7 +535,9 @@ export const EN: Dict = {
   'Thêm tệp hoặc liên kết vào {prop}': 'Add a file or link to {prop}',
   'Thêm vào {prop}': 'Add to {prop}',
   'Tên, cách nhau bằng dấu phẩy': 'Names, separated by commas',
-  'Xem trên bản đồ': 'Show on map'
+  'Xem trên bản đồ': 'Show on map',
+  'bỏ qua liên kết vì nhiều dòng trùng tên: {list}': 'links skipped because several rows share the title: {list}',
+  'bỏ qua liên kết không tìm thấy: {list}': 'links skipped because no row matches: {list}'
 }
 
 export const JA: Dict = {
@@ -1061,7 +1063,9 @@ export const JA: Dict = {
   'Thêm tệp hoặc liên kết vào {prop}': '{prop} にファイルまたはリンクを追加',
   'Thêm vào {prop}': '{prop} に追加',
   'Tên, cách nhau bằng dấu phẩy': '名前（カンマ区切り）',
-  'Xem trên bản đồ': '地図で見る'
+  'Xem trên bản đồ': '地図で見る',
+  'bỏ qua liên kết vì nhiều dòng trùng tên: {list}': '同名の行が複数あるためリンクを省略: {list}',
+  'bỏ qua liên kết không tìm thấy: {list}': '見つからないリンクを省略: {list}'
 }
 
 const DICTS: Record<Lang, Dict> = { vi: {}, en: EN, ja: JA }

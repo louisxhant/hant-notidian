@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { evaluateFormula, parseFormula, formatValue, FormulaError, type FValue } from './formula'
+import { evaluateFormula, parseFormula, formatValue, renameFormulaProps, formulaRefs, FormulaError, type FValue } from './formula'
 
 const props: Record<string, FValue> = { Giá: 12000, 'Số lượng': 3, Xong: false, Tên: 'Báo cáo', Hạn: '2026-12-20', Thẻ: ['a', 'b'], Trống: null }
 const ev = (src: string) => evaluateFormula(src, {
@@ -58,5 +58,15 @@ describe('formula', () => {
   })
   it('accepts = as equality and single or curly quotes', () => {
     expect(ev("prop('Tên') = “Báo cáo”")).toBe(true)
+  })
+  it('renames properties inside prop() only, swaps included', () => {
+    const m = new Map([['A', 'B'], ['B', 'A'], ['Giá', 'Đơn "giá"']])
+    expect(renameFormulaProps('prop("A") + prop( "b" ) + "A" + concat(prop(\'giá\'))', m)).toBe('prop("B") + prop( "A" ) + "A" + concat(prop("Đơn \\"giá\\""))')
+    expect(ev(renameFormulaProps('prop("Tên")', new Map([['Tên', 'Tên']])))).toBe('Báo cáo')
+    expect(renameFormulaProps('prop("A" +', m)).toBe('prop("A" +')
+  })
+  it('lists the properties a formula reads', () => {
+    expect(formulaRefs('prop("A") + if(prop("B"), 1, 2)')).toEqual({ names: ['A', 'B'], dynamic: false })
+    expect(formulaRefs('prop(concat("A", "B"))').dynamic).toBe(true)
   })
 })

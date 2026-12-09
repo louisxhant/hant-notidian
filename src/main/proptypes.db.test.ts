@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { createDatabase, readDatabase, addRow, updateCell, updateSchema, pressButton, currentUser, renameColumnKey, type Column } from './databases'
 import { writePage } from './workspace'
-import { toCsv, importCsvRows, validateRows } from './dbtools'
+import { toCsv, importCsvRows, validateRows, saveRowTemplate } from './dbtools'
 import { sortRows, filterRows, groupRows, optionCounts } from './dbquery'
 
 let root: string
@@ -262,6 +262,80 @@ describe('new property types in a database', () => {
     expect(db.rows[0].values).toMatchObject({ tags: ['đỏ', 'xanh'], who: ['An', 'Bình'], att: ['assets/a.pdf', 'https://x.vn'], web: 'fpt.com', mail: 'an@fpt.com', tel: '0912 345 678', at: 'Hà Nội' })
     expect(validateRows(db)).toEqual([])
     expect(toCsv(db).split('\r\n')[1]).toContain('"đỏ, xanh","An, Bình"')
+  })
+})
+
+describe('review fixes', () => {
+  it('renaming a property rewrites prop("old name") in the formulas of the database', async () => {
+    const cols: Column[] = [
+      { id: 'price', name: 'Price', type: 'number' },
+      { id: 'f', name: 'Gấp đôi', type: 'formula', formula: 'prop("price") * 2 + prop(\'Price\') * 0' }
+    ]
+    const p = await createDatabase(root, { name: 'Đổi tên', columns: cols })
+    const r = await addRow(root, p)
+    await updateCell(root, p, r.id, 'price', 21)
+    const s = await updateSchema(root, p, [{ ...cols[0], name: 'Cost' }, cols[1]])
+    expect(s.columns[1].formula).toBe('prop("Cost") * 2 + prop("Cost") * 0')
+    expect((await readDatabase(root, p)).rows[0].values.f).toBe(42)
+  })
+
+  it('refuses to roll up a formula built on a rollup of the linked database', async () => {
+    const c = await createDatabase(root, { name: 'C', columns: projects })
+    const x = await addRow(root, c)
+    await updateCell(root, c, x.id, 'budget', 10)
+    const b = await createDatabase(root, {
+      name: 'B',
+      columns: [
+        { id: 'title', name: 'Tên', type: 'text' },
+        { id: 'rel', name: 'LK', type: 'relation', relation: { database: c } },
+        { id: 's', name: 'S', type: 'rollup', rollup: { relation: 'rel', property: 'budget', aggregate: 'sum' } },
+        { id: 'f', name: 'F', type: 'formula', formula: 'prop("S") * 2' },
+        { id: 'g', name: 'G', type: 'formula', formula: 'prop("F") + 1' },
+        { id: 'n', name: 'N', type: 'number' }
+      ]
+    })
+    const y = await addRow(root, b)
+    await updateCell(root, b, y.id, 'rel', [x.id])
+    expect((await readDatabase(root, b)).rows[0].values.g).toBe(21)
+    const aCols: Column[] = [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'rel', name: 'LK', type: 'relation', relation: { database: b } }]
+    const a = await createDatabase(root, { name: 'A', columns: aCols })
+    await expect(updateSchema(root, a, [...aCols, { id: 'r', name: 'R', type: 'rollup', rollup: { relation: 'rel', property: 'g', aggregate: 'sum' } }])).rejects.toThrow('tổng hợp')
+    // fine for a property that does not depend on a rollup
+    await updateSchema(root, a, [...aCols, { id: 'r', name: 'R', type: 'rollup', rollup: { relation: 'rel', property: 'n', aggregate: 'sum' } }])
+    // a schema edited by hand still shows a warning rather than a wrong number
+    writeFileSync(join(root, a, 'schema.json'), JSON.stringify({ name: 'A', columns: [...aCols, { id: 'r', name: 'R', type: 'rollup', rollup: { relation: 'rel', property: 'f', aggregate: 'sum' } }] }))
+    const row = await addRow(root, a)
+    await updateCell(root, a, row.id, 'rel', [y.id])
+    expect(String((await readDatabase(root, a)).rows[0].values.r)).toMatch(/^⚠ .*tổng hợp/)
+  })
+
+  it('CSV import leaves out a relation title shared by several rows and reports it', async () => {
+    const t = await createDatabase(root, { name: 'Đích2', columns: projects })
+    const one = await addRow(root, t)
+    const two = await addRow(root, t)
+    const three = await addRow(root, t)
+    await updateCell(root, t, one.id, 'title', 'Trùng')
+    await updateCell(root, t, two.id, 'title', 'trùng')
+    await updateCell(root, t, three.id, 'title', 'Riêng')
+    const s = await createDatabase(root, { name: 'Nguồn2', columns: [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'rel', name: 'LK', type: 'relation', relation: { database: t } }] })
+    const r = await importCsvRows(root, s, 'Tên,LK\nA,"Trùng, riêng, TRÙNG, Không có"\n')
+    expect(r.ambiguous).toEqual(['LK: TRÙNG'])
+    expect(r.unmatched).toEqual(['LK: Không có'])
+    // the exact-case title is unique, so it still links; "riêng" matches without case
+    expect((await readDatabase(root, s)).rows[0].values.rel).toEqual([one.id, three.id])
+  })
+
+  it('a renamed linked row is followed in saved row templates too', async () => {
+    const t = await createDatabase(root, { name: 'Đích3', columns: projects })
+    const target = await addRow(root, t)
+    const s = await createDatabase(root, { name: 'Nguồn3', columns: [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'rel', name: 'LK', type: 'relation', relation: { database: t } }] })
+    const src = await addRow(root, s)
+    await updateCell(root, s, src.id, 'rel', [target.id])
+    await saveRowTemplate(root, s, 'Mẫu', src.id)
+    const renamed = await updateCell(root, t, target.id, 'title', 'Tên mới', 'title')
+    expect(readFileSync(join(root, s, '_templates', 'Mẫu.md'), 'utf8')).toContain(renamed)
+    const made = await addRow(root, s, 'Mẫu')
+    expect(made.values.rel).toEqual([renamed])
   })
 })
 
