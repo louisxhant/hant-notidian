@@ -75,7 +75,7 @@ ${body}`))
     if (!q) return []
     const rows = this.db
       .prepare(
-        `SELECT path, title, snippet(pages, 2, '[', ']', '…', 12) AS snippet
+        `SELECT path, title, snippet(pages, 2, char(2), char(3), '…', 12) AS snippet
          FROM pages WHERE pages MATCH ? ORDER BY bm25(pages, 0, 5, 1, 1) LIMIT ?`
       )
       .all(q, limit) as unknown as SearchHit[]
@@ -111,4 +111,29 @@ async function collect(root: string, dir: string, out: Map<string, number>): Pro
     if (e.isDirectory()) await collect(root, rel, out)
     else if (e.name.endsWith('.md')) out.set(rel, Math.floor((await fs.stat(join(root, rel))).mtimeMs))
   }
+}
+
+export type HitKind = 'page' | 'row' | 'db'
+export interface TypedHit extends SearchHit { kind: HitKind; where: string }
+
+/** Undo Markdown escapes such as \[TNK\] so titles read as written. */
+export const unescapeMd = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!|<>~])/g, '$1')
+
+/**
+ * Say what each hit is: a page, or a row of a database (the folder holds schema.json),
+ * and where it lives; databases whose name matches come first.
+ */
+export async function typeHits(hits: SearchHit[], query: string, dbs: { path: string; name: string }[]): Promise<TypedHit[]> {
+  const fold = (s: string) => foldD(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const byPath = new Map(dbs.map((d) => [d.path, d.name]))
+  const words = fold(query).split(/\s+/).filter(Boolean)
+  const dbHits: TypedHit[] = words.length
+    ? dbs.filter((d) => words.every((w) => fold(d.name).includes(w))).map((d) => ({ path: d.path, title: d.name, snippet: '', kind: 'db' as const, where: d.path.includes('/') ? d.path.slice(0, d.path.lastIndexOf('/')) : '' }))
+    : []
+  const typed = hits.map((h): TypedHit => {
+    const dir = h.path.includes('/') ? h.path.slice(0, h.path.lastIndexOf('/')) : ''
+    const db = byPath.get(dir)
+    return { ...h, title: unescapeMd(h.title), snippet: unescapeMd(h.snippet), kind: db !== undefined ? 'row' : 'page', where: db ?? dir }
+  })
+  return [...dbHits, ...typed]
 }

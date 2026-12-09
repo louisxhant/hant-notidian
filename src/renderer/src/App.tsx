@@ -483,9 +483,11 @@ export function App() {
       {searching && (
         <SearchBox
           onClose={() => { setSearching(false); setPicker(null) }}
-          onOpen={(p) => {
+          pagesOnly={!!picker}
+          onOpen={(p, kind) => {
             setSearching(false)
-            if (picker) { picker(p); setPicker(null) } else open(p)
+            if (picker) { picker(p); setPicker(null) } else if (kind === 'db') void openDatabase(p)
+            else void open(p)
           }}
         />
       )}

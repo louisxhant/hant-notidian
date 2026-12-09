@@ -9,6 +9,9 @@ export const LANGS: { id: Lang; label: string }[] = [{ id: 'vi', label: 'Tiếng
 type Dict = Record<string, string>
 
 export const EN: Dict = {
+  'Dòng của {db}': 'Row in {db}',
+  'Dòng database': 'Database row',
+  'Trang': 'Page',
   // sidebar
   'Điều hướng workspace': 'Workspace navigation',
   'Chuyển workspace': 'Switch workspace',
@@ -463,6 +466,9 @@ export const EN: Dict = {
 }
 
 export const JA: Dict = {
+  'Dòng của {db}': '{db} の行',
+  'Dòng database': 'データベースの行',
+  'Trang': 'ページ',
   'Điều hướng workspace': 'ワークスペースのナビゲーション',
   'Chuyển workspace': 'ワークスペースを切り替え',
   'chỉ trên máy này': 'このPCのみ',
