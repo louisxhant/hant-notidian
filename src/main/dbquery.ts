@@ -1,4 +1,5 @@
 import type { Column, Row } from './databases'
+import { asList, isList, optionsOf, valueText } from './proptypes'
 
 export type SortDir = 'asc' | 'desc'
 export interface Sort { column: string; dir: SortDir }
@@ -18,7 +19,7 @@ export interface Filter {
   text?: string
 }
 
-const isEmpty = (v: unknown) => v === undefined || v === null || v === ''
+const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/đ/g, 'd')
 const day = (v: unknown): number => Date.parse(`${String(v).slice(0, 10)}T00:00:00Z`)
 
@@ -28,19 +29,35 @@ export function localToday(now = new Date()): string {
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
 }
 
+/** Date columns are filtered by day buckets; created / edited times too. */
+export const isDateLike = (c: Column) => c.type === 'date' || c.type === 'created_time' || c.type === 'last_edited_time'
+/** Columns filtered by ticking values with counts (the others by "contains"). */
+export const isOptionFilter = (c: Column) => c.type === 'select' || c.type === 'status' || c.type === 'multi_select' || c.type === 'checkbox'
+/** Columns a table can be grouped by. */
+export const isGroupable = (c: Column) => c.type === 'select' || c.type === 'status' || c.type === 'multi_select'
+
+const optIndex = (col: Column, v: unknown) => {
+  const i = optionsOf(col).indexOf(String(v))
+  return i < 0 ? 1e9 : i
+}
+
 function cmp(a: unknown, b: unknown, col: Column): number {
-  if (col.type === 'number') return Number(a) - Number(b)
+  if (col.type === 'number' || col.type === 'id') return Number(a) - Number(b)
   if (col.type === 'checkbox') return Number(Boolean(a)) - Number(Boolean(b))
-  // select columns follow the order the options were defined in (Chưa bắt đầu < Đang làm < Xong),
-  // not the alphabet; dates compare as dates
-  if (col.type === 'select' && col.options) {
-    const i = col.options.indexOf(String(a))
-    const j = col.options.indexOf(String(b))
-    if (i !== j) return (i < 0 ? 1e9 : i) - (j < 0 ? 1e9 : j)
-    return 0
+  // select / status columns follow the order the options were defined in (Chưa bắt đầu < Đang làm < Xong),
+  // not the alphabet; a multi-select by its first option; dates compare as dates
+  if (col.type === 'select' || col.type === 'status') return optIndex(col, a) - optIndex(col, b)
+  if (col.type === 'multi_select') {
+    const x = asList(a).map((o) => optIndex(col, o)).sort((p, q) => p - q)
+    const y = asList(b).map((o) => optIndex(col, o)).sort((p, q) => p - q)
+    for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i]
+    return x.length - y.length
   }
   if (col.type === 'date') return day(a) - day(b) || 0
-  return String(a).localeCompare(String(b), 'vi', { numeric: true, sensitivity: 'base' })
+  if (col.type === 'created_time' || col.type === 'last_edited_time') return Date.parse(String(a)) - Date.parse(String(b)) || 0
+  // computed values (formula, rollup) compare as numbers when both are
+  if ((typeof a === 'number' || typeof a === 'boolean') && (typeof b === 'number' || typeof b === 'boolean')) return Number(a) - Number(b)
+  return valueText(col, a).localeCompare(valueText(col, b), 'vi', { numeric: true, sensitivity: 'base' })
 }
 
 export function sortRows(rows: Row[], col: Column | undefined, dir: SortDir): Row[] {
@@ -63,6 +80,12 @@ export function nextSort(current: Sort | null, column: string): Sort | null {
   return current.dir === 'asc' ? { column, dir: 'desc' } : null
 }
 
+/** Local YYYY-MM-DD of an ISO time stamp. */
+const localDay = (v: unknown): string => {
+  const d = new Date(String(v ?? ''))
+  return Number.isNaN(d.getTime()) ? '' : localToday(d)
+}
+
 export function dateGroup(v: unknown, today: string): DateGroup {
   if (isEmpty(v) || Number.isNaN(day(v))) return 'none'
   const d = day(v)
@@ -75,7 +98,8 @@ export function isActive(f: Filter): boolean {
   return !!(f.values?.length || f.groups?.length || (f.text ?? '') !== '')
 }
 
-export function filterRows(rows: Row[], columns: Column[], filters: Filter[], today = localToday()): Row[] {
+/** `titles` (row id -> title) lets a relation be filtered by the titles it shows. */
+export function filterRows(rows: Row[], columns: Column[], filters: Filter[], today = localToday(), titles?: Record<string, string>): Row[] {
   const active = filters.filter((f) => isActive(f) && columns.some((c) => c.id === f.column))
   if (!active.length) return rows
   return rows.filter((r) =>
@@ -83,9 +107,14 @@ export function filterRows(rows: Row[], columns: Column[], filters: Filter[], to
       const col = columns.find((c) => c.id === f.column)!
       const v = r.values[f.column]
       if (col.type === 'checkbox') return !f.values?.length || f.values.includes(String(Boolean(v)))
-      if (col.type === 'select') return !f.values?.length || f.values.includes(String(v ?? ''))
-      if (col.type === 'date') return !f.groups?.length || f.groups.includes(dateGroup(v, today))
-      return (f.text ?? '') === '' || fold(String(v ?? '')).includes(fold(f.text!))
+      if (col.type === 'select' || col.type === 'status') return !f.values?.length || f.values.includes(String(v ?? ''))
+      // a multi-select matches when it has any of the ticked options ('' = no option at all)
+      if (col.type === 'multi_select') {
+        const list = asList(v)
+        return !f.values?.length || f.values.some((x) => (x === '' ? list.length === 0 : list.includes(x)))
+      }
+      if (isDateLike(col)) return !f.groups?.length || f.groups.includes(dateGroup(col.type === 'date' ? v : localDay(v), today))
+      return (f.text ?? '') === '' || fold(valueText(col, v, { titles })).includes(fold(f.text!))
     })
   )
 }
@@ -95,26 +124,32 @@ export function optionCounts(rows: Row[], col: Column): { value: string; label: 
   if (col.type === 'checkbox') {
     return [['true', 'Đã chọn'], ['false', 'Chưa chọn']].map(([value, label]) => ({ value, label, count: rows.filter((r) => String(Boolean(r.values[col.id])) === value).length }))
   }
-  const opts = [...(col.options ?? []), ...(rows.some((r) => isEmpty(r.values[col.id])) ? [''] : [])]
-  return opts.map((value) => ({ value, label: value === '' ? '(trống)' : value, count: rows.filter((r) => String(r.values[col.id] ?? '') === value).length }))
+  const opts = [...optionsOf(col), ...(rows.some((r) => isEmpty(r.values[col.id])) ? [''] : [])]
+  const has = (r: Row, value: string) => (isList(col) ? (value === '' ? isEmpty(r.values[col.id]) : asList(r.values[col.id]).includes(value)) : String(r.values[col.id] ?? '') === value)
+  return opts.map((value) => ({ value, label: value === '' ? '(trống)' : value, count: rows.filter((r) => has(r, value)).length }))
 }
 
 export function dateGroupCounts(rows: Row[], col: Column, today = localToday()): { group: DateGroup; label: string; count: number }[] {
-  return DATE_GROUPS.map(([group, label]) => ({ group, label, count: rows.filter((r) => dateGroup(r.values[col.id], today) === group).length }))
+  const v = (r: Row) => (col.type === 'date' ? r.values[col.id] : localDay(r.values[col.id]))
+  return DATE_GROUPS.map(([group, label]) => ({ group, label, count: rows.filter((r) => dateGroup(v(r), today) === group).length }))
 }
 
 /** Free-text search over every cell (accents and case ignored). */
-export function searchRows(rows: Row[], columns: Column[], q: string): Row[] {
+export function searchRows(rows: Row[], columns: Column[], q: string, titles?: Record<string, string>): Row[] {
   const f = fold(q.trim())
   if (!f) return rows
-  return rows.filter((r) => columns.some((c) => fold(String(r.values[c.id] ?? '')).includes(f)))
+  return rows.filter((r) => columns.some((c) => fold(valueText(c, r.values[c.id], { titles })).includes(f)))
 }
 
-/** Rows split by a select column, in option order; rows without a value go in a last "(trống)" group. */
+/**
+ * Rows split by a select / status column, in option order; rows without a value go in a last "(trống)"
+ * group. With a multi-select a row shows in the group of each of its options.
+ */
 export function groupRows(rows: Row[], col: Column): { key: string; label: string; rows: Row[] }[] {
-  const opts = col.options ?? []
-  const out = opts.map((o) => ({ key: o, label: o, rows: rows.filter((r) => r.values[col.id] === o) }))
-  const rest = rows.filter((r) => !opts.includes(String(r.values[col.id] ?? '')))
+  const opts = optionsOf(col)
+  const values = (r: Row) => (col.type === 'multi_select' ? asList(r.values[col.id]) : [String(r.values[col.id] ?? '')])
+  const out = opts.map((o) => ({ key: o, label: o, rows: rows.filter((r) => values(r).includes(o)) }))
+  const rest = rows.filter((r) => !values(r).some((v) => opts.includes(v)))
   if (rest.length) out.push({ key: '', label: '(trống)', rows: rest })
   return out
 }

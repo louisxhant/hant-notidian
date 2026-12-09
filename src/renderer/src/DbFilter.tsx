@@ -1,4 +1,4 @@
-import { optionCounts, dateGroupCounts, type DateGroup, type Filter } from '../../main/dbquery'
+import { optionCounts, dateGroupCounts, isDateLike, isOptionFilter, type DateGroup, type Filter } from '../../main/dbquery'
 import type { Column, Row } from '../../main/databases'
 import { tr } from './i18n'
 
@@ -17,19 +17,19 @@ export function FilterMenu({ col, rows, filter, onChange, onClose }: {
   const toggle = <T extends string>(list: T[] | undefined, v: T): T[] => ((list ?? []).includes(v) ? (list ?? []).filter((x) => x !== v) : [...(list ?? []), v])
   return (
     <div className="popover" role="dialog" aria-label={tr('Lọc {name}', { name: col.name })}>
-      {(col.type === 'select' || col.type === 'checkbox') && optionCounts(rows, col).map((o) => (
+      {isOptionFilter(col) && optionCounts(rows, col).map((o) => (
         <label key={o.value || '∅'}>
           <input type="checkbox" checked={f.values?.includes(o.value) ?? false} onChange={() => onChange({ ...f, values: toggle(f.values, o.value) })} />
           <span>{col.type === 'checkbox' || o.value === '' ? tr(o.label) : o.label}</span><span className="status">{o.count}</span>
         </label>
       ))}
-      {col.type === 'date' && dateGroupCounts(rows, col).map((g) => (
+      {isDateLike(col) && dateGroupCounts(rows, col).map((g) => (
         <label key={g.group}>
           <input type="checkbox" checked={f.groups?.includes(g.group) ?? false} onChange={() => onChange({ ...f, groups: toggle<DateGroup>(f.groups, g.group) })} />
           <span>{tr(g.label)}</span><span className="status">{g.count}</span>
         </label>
       ))}
-      {(col.type === 'text' || col.type === 'number') && (
+      {!isOptionFilter(col) && !isDateLike(col) && (
         <input autoFocus aria-label={tr('{name} chứa chữ', { name: col.name })} placeholder={tr('chứa chữ…')} value={f.text ?? ''} onChange={(e) => onChange({ ...f, text: e.target.value })} />
       )}
       <div className="row">

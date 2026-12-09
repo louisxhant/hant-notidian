@@ -1,0 +1,233 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { createDatabase, readDatabase, addRow, updateCell, updateSchema, pressButton, currentUser, renameColumnKey, type Column } from './databases'
+import { writePage } from './workspace'
+import { toCsv, importCsvRows, validateRows } from './dbtools'
+import { sortRows, filterRows, groupRows, optionCounts } from './dbquery'
+
+let root: string
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'props-')) })
+
+const projects: Column[] = [
+  { id: 'title', name: 'Tên', type: 'text' },
+  { id: 'budget', name: 'Ngân sách', type: 'number' }
+]
+
+describe('new property types in a database', () => {
+  it('old schemas and rows still load unchanged', async () => {
+    const p = await createDatabase(root, { name: 'Cũ', columns: [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'st', name: 'TT', type: 'select', options: ['A'] }] })
+    writeFileSync(join(root, p, 'a.md'), '---\ntitle: X\nst: A\ndue: 2026-12-01\n---\nNội dung\n')
+    const db = await readDatabase(root, p)
+    expect(db.rows[0].values).toEqual({ title: 'X', st: 'A', due: '2026-12-01' })
+    expect(db.relations).toEqual({})
+  })
+
+  it('assigns ids on creation and numbers existing rows when an id column is added', async () => {
+    const p = await createDatabase(root, { name: 'Việc', columns: [{ id: 'title', name: 'Tên', type: 'text' }] })
+    const a = await addRow(root, p)
+    const b = await addRow(root, p)
+    await updateSchema(root, p, [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'no', name: 'Mã', type: 'id', idPrefix: ' T-K ' }])
+    const ids = (await readDatabase(root, p)).rows.map((r) => r.values.no).sort()
+    expect(ids).toEqual([1, 2])
+    const c = await addRow(root, p)
+    expect(c.values.no).toBe(3)
+    expect((await readDatabase(root, p)).schema.columns[1].idPrefix).toBe('TK')
+    await expect(updateCell(root, p, c.id, 'no', 9)).rejects.toThrow('chỉ đọc')
+    expect([a.id, b.id]).toHaveLength(2)
+  })
+
+  it('stores created / edited time and user; edited follows cell edits and page body saves', async () => {
+    const cols: Column[] = [
+      { id: 'title', name: 'Tên', type: 'text' },
+      { id: 'ct', name: 'Tạo lúc', type: 'created_time' },
+      { id: 'et', name: 'Sửa lúc', type: 'last_edited_time' },
+      { id: 'cb', name: 'Người tạo', type: 'created_by' },
+      { id: 'eb', name: 'Người sửa', type: 'last_edited_by' }
+    ]
+    const p = await createDatabase(root, { name: 'Nhật ký', columns: cols })
+    const r = await addRow(root, p, undefined, { ct: 'giả', cb: 'giả' })
+    expect(r.values.cb).toBe(currentUser())
+    expect(r.values.ct).not.toBe('giả')
+    const created = String(r.values.ct)
+    await new Promise((ok) => setTimeout(ok, 15))
+    await updateCell(root, p, r.id, 'title', 'Một')
+    const v1 = (await readDatabase(root, p)).rows[0].values
+    expect(v1.ct).toBe(created)
+    expect(Date.parse(String(v1.et))).toBeGreaterThan(Date.parse(created))
+    expect(v1.eb).toBe(currentUser())
+    await new Promise((ok) => setTimeout(ok, 15))
+    await writePage(root, `${p}/${r.id}.md`, {}, 'Thân trang mới\n')
+    const v2 = (await readDatabase(root, p)).rows[0].values
+    expect(Date.parse(String(v2.et))).toBeGreaterThan(Date.parse(String(v1.et)))
+    expect(v2.title).toBe('Một')
+    await expect(updateCell(root, p, r.id, 'ct', '2020-01-01')).rejects.toThrow()
+  })
+
+  it('falls back to the file times for rows made before a time column existed', async () => {
+    const p = await createDatabase(root, { name: 'Cũ', columns: [{ id: 'title', name: 'Tên', type: 'text' }] })
+    await addRow(root, p)
+    await updateSchema(root, p, [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'ct', name: 'Tạo', type: 'created_time' }])
+    expect(Number.isNaN(Date.parse(String((await readDatabase(root, p)).rows[0].values.ct)))).toBe(false)
+  })
+
+  it('computes formulas on read and never writes them', async () => {
+    const cols: Column[] = [
+      { id: 'title', name: 'Tên', type: 'text' },
+      { id: 'price', name: 'Giá', type: 'number' },
+      { id: 'qty', name: 'Số lượng', type: 'number' },
+      { id: 'total', name: 'Thành tiền', type: 'formula', formula: 'prop("Giá") * prop("Số lượng")' },
+      { id: 'label', name: 'Nhãn', type: 'formula', formula: 'if(prop("Thành tiền") > 100, "lớn", "nhỏ")' },
+      { id: 'loop', name: 'Vòng', type: 'formula', formula: 'prop("Vòng") + 1' }
+    ]
+    const p = await createDatabase(root, { name: 'Hàng', columns: cols })
+    const r = await addRow(root, p)
+    await updateCell(root, p, r.id, 'price', 40)
+    await updateCell(root, p, r.id, 'qty', '3')
+    const v = (await readDatabase(root, p)).rows[0].values
+    expect(v.total).toBe(120)
+    expect(v.label).toBe('lớn')
+    expect(String(v.loop)).toMatch(/^⚠ .*vòng/)
+    expect(readFileSync(join(root, p, `${r.id}.md`), 'utf8')).not.toMatch(/total|label|loop/)
+    await expect(updateCell(root, p, r.id, 'total', 1)).rejects.toThrow()
+    await expect(updateSchema(root, p, [...cols.slice(0, 3), { id: 'bad', name: 'Sai', type: 'formula', formula: 'prop("Giá") *' }])).rejects.toThrow('Công thức')
+  })
+
+  it('links rows of another database, rolls up their values and follows renamed rows', async () => {
+    const pp = await createDatabase(root, { name: 'Dự án', columns: projects })
+    const a = await addRow(root, pp)
+    const b = await addRow(root, pp)
+    await updateCell(root, pp, a.id, 'title', 'Alpha')
+    await updateCell(root, pp, a.id, 'budget', 100)
+    await updateCell(root, pp, b.id, 'title', 'Beta')
+    await updateCell(root, pp, b.id, 'budget', 50)
+    const cols: Column[] = [
+      { id: 'title', name: 'Tên', type: 'text' },
+      { id: 'proj', name: 'Dự án', type: 'relation', relation: { database: pp } },
+      { id: 'sum', name: 'Tổng ngân sách', type: 'rollup', rollup: { relation: 'proj', property: 'budget', aggregate: 'sum' } },
+      { id: 'names', name: 'Tên dự án', type: 'rollup', rollup: { relation: 'proj', property: 'title', aggregate: 'show_original' } },
+      { id: 'n', name: 'Số dự án', type: 'formula', formula: 'length(prop("Dự án"))' }
+    ]
+    const tp = await createDatabase(root, { name: 'Việc', columns: cols })
+    const t = await addRow(root, tp)
+    await updateCell(root, tp, t.id, 'proj', [a.id, b.id])
+    await expect(updateCell(root, tp, t.id, 'proj', ['không-có'])).rejects.toThrow()
+    let db = await readDatabase(root, tp)
+    expect(db.rows[0].values.sum).toBe(150)
+    expect(db.rows[0].values.names).toEqual(['Alpha', 'Beta'])
+    expect(db.rows[0].values.n).toBe(2)
+    expect(db.relations?.[pp].map((x) => x.title).sort()).toEqual(['Alpha', 'Beta'])
+    // the CSV shows titles and imports back by title
+    expect(toCsv(db)).toContain('"Alpha, Beta"')
+    expect(readFileSync(join(root, tp, `${t.id}.md`), 'utf8')).not.toMatch(/sum|names/)
+    // a row renamed by "title" naming keeps its links
+    const c = await addRow(root, pp)
+    const renamed = await updateCell(root, pp, c.id, 'title', 'Gamma', 'title')
+    await updateCell(root, tp, t.id, 'proj', [renamed])
+    const again = await addRow(root, pp)
+    await updateCell(root, tp, t.id, 'proj', [again.id])
+    const named = await updateCell(root, pp, again.id, 'title', 'Delta', 'title')
+    db = await readDatabase(root, tp)
+    expect(db.rows[0].values.proj).toEqual([named])
+    expect(db.rows[0].values.names).toEqual(['Delta'])
+    // renaming the key of the rolled-up property keeps the rollup working
+    await renameColumnKey(root, pp, 'title', 'ten')
+    expect((await readDatabase(root, tp)).schema.columns.find((x) => x.id === 'names')?.rollup?.property).toBe('ten')
+    const r = await importCsvRows(root, tp, 'Tên,Dự án\nMới,"Alpha, Gamma"\n')
+    expect(r.rows).toBe(1)
+    const imported = (await readDatabase(root, tp)).rows.find((x) => x.values.title === 'Mới')!
+    expect(imported.values.proj).toEqual([a.id, renamed])
+    expect(validateRows(await readDatabase(root, tp))).toEqual([])
+  })
+
+  it('refuses a relation without a database and a rollup without a relation column', async () => {
+    const p = await createDatabase(root, { name: 'X', columns: projects })
+    await expect(updateSchema(root, p, [...projects, { id: 'r', name: 'R', type: 'relation' }])).rejects.toThrow('database')
+    await expect(updateSchema(root, p, [...projects, { id: 'u', name: 'U', type: 'rollup', rollup: { relation: 'nope', property: 'x', aggregate: 'sum' } }])).rejects.toThrow()
+  })
+
+  it('a button sets a property of its row', async () => {
+    const cols: Column[] = [
+      { id: 'title', name: 'Tên', type: 'text' },
+      { id: 'st', name: 'Trạng thái', type: 'status' },
+      { id: 'done', name: 'Xong', type: 'checkbox' },
+      { id: 'finish', name: 'Hoàn thành', type: 'button', button: { label: 'Xong rồi', property: 'st', value: 'Xong' } },
+      { id: 'flip', name: 'Đảo', type: 'button', button: { label: 'Đảo', property: 'done', value: '@toggle' } }
+    ]
+    const p = await createDatabase(root, { name: 'Nút', columns: cols })
+    const schema = (await readDatabase(root, p)).schema
+    expect(schema.columns[1].options).toEqual(['Chưa bắt đầu', 'Đang làm', 'Xong'])
+    expect(schema.columns[1].statusGroups).toEqual({ 'Chưa bắt đầu': 'todo', 'Đang làm': 'in_progress', Xong: 'done' })
+    const r = await addRow(root, p)
+    expect(r.values.st).toBe('Chưa bắt đầu')
+    await pressButton(root, p, r.id, 'finish')
+    await pressButton(root, p, r.id, 'flip')
+    const v = (await readDatabase(root, p)).rows[0].values
+    expect(v.st).toBe('Xong')
+    expect(v.done).toBe(true)
+    await expect(updateSchema(root, p, [...cols.slice(0, 3), { id: 'b', name: 'B', type: 'button', button: { label: 'x', property: 'nope', value: '' } }])).rejects.toThrow()
+  })
+
+  it('stores multi-select, person, files, url, email, phone and place', async () => {
+    const cols: Column[] = [
+      { id: 'title', name: 'Tên', type: 'text' },
+      { id: 'tags', name: 'Thẻ', type: 'multi_select', options: ['đỏ', 'xanh'], default: 'xanh' },
+      { id: 'who', name: 'Người', type: 'person' },
+      { id: 'att', name: 'Tệp', type: 'files' },
+      { id: 'web', name: 'Web', type: 'url' },
+      { id: 'mail', name: 'Email', type: 'email' },
+      { id: 'tel', name: 'ĐT', type: 'phone' },
+      { id: 'at', name: 'Nơi', type: 'place' }
+    ]
+    const p = await createDatabase(root, { name: 'Đủ loại', columns: cols })
+    const r = await addRow(root, p)
+    expect(r.values.tags).toEqual(['xanh'])
+    await updateCell(root, p, r.id, 'tags', ['đỏ', 'xanh'])
+    await updateCell(root, p, r.id, 'who', 'An, Bình')
+    await updateCell(root, p, r.id, 'att', ['assets/a.pdf', 'https://x.vn'])
+    await updateCell(root, p, r.id, 'web', 'fpt.com')
+    await updateCell(root, p, r.id, 'mail', 'an@fpt.com')
+    await updateCell(root, p, r.id, 'tel', '0912 345 678')
+    await updateCell(root, p, r.id, 'at', 'Hà Nội')
+    await expect(updateCell(root, p, r.id, 'mail', 'sai')).rejects.toThrow()
+    await expect(updateCell(root, p, r.id, 'tags', ['tím'])).rejects.toThrow()
+    const db = await readDatabase(root, p)
+    expect(db.rows[0].values).toMatchObject({ tags: ['đỏ', 'xanh'], who: ['An', 'Bình'], att: ['assets/a.pdf', 'https://x.vn'], web: 'fpt.com', mail: 'an@fpt.com', tel: '0912 345 678', at: 'Hà Nội' })
+    expect(validateRows(db)).toEqual([])
+    expect(toCsv(db).split('\r\n')[1]).toContain('"đỏ, xanh","An, Bình"')
+  })
+})
+
+describe('sorting, filtering and grouping of new types', () => {
+  const st: Column = { id: 'st', name: 'TT', type: 'status', options: ['Mở', 'Làm', 'Đóng'] }
+  const tags: Column = { id: 'tags', name: 'Thẻ', type: 'multi_select', options: ['a', 'b', 'c'] }
+  const no: Column = { id: 'no', name: 'Mã', type: 'id' }
+  const ct: Column = { id: 'ct', name: 'Tạo', type: 'created_time' }
+  const f: Column = { id: 'f', name: 'F', type: 'formula', formula: '1' }
+  const rows = [
+    { id: '1', values: { st: 'Đóng', tags: ['b'], no: 10, ct: '2026-12-05T10:00:00.000Z', f: 9 } },
+    { id: '2', values: { st: 'Mở', tags: ['c', 'a'], no: 2, ct: '2026-12-01T10:00:00.000Z', f: 10 } },
+    { id: '3', values: { st: '', tags: [], no: 5, ct: '2026-12-08T10:00:00.000Z', f: '' } }
+  ]
+  const ids = (r: { id: string }[]) => r.map((x) => x.id)
+  it('sorts status by option order, multi-select by first option, ids and computed numbers numerically, times as times', () => {
+    expect(ids(sortRows(rows, st, 'asc'))).toEqual(['2', '1', '3'])
+    expect(ids(sortRows(rows, tags, 'asc'))).toEqual(['2', '1', '3'])
+    expect(ids(sortRows(rows, no, 'asc'))).toEqual(['2', '3', '1'])
+    expect(ids(sortRows(rows, ct, 'desc'))).toEqual(['3', '1', '2'])
+    expect(ids(sortRows(rows, f, 'asc'))).toEqual(['1', '2', '3'])
+  })
+  it('filters multi-select by any ticked option, status by value, times by day bucket', () => {
+    const cols = [st, tags, ct]
+    expect(ids(filterRows(rows, cols, [{ column: 'tags', values: ['a', 'b'] }]))).toEqual(['1', '2'])
+    expect(ids(filterRows(rows, cols, [{ column: 'tags', values: [''] }]))).toEqual(['3'])
+    expect(ids(filterRows(rows, cols, [{ column: 'st', values: ['Mở'] }]))).toEqual(['2'])
+    expect(ids(filterRows(rows, cols, [{ column: 'ct', groups: ['overdue'] }], '2026-12-06'))).toEqual(['1', '2'])
+    expect(optionCounts(rows, tags).map((o) => o.count)).toEqual([1, 1, 1, 1])
+  })
+  it('groups by status and multi-select (a row in each of its options)', () => {
+    expect(groupRows(rows, st).map((g) => [g.key, ids(g.rows)])).toEqual([['Mở', ['2']], ['Làm', []], ['Đóng', ['1']], ['', ['3']]])
+    expect(groupRows(rows, tags).map((g) => [g.key, ids(g.rows)])).toEqual([['a', ['2']], ['b', ['1']], ['c', ['2']], ['', ['3']]])
+  })
+})

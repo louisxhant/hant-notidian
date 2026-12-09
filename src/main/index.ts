@@ -20,7 +20,7 @@ import { safeJoin } from './workspace'
 import { join, dirname, basename } from 'path'
 import { promises as fsp } from 'fs'
 import { listPages, readPage, writePage, createPage, readRaw } from './workspace'
-import { listDatabases, createDatabase, readDatabase, addRow, updateCell, deleteRow, updateSchema, updateSettings, renameColumnKey, deleteDatabase, type Schema, type Column } from './databases'
+import { listDatabases, createDatabase, readDatabase, addRow, updateCell, pressButton, deleteRow, updateSchema, updateSettings, renameColumnKey, deleteDatabase, type Schema, type Column } from './databases'
 import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTemplates, saveRowTemplate, deleteRowTemplate } from './dbtools'
 import { createSnapshot, snapshotIfDue, listSnapshots, restoreSnapshot } from './snapshot'
 import { buildExport, collectPages, buildHtml, scopeLabel, type Scope, type ExportFormat } from './exporter'
@@ -91,7 +91,8 @@ function createWindow(): void {
     if (url !== w.webContents.getURL()) e.preventDefault()
   })
   w.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) shell.openExternal(url)
+    // web links, and the mailto: / tel: links of e-mail and phone properties, go to the system's apps
+    if (/^(https?:\/\/|mailto:|tel:)/i.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
   if (process.env['ELECTRON_RENDERER_URL']) w.loadURL(process.env['ELECTRON_RENDERER_URL'])
@@ -231,6 +232,7 @@ app.whenReady().then(async () => {
     return { path: made.path, rows: made.rows, skipped: [] as string[] }
   })
   ipcMain.handle('db:updateCell', async (_e, rel: string, id: string, col: string, v: unknown) => updateCell(need(), rel, id, col, v, (await readConfig(need())).fileNaming))
+  ipcMain.handle('db:pressButton', async (_e, rel: string, id: string, col: string) => pressButton(need(), rel, id, col, (await readConfig(need())).fileNaming))
   ipcMain.handle('db:deleteRow', (_e, rel: string, id: string) => deleteRow(need(), rel, id))
   ipcMain.handle('search:query', async (_e, q: string) => {
     if (!index) throw new Error('Chưa chọn workspace')
