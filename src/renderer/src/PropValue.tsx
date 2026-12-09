@@ -64,7 +64,7 @@ function FilesField({ label, value, onChange }: { label: string; value: string[]
           <button aria-label={tr('Bỏ “{name}” khỏi {prop}', { name: f, prop: label })} onClick={() => onChange(value.filter((y) => y !== f))}>×</button>
         </span>
       ))}
-      <input aria-label={tr('Thêm tệp hoặc liên kết vào {prop}', { prop: label })} placeholder={tr('+ đường dẫn hoặc URL')} value={draft}
+      <input type="text" aria-label={tr('Thêm tệp hoặc liên kết vào {prop}', { prop: label })} placeholder={tr('+ đường dẫn hoặc URL')} value={draft}
         onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add() }} onBlur={add} />
     </span>
   )
@@ -113,7 +113,7 @@ export function PropValue({ col: c, value: v, db, label, onSave, onPress }: {
   if (c.type === 'files') return <FilesField label={label} value={asList(v)} onChange={onSave} />
   if (c.type === 'person') {
     const text = asList(v).join(', ')
-    return <input aria-label={label} placeholder={tr('Tên, cách nhau bằng dấu phẩy')} defaultValue={text} key={text} onBlur={(e) => { if (e.target.value !== text) onSave(asList(e.target.value)) }} />
+    return <input type="text" aria-label={label} placeholder={tr('Tên, cách nhau bằng dấu phẩy')} defaultValue={text} key={text} onBlur={(e) => { if (e.target.value !== text) onSave(asList(e.target.value)) }} />
   }
   if (isReadOnly(c)) {
     const text = valueText(c, v)
