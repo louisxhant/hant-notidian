@@ -421,6 +421,22 @@ describe('markdown tables (GFM)', () => {
     expect(saved).not.toMatch(/\| x<br\/>y/)
     expect(tables(make(saved))[0].child(1).firstChild.textContent).toBe('x<br/>y <br/> z')
   })
+  it('a backslash before a pipe in inline code survives an edit', () => {
+    const e = make('| a |\n| --- |\n| `x\\\\|y` and `p\\|q` and r \\| s |')
+    const cell = () => tables(e)[0].child(1).firstChild
+    expect(cell().textContent).toBe('x\\|y and p|q and r | s')
+    into(e, 'a')
+    type(e, '!')
+    const again = make(md(e))
+    expect(tables(again)[0].child(1).firstChild.textContent).toBe('x\\|y and p|q and r | s')
+  })
+  it('a code block cannot be put in a cell, so nothing is lost on save', () => {
+    const e = make('| a |\n| --- |\n| b |')
+    into(e, 'b')
+    expect(e.commands.setCodeBlock()).toBe(false)
+    expect(e.commands.toggleHeading({ level: 2 })).toBe(false)
+    expect(tables(e)[0].child(1).firstChild.firstChild.type.name).toBe('paragraph')
+  })
   it('an image in a cell is written back, not dropped', () => {
     const e = make('| a |\n| --- |\n| b |')
     into(e, 'b')

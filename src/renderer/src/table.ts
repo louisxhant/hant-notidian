@@ -86,8 +86,12 @@ function isUnchanged(editor: Editor, node: PMNode): boolean {
   return same
 }
 
-/** `|` that is not already escaped gets a backslash (also inside code spans, as GFM wants). */
-const escapePipes = (s: string) => s.replace(/(\\*)\|/g, (m, bs: string) => (bs.length % 2 ? m : `${bs}\\|`))
+/**
+ * Every `|` gets a backslash. GFM splits a row at each `|` not directly after a `\` and drops that one `\`
+ * before inline parsing, so this is right in text (whose own backslashes are already written as `\\`) and
+ * in code spans (whose backslashes are literal: code `a\|b` must be written `a\\|b`).
+ */
+const escapePipes = (s: string) => s.replace(/\|/g, '\\|')
 
 /** One cell as inline Markdown on a single line: blocks inside it are joined with <br/>. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -191,7 +195,13 @@ const TableKeys = Extension.create({
   }
 })
 
-export const TableExtensions = [MdTable, TableRow, TableHeader, TableCell, TableKeys]
+// a GFM cell is one line of inline text (plus images written inline): blocks that cannot be written
+// there (code blocks, headings, lists, nested tables...) are not allowed in a cell at all
+const CELL = '(paragraph | image)+'
+const MdTableHeader = TableHeader.extend({ content: CELL })
+const MdTableCell = TableCell.extend({ content: CELL })
+
+export const TableExtensions = [MdTable, TableRow, MdTableHeader, MdTableCell, TableKeys]
 
 /** Set the alignment of the whole column holding the cursor (Markdown aligns columns, not cells). */
 export function alignColumn(e: Editor, align: 'left' | 'center' | 'right' | null): boolean {
