@@ -462,6 +462,31 @@ describe('HKB mirror keeps what belongs to Notidian', () => {
     expect(t.body).toContain('thêm')
   })
 
+  it('does not take a row added while a task row was deleted as that task', async () => {
+    const h = fakeHkb()
+    const id = h.add({ title: 'A' })
+    const file = join(ws, `HKB/Tasks/task-${id}.md`)
+    const m0 = createMirror(ws, stateFile, h.api, { log: () => {} })
+    await m0.sync()
+    Object.assign(h.tasks.get(id)!, { priority: 'high', version: 2 })
+    let added = ''
+    const m = createMirror(ws, stateFile, {
+      ...h.api,
+      async fetch(p, ids) {
+        const r = await h.api.fetch(p, ids)
+        if (!added && ids.length) { await fs.rm(file); added = (await addRow(ws, 'HKB/Tasks')).id }
+        return r
+      }
+    }, { log: () => {} })
+    await m.sync()
+    expect(matter(read(`HKB/Tasks/${added}.md`)).data['hkb_id']).toBeFalsy()
+    await updateCell(ws, 'HKB/Tasks', added, 'title', 'Việc mới của em')
+    await m0.sync()
+    await m0.sync()
+    expect(h.tasks.get(id)!.title).toBe('A')
+    expect([...h.tasks.values()].map((t) => t.title).sort()).toEqual(['A', 'Việc mới của em'])
+  })
+
   it('fails a call when HKB cuts the answer short, so the next round can retry', async () => {
     const srv = createServer((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '100' })

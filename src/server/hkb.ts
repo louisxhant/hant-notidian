@@ -319,7 +319,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       if (before !== undefined && now === null) {
         // renamed while HKB answered (a title given to a `row-…` row renames its file): never bring the old name
         // back, which would leave a second row and a second task; write into the renamed file, or wait
-        const moved = await findMoved()
+        const moved = await findMoved(file)
         if (!moved) {
           // a task just created keeps its record, so the next round does not create it again
           state.tasks[String(t.id)] ??= { version: t.version, hash: '', file, values: rowValues(t), body: t.body }
@@ -364,16 +364,19 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       changed(rel)
       n.conflicts++
     }
-    /** The file a row moved to during this round: the one row file that appeared after the scan, without `hkb_id`.
-     *  Files that were there at the scan (a blank row waiting for a title, another new row) are never taken. */
-    const findMoved = async (): Promise<string | null> => {
+    /** The file a row moved to during this round. Only a `row-…` row is renamed by the app (its first title names
+     *  it), so a missing row of another name was deleted. The new file appeared after the scan, has a title and no
+     *  `hkb_id`, and there is exactly one: a blank row just added (`row-…`) or a row there at the scan never is. */
+    const findMoved = async (missing: string): Promise<string | null> => {
+      if (!/^row-/.test(missing.slice(TASKS.length + 1))) return null
       const held = new Set(Object.values(state.tasks).map((st) => st.file))
       const found: string[] = []
       for (const name of await fs.readdir(abs(TASKS)).catch(() => [] as string[])) {
         const file = `${TASKS}/${name}`
-        if (!name.endsWith('.md') || name.startsWith('.') || name.startsWith('_') || scanned.has(name) || held.has(file)) continue
-        const cell = matter((await readText(abs(file))) ?? '').data['hkb_id']
-        if (cell === undefined || cell === null || cell === '') found.push(file)
+        if (!name.endsWith('.md') || name.startsWith('.') || name.startsWith('_') || name.startsWith('row-') || scanned.has(name) || held.has(file)) continue
+        const data = matter((await readText(abs(file))) ?? '').data
+        const cell = data['hkb_id']
+        if ((cell === undefined || cell === null || cell === '') && String(data['title'] ?? '').trim()) found.push(file)
       }
       return found.length === 1 ? found[0] : null
     }
