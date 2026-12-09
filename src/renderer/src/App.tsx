@@ -278,7 +278,8 @@ export function App() {
       if (openDb === t.path) { setOpenDb(null); setView('page') }
     } else {
       if (!window.confirm(tr('Chuyển “{path}” vào thùng rác?', { path: t.path }))) return
-      if (page && (page.path === t.path || page.path.startsWith(`${t.path}/`))) { window.clearTimeout(timer.current); pending.current = null; setPage(null) }
+      if (page && (page.path === t.path || page.path.startsWith(`${t.path}/`))) { window.clearTimeout(timer.current); pending.current = null; setPage(null); setRowDb(null) }
+      if (openDb && openDb.startsWith(`${t.path}/`)) { setOpenDb(null); setView('page') }
       await window.api.deletePage(t.path)
     }
     await refresh()

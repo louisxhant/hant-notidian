@@ -33,8 +33,11 @@ export async function renameEntry(root: string, rel: string, name: string): Prom
   const to = parent ? `${parent}/${next}` : next
   if (to === rel) return rel
   const target = safeJoin(root, to)
-  // a case-only rename is the same file on Windows; anything else must not overwrite
-  if (to.toLowerCase() !== rel.toLowerCase() && (await exists(target))) throw new Error('Đã có trang hoặc thư mục cùng tên')
+  // a case-only rename on Windows finds the same file there; a different file must never be overwritten
+  if (await exists(target)) {
+    const [a, b] = await Promise.all([fs.stat(from, { bigint: true }), fs.stat(target, { bigint: true })])
+    if (a.ino !== b.ino || a.dev !== b.dev) throw new Error('Đã có trang hoặc thư mục cùng tên')
+  }
   await fs.rename(from, target)
   return to
 }
@@ -127,6 +130,18 @@ async function allMarkdown(root: string, dir = ''): Promise<string[]> {
   return out
 }
 
+/** Apply `fn` to the text outside fenced code blocks and `inline code`: those are examples, not links. */
+export function outsideCode(text: string, fn: (part: string) => string): string {
+  const code = /(^|\n)[ ]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ ]{0,3}\2[^\n]*(?=\n|$)|$)|(`+)[^`]*?\3/g
+  let out = ''
+  let at = 0
+  for (const m of text.matchAll(code)) {
+    out += fn(text.slice(at, m.index)) + m[0]
+    at = (m.index ?? 0) + m[0].length
+  }
+  return out + fn(text.slice(at))
+}
+
 /**
  * After `from` (a page, folder or database folder) was renamed to `to`, point every
  * [[wiki]] and [text](href) link that meant it, or anything inside it, at the new path.
@@ -142,18 +157,23 @@ export async function rewriteLinks(root: string, from: string, to: string, write
   for (const p of now) {
     const old = back(p)
     const text = await fs.readFile(safeJoin(root, p), 'utf8')
-    let next = text.replace(/\[\[([^\]\n|]+)((?:\|[^\]\n]*)?)\]\]/g, (all, target: string, alias: string) => {
-      const hit = findPage(target, before, old)
-      if (!hit || !moved(hit)) return all
-      const np = remap(hit).replace(/\.md$/i, '')
-      return `[[${target.includes('/') ? np : np.split('/').pop()}${alias}]]`
-    })
-    next = next.replace(/(?<!!)(\[[^\]\n]*\]\()([^)\s]+)\)/g, (all, head: string, href: string) => {
-      const target = resolveFromPage(old, href)
-      if (target === null || !moved(target)) return all
-      const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
-      return `${head}${relFromPage(p, remap(target))}${hash})`
-    })
+    const next = outsideCode(text, (part) => part
+      .replace(/\[\[([^\]\n|]+)((?:\|[^\]\n]*)?)\]\]/g, (all, target: string, alias: string) => {
+        const hit = findPage(target, before, old)
+        if (!hit || !moved(hit)) return all
+        const full = remap(hit)
+        const np = full.replace(/\.md$/i, '')
+        const short = np.split('/').pop()!
+        // keep the short form only while it still finds the same page
+        return `[[${!target.includes('/') && findPage(short, now, p) === full ? short : np}${alias}]]`
+      })
+      // images too: they move with a renamed folder
+      .replace(/(!?\[[^\]\n]*\]\()([^)\s]+)\)/g, (all, head: string, href: string) => {
+        const target = resolveFromPage(old, href)
+        if (target === null || !moved(target)) return all
+        const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
+        return `${head}${relFromPage(p, remap(target))}${hash})`
+      }))
     if (next !== text) { await write(p, next); changed.push(p) }
   }
   return changed

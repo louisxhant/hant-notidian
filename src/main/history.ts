@@ -91,3 +91,22 @@ export async function restoreVersion(root: string, page: string, id: string, now
   await fs.writeFile(tmp, text, 'utf8')
   await fs.rename(tmp, target)
 }
+
+/**
+ * Keep version history with a page that was renamed or moved: `from`/`to` are a page (.md)
+ * or a folder/database, whose pages' histories all move along.
+ */
+export async function moveHistory(root: string, from: string, to: string): Promise<void> {
+  const base = join(root, '.workspace', 'history')
+  const key = (p: string) => p.replace(/\.md$/, '').split('/').join('__')
+  const fk = key(from)
+  const tk = key(to)
+  const isPage = from.endsWith('.md')
+  for (const name of await fs.readdir(base).catch(() => [] as string[])) {
+    const hit = isPage ? name === fk : name.startsWith(`${fk}__`)
+    if (!hit) continue
+    const next = tk + name.slice(fk.length)
+    if (await fs.access(join(base, next)).then(() => true, () => false)) continue // never mix two pages' versions
+    await fs.rename(join(base, name), join(base, next))
+  }
+}

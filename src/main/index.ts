@@ -8,7 +8,7 @@ import { SearchIndex, typeHits } from './search'
 import { app, BrowserWindow, dialog, ipcMain, shell, protocol, net } from 'electron'
 import { pathToFileURL } from 'url'
 import { extname } from 'path'
-import { snapshotBefore, listVersions, readVersion, restoreVersion } from './history'
+import { snapshotBefore, listVersions, readVersion, restoreVersion, moveHistory } from './history'
 import { syncStatus, oneDriveInfo } from './syncstatus'
 import { startSyncWatch, type SyncWatch } from './syncwatch'
 import { saveAttachment, allPages, backlinks, isImage } from './attachments'
@@ -73,6 +73,7 @@ async function markOwn(rels: string[]): Promise<void> {
 /** Point links at a renamed page/folder/database to its new path; these writes are the app's own. */
 async function relink(from: string, to: string): Promise<void> {
   if (from === to) return
+  await moveHistory(need(), from, to).catch(() => undefined) // history must not block a rename
   const r = need()
   await rewriteLinks(r, from, to, (rel, text) => ownWrite(rel, () => fsp.writeFile(join(r, rel), text, 'utf8')))
 }

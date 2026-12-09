@@ -4,6 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { writePage, listPages, readPage } from './workspace'
 import { createDatabase } from './databases'
+import { moveHistory } from './history'
 import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, checkName, rewriteLinks } from './pageOps'
 
 let root: string
@@ -63,7 +64,7 @@ describe('rewriteLinks', () => {
     writeFileSync(join(root, 'Notes', 'Sub', 'Deep.md'), '[up](../Old.md) [db](../../Tasks)\n')
     const changed = await rewriteLinks(root, 'Notes/Old.md', 'Notes/New.md')
     expect(changed.sort()).toEqual(['Home.md', 'Notes/Sub/Deep.md'])
-    expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('See [[New]] and [[New|alias]] and [t](Notes/New.md#h) and ![img](Notes/Old.md) and [[Other]]\n')
+    expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('See [[New]] and [[New|alias]] and [t](Notes/New.md#h) and ![img](Notes/New.md) and [[Other]]\n')
     expect(readFileSync(join(root, 'Notes', 'Sub', 'Deep.md'), 'utf8')).toBe('[up](../New.md) [db](../../Tasks)\n')
     renameSync(join(root, 'Tasks'), join(root, 'Việc'))
     await rewriteLinks(root, 'Tasks', 'Việc')
@@ -78,5 +79,40 @@ describe('rewriteLinks', () => {
     await rewriteLinks(root, 'A', 'B')
     expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('[p](B/P.md) [[B/P]]\n')
     expect(readFileSync(join(root, 'B', 'P.md'), 'utf8')).toBe('[me](P.md) [[B/P]]\n')
+  })
+})
+
+describe('rename safety', () => {
+  it('leaves links inside code alone and keeps a short link only while it is unambiguous', async () => {
+    mkdirSync(join(root, 'Notes'), { recursive: true })
+    writeFileSync(join(root, 'Notes', 'New.md'), 'x')
+    writeFileSync(join(root, 'New.md'), 'another page')
+    writeFileSync(join(root, 'Home.md'), 'Real [[Old]] `[[Old]]`\n\n```\n[[Old]] [a](Notes/Old.md)\n```\n')
+    await rewriteLinks(root, 'Notes/Old.md', 'Notes/New.md')
+    expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('Real [[Notes/New]] `[[Old]]`\n\n```\n[[Old]] [a](Notes/Old.md)\n```\n')
+  })
+
+  it('moves image references into a renamed folder', async () => {
+    mkdirSync(join(root, 'Renamed', 'images'), { recursive: true })
+    writeFileSync(join(root, 'Home.md'), '![photo](Imported/images/photo.png)\n')
+    await rewriteLinks(root, 'Imported', 'Renamed')
+    expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('![photo](Renamed/images/photo.png)\n')
+  })
+
+  it('moves version history with a renamed page or folder', async () => {
+    const h = join(root, '.workspace', 'history')
+    mkdirSync(join(h, 'A__P'), { recursive: true })
+    mkdirSync(join(h, 'Solo'), { recursive: true })
+    await moveHistory(root, 'A', 'B')
+    await moveHistory(root, 'Solo.md', 'Duo.md')
+    expect(existsSync(join(h, 'B__P'))).toBe(true)
+    expect(existsSync(join(h, 'Duo'))).toBe(true)
+  })
+
+  it('refuses a rename onto another existing page', async () => {
+    writeFileSync(join(root, 'Foo.md'), 'foo')
+    writeFileSync(join(root, 'Bar.md'), 'bar')
+    await expect(renameEntry(root, 'Foo.md', 'Bar')).rejects.toThrow()
+    expect(await renameEntry(root, 'Foo.md', 'foo')).toBe('foo.md')
   })
 })
