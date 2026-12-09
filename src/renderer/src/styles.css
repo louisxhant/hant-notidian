@@ -536,3 +536,54 @@ textarea.wraptext:hover, textarea.wraptext:focus { border-color:var(--line); bac
 .dbview td.cloudrow { padding:8px 6px; color:var(--muted) }
 .dbview td.cloudrow .cloudhint { font-size:12px; margin-left:8px }
 .node .cloudmark { color:var(--muted); font-size:11px; margin-left:4px }
+
+/* ---- database view: wide body, resizable columns, Notion-like option dropdown (#69) ---- */
+.doc.dbview { max-width:none; padding-inline:clamp(0px, 3vw, 64px) }
+.dbview .tablescroll { overflow-x:auto; margin-bottom:12px; padding-bottom:2px }
+.dbview table.dbtable { table-layout:fixed; border-collapse:collapse; margin-bottom:0 }
+.dbview table.dbtable td { overflow:hidden; text-overflow:ellipsis }
+.dbview table.dbtable th { overflow:visible; white-space:nowrap; border-right:1px solid transparent }
+.dbview table.dbtable th .thwrap { display:flex; align-items:center; min-width:0; overflow:hidden }
+.dbview table.dbtable th .thbtn { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.dbview table.dbtable td + td, .dbview table.dbtable th + th { border-left:1px solid var(--line) }
+.dbview table.dbtable td.rowbtns, .dbview table.dbtable th.addcol { border-left-color:transparent }
+/* a popover inside a header escapes the horizontal scroller (fixed at its place in the flow) */
+.dbview table.dbtable th .popover { position:fixed; top:auto; left:auto }
+.colresize { position:absolute; top:0; right:-4px; width:8px; height:100%; cursor:col-resize; z-index:2; touch-action:none }
+.colresize::after { content:''; position:absolute; top:4px; bottom:4px; left:3px; width:2px; border-radius:1px; background:transparent; transition:background .12s }
+.colresize:hover::after, .colresize:active::after { background:var(--accent) }
+
+.pill { display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:1px 8px; border-radius:999px; font-size:13px; line-height:20px; font-weight:500; white-space:nowrap;
+  color:var(--text); background:color-mix(in srgb, var(--c-gray) 16%, transparent) }
+.pill .pilltext { overflow:hidden; text-overflow:ellipsis }
+.pill.opt-red { background:color-mix(in srgb, var(--c-red) 18%, transparent) }
+.pill.opt-orange { background:color-mix(in srgb, var(--c-orange) 18%, transparent) }
+.pill.opt-green { background:color-mix(in srgb, var(--c-green) 18%, transparent) }
+.pill.opt-blue { background:color-mix(in srgb, var(--c-blue) 18%, transparent) }
+.pill.opt-purple { background:color-mix(in srgb, var(--c-purple) 18%, transparent) }
+.pill.opt-gray { background:color-mix(in srgb, var(--c-gray) 16%, transparent) }
+.pill.dot::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor; flex:none }
+.pill.opt-red.dot::before { background:var(--c-red) } .pill.opt-orange.dot::before { background:var(--c-orange) } .pill.opt-green.dot::before { background:var(--c-green) }
+.pill.opt-blue.dot::before { background:var(--c-blue) } .pill.opt-purple.dot::before { background:var(--c-purple) } .pill.opt-gray.dot::before { background:var(--c-gray) }
+.pill .pillx { border:0; background:transparent; color:var(--muted); padding:0 0 0 2px; min-height:0; font:inherit; line-height:1; cursor:pointer }
+.pill .pillx:hover { color:var(--text) }
+
+.dbview td .optcell, .rowprops .optcell, button.optcell { display:flex; flex-wrap:wrap; align-items:center; gap:4px; width:100%; min-height:34px; padding:4px 6px; border:0; border-radius:4px;
+  background:transparent; color:var(--text); font:inherit; text-align:left; cursor:pointer; overflow:hidden }
+.dbview .nowrapcells td .optcell { flex-wrap:nowrap }
+.dbview td .optcell:hover, .rowprops .optcell:hover { background:var(--hover) }
+.optcell .optempty { display:block; height:20px }
+
+.optpop { position:fixed; z-index:40; max-width:360px; max-height:min(420px, 70vh); display:flex; flex-direction:column; background:var(--bg); border:1px solid var(--line);
+  border-radius:8px; box-shadow:0 10px 30px var(--shadow); overflow:hidden; font-size:14px }
+.optsearch { display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:6px 8px; background:var(--side); border-bottom:1px solid var(--line) }
+.optsearch input { flex:1; min-width:80px; border:0; outline:none; background:transparent; color:var(--text); font:inherit; padding:4px 2px }
+.optlist { overflow-y:auto; padding:4px }
+.optgroup + .optgroup { border-top:1px solid var(--line); margin-top:4px; padding-top:2px }
+.opthint { margin:6px 8px 4px; font-size:12px; color:var(--muted); font-weight:500 }
+.optpop .optrow { display:flex; align-items:center; gap:8px; width:100%; padding:4px 8px; min-height:30px; border:0; border-radius:4px; background:transparent; color:var(--text); font:inherit; text-align:left; cursor:pointer }
+.optpop .optrow.active { background:var(--hover) }
+.optpop .optrow .optcheck { margin-left:auto; color:var(--muted); font-size:12px }
+.optpop .optrow .optcreate { color:var(--muted); font-size:13px }
+.optpop .optedit { display:flex; align-items:center; gap:8px; margin:0; padding:8px 12px; border:0; border-top:1px solid var(--line); background:transparent; color:var(--text); font:inherit; text-align:left; cursor:pointer }
+.optpop .optedit:hover { background:var(--hover) }

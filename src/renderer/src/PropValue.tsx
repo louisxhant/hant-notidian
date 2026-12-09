@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import type { Column, Database } from '../../main/databases'
-import { STATUS_GROUPS, asList, isReadOnly, linkHref, optionsOf, statusGroupOf, valueText } from '../../main/proptypes'
+import { asList, isReadOnly, linkHref, valueText } from '../../main/proptypes'
 import { tr } from './i18n'
+import { OptionPicker } from './OptionPicker'
 
-const optClass = (c: Column, o: string) => `opt opt-${c.optionColors?.[o] ?? 'gray'}`
 const isWeb = (f: string) => /^https?:\/\//i.test(f)
 
 /** Chosen items as tags (each removable) and a menu to add one of the others. */
@@ -64,8 +64,12 @@ function FilesField({ label, value, onChange }: { label: string; value: string[]
  * The value of one property, editable when its type allows: used by the table cells and by the
  * property list of a row opened as a page.
  */
-export function PropValue({ col: c, value: v, db, label, onSave, onPress, wrap = false }: {
+export function PropValue({ col: c, value: v, db, label, onSave, onPress, wrap = false, onAddOption, onEditProp }: {
   col: Column
+  /** Select / multi-select: add a new option to the column (typed in the dropdown). */
+  onAddOption?: (option: string) => Promise<void>
+  /** Open the property's menu (the dropdown's "Edit property"). */
+  onEditProp?: (x: number, y: number) => void
   /** Long text wraps onto more lines instead of scrolling inside one line. */
   wrap?: boolean
   value: unknown
@@ -77,23 +81,11 @@ export function PropValue({ col: c, value: v, db, label, onSave, onPress, wrap =
   if (c.type === 'button') return <button className="propbtn" aria-label={`${label}: ${c.button?.label || c.name}`} onClick={onPress}>▶ {c.button?.label || c.name}</button>
   if (c.type === 'checkbox') return <input type="checkbox" aria-label={label} checked={Boolean(v)} onChange={(e) => onSave(e.target.checked)} />
   if (c.type === 'select' || c.type === 'status') {
-    const opts = optionsOf(c)
     const cur = String(v ?? '')
-    return (
-      <select aria-label={label} className={optClass(c, cur)} value={cur} onChange={(e) => onSave(e.target.value)}>
-        <option value="" />
-        {cur && !opts.includes(cur) && <option value={cur}>{cur}</option>}
-        {c.type === 'select'
-          ? opts.map((o) => <option key={o} value={o}>{o}</option>)
-          : STATUS_GROUPS.map(([g, l]) => {
-              const list = opts.filter((o) => statusGroupOf(c, o) === g)
-              return list.length ? <optgroup key={g} label={tr(l)}>{list.map((o) => <option key={o} value={o}>{o}</option>)}</optgroup> : null
-            })}
-      </select>
-    )
+    return <OptionPicker col={c} value={cur ? [cur] : []} label={label} onChange={(x) => onSave(x[0] ?? '')} onAddOption={onAddOption} onEditProp={onEditProp} />
   }
   if (c.type === 'multi_select') {
-    return <MultiPick label={label} items={optionsOf(c).map((o) => ({ value: o, label: o }))} value={asList(v)} onChange={onSave} cls={(o) => optClass(c, o)} />
+    return <OptionPicker col={c} value={asList(v)} label={label} onChange={onSave} onAddOption={onAddOption} onEditProp={onEditProp} />
   }
   if (c.type === 'relation') {
     const rows = db.relations?.[c.relation?.database ?? '']

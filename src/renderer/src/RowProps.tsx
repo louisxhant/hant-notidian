@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Column, Database } from '../../main/databases'
 import { tr } from './i18n'
 import { PropValue } from './PropValue'
+import { addOptionTo } from './OptionPicker'
 import { PropertyMenu, AddPropertyMenu, propIcon } from './PropertyMenu'
 
 /**
@@ -85,6 +86,7 @@ export function RowProps({ db, id, icon, onBack, onRenamed, beforeChange }: {
               </button>
               <div className="propval">
                 <PropValue col={c} value={row.values[c.id]} db={data!} label={c.name} wrap
+                  onAddOption={(o) => addOptionTo(db, columns, c, o)} onEditProp={(x, y) => setMenu({ x, y, col: c })}
                   onSave={(v) => void change(() => window.api.updateCell(db, id, c.id, v))}
                   onPress={() => void change(() => window.api.pressButton(db, id, c.id))} />
               </div>
