@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { mkdtempSync, existsSync, readFileSync, mkdirSync } from 'fs'
+import { mkdtempSync, existsSync, readFileSync, mkdirSync, writeFileSync, renameSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { writePage, listPages, readPage } from './workspace'
 import { createDatabase } from './databases'
-import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, checkName } from './pageOps'
+import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, checkName, rewriteLinks } from './pageOps'
 
 let root: string
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'ops-')) })
@@ -50,5 +50,33 @@ describe('page operations', () => {
     mkdirSync(join(root, 'A'))
     expect(await createFolder(root, 'A/B')).toBe('A/B')
     await expect(createFolder(root, 'A/B')).rejects.toThrow()
+  })
+})
+
+describe('rewriteLinks', () => {
+  it('updates wiki, markdown and database links after a rename', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'relink-'))
+    mkdirSync(join(root, 'Notes', 'Sub'), { recursive: true })
+    mkdirSync(join(root, 'Tasks'), { recursive: true })
+    writeFileSync(join(root, 'Notes', 'New.md'), 'x')
+    writeFileSync(join(root, 'Home.md'), 'See [[Old]] and [[Old|alias]] and [t](Notes/Old.md#h) and ![img](Notes/Old.md) and [[Other]]\n')
+    writeFileSync(join(root, 'Notes', 'Sub', 'Deep.md'), '[up](../Old.md) [db](../../Tasks)\n')
+    const changed = await rewriteLinks(root, 'Notes/Old.md', 'Notes/New.md')
+    expect(changed.sort()).toEqual(['Home.md', 'Notes/Sub/Deep.md'])
+    expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('See [[New]] and [[New|alias]] and [t](Notes/New.md#h) and ![img](Notes/Old.md) and [[Other]]\n')
+    expect(readFileSync(join(root, 'Notes', 'Sub', 'Deep.md'), 'utf8')).toBe('[up](../New.md) [db](../../Tasks)\n')
+    renameSync(join(root, 'Tasks'), join(root, 'Việc'))
+    await rewriteLinks(root, 'Tasks', 'Việc')
+    expect(readFileSync(join(root, 'Notes', 'Sub', 'Deep.md'), 'utf8')).toBe(`[up](../New.md) [db](../../${encodeURIComponent('Việc')})\n`)
+  })
+
+  it('remaps links into a renamed folder, including from pages inside it', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'relink-'))
+    mkdirSync(join(root, 'B'), { recursive: true })
+    writeFileSync(join(root, 'B', 'P.md'), '[me](P.md) [[A/P]]\n')
+    writeFileSync(join(root, 'Home.md'), '[p](A/P.md) [[A/P]]\n')
+    await rewriteLinks(root, 'A', 'B')
+    expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('[p](B/P.md) [[B/P]]\n')
+    expect(readFileSync(join(root, 'B', 'P.md'), 'utf8')).toBe('[me](P.md) [[B/P]]\n')
   })
 })

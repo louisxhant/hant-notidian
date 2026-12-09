@@ -3,6 +3,7 @@ import { join, dirname, basename } from 'path'
 import matter from 'gray-matter'
 import { safeJoin } from './workspace'
 import { listDatabases } from './databases'
+import { findPage, relFromPage, resolveFromPage } from './linkpaths'
 
 /** Characters Windows refuses in a file name, plus control characters. */
 const BAD_NAME = /[\\/:*?"<>|\x00-\x1f]/
@@ -112,4 +113,48 @@ export async function createFolder(root: string, rel: string): Promise<string> {
   if (await exists(full)) throw new Error('Đã có trang hoặc thư mục cùng tên')
   await fs.mkdir(full)
   return to
+}
+
+/** Every .md file in the workspace, database rows included; hidden folders and the trash are skipped. */
+async function allMarkdown(root: string, dir = ''): Promise<string[]> {
+  const out: string[] = []
+  for (const e of await fs.readdir(dir ? safeJoin(root, dir) : root, { withFileTypes: true }).catch(() => [])) {
+    if (e.name.startsWith('.')) continue
+    const rel = dir ? `${dir}/${e.name}` : e.name
+    if (e.isDirectory()) out.push(...(await allMarkdown(root, rel)))
+    else if (e.name.toLowerCase().endsWith('.md')) out.push(rel)
+  }
+  return out
+}
+
+/**
+ * After `from` (a page, folder or database folder) was renamed to `to`, point every
+ * [[wiki]] and [text](href) link that meant it, or anything inside it, at the new path.
+ * `write` saves a changed file; returns the files changed.
+ */
+export async function rewriteLinks(root: string, from: string, to: string, write: (rel: string, text: string) => Promise<void> = async (rel, text) => fs.writeFile(safeJoin(root, rel), text, 'utf8')): Promise<string[]> {
+  const moved = (p: string) => p === from || p.startsWith(`${from}/`)
+  const remap = (p: string) => to + p.slice(from.length)
+  const back = (p: string) => (p === to || p.startsWith(`${to}/`) ? from + p.slice(to.length) : p)
+  const now = await allMarkdown(root)
+  const before = now.map(back)
+  const changed: string[] = []
+  for (const p of now) {
+    const old = back(p)
+    const text = await fs.readFile(safeJoin(root, p), 'utf8')
+    let next = text.replace(/\[\[([^\]\n|]+)((?:\|[^\]\n]*)?)\]\]/g, (all, target: string, alias: string) => {
+      const hit = findPage(target, before, old)
+      if (!hit || !moved(hit)) return all
+      const np = remap(hit).replace(/\.md$/i, '')
+      return `[[${target.includes('/') ? np : np.split('/').pop()}${alias}]]`
+    })
+    next = next.replace(/(?<!!)(\[[^\]\n]*\]\()([^)\s]+)\)/g, (all, head: string, href: string) => {
+      const target = resolveFromPage(old, href)
+      if (target === null || !moved(target)) return all
+      const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
+      return `${head}${relFromPage(p, remap(target))}${hash})`
+    })
+    if (next !== text) { await write(p, next); changed.push(p) }
+  }
+  return changed
 }

@@ -12,7 +12,7 @@ import { snapshotBefore, listVersions, readVersion, restoreVersion } from './his
 import { syncStatus, oneDriveInfo } from './syncstatus'
 import { startSyncWatch, type SyncWatch } from './syncwatch'
 import { saveAttachment, allPages, backlinks, isImage } from './attachments'
-import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder } from './pageOps'
+import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, rewriteLinks } from './pageOps'
 import { addRecent, loadRecent, existingOnly, removeRecent } from './recent'
 import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
@@ -68,6 +68,13 @@ async function markOwn(rels: string[]): Promise<void> {
   }
   for (const r of rels) await walk(r)
   await Promise.all(all.map((r) => w.ownWrite(r, async () => undefined)))
+}
+
+/** Point links at a renamed page/folder/database to its new path; these writes are the app's own. */
+async function relink(from: string, to: string): Promise<void> {
+  if (from === to) return
+  const r = need()
+  await rewriteLinks(r, from, to, (rel, text) => ownWrite(rel, () => fsp.writeFile(join(r, rel), text, 'utf8')))
 }
 
 /** Snapshots live in %LOCALAPPDATA%, never inside the synced workspace. */
@@ -222,11 +229,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('conflicts:list', () => listConflicts(need()))
   ipcMain.handle('conflicts:resolve', (_e, c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged))
   ipcMain.handle('db:list', () => listDatabasesWithIcons(need()))
-  ipcMain.handle('pages:rename', async (_e, rel: string, name: string) => { const to = await renameEntry(need(), rel, name); await markOwn([rel, to]); return to })
+  ipcMain.handle('pages:rename', async (_e, rel: string, name: string) => { const to = await renameEntry(need(), rel, name); await markOwn([rel, to]); await relink(rel, to); return to })
   ipcMain.handle('pages:duplicate', async (_e, rel: string) => { const to = await duplicatePage(need(), rel); await markOwn([to]); return to })
   ipcMain.handle('pages:setIcon', (_e, rel: string, icon: string) => ownWrite(rel, () => setPageIcon(need(), rel, icon)))
   ipcMain.handle('db:setIcon', (_e, rel: string, icon: string) => setDatabaseIcon(need(), rel, icon))
-  ipcMain.handle('db:rename', async (_e, rel: string, name: string) => { const to = await renameDatabase(need(), rel, name); await markOwn([rel, to]); return to })
+  ipcMain.handle('db:rename', async (_e, rel: string, name: string) => { const to = await renameDatabase(need(), rel, name); await markOwn([rel, to]); await relink(rel, to); return to })
   ipcMain.handle('folders:create', (_e, rel: string) => createFolder(need(), rel))
   ipcMain.handle('db:create', (_e, schema: Schema) => createDatabase(need(), schema))
   ipcMain.handle('db:read', (_e, rel: string) => readDatabase(need(), rel))

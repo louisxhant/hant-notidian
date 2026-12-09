@@ -255,10 +255,12 @@ export function App() {
     const name = (await askText(tr('Tên mới'), t.name))?.trim()
     if (!name || name === t.name) return
     await flush()
+    const shown = page ? (await window.api.readPage(page.path)).body : null
     const to = t.kind === 'db' ? await window.api.renameDatabase(t.path, name) : await window.api.renameEntry(t.path, name)
     await refresh()
-    if (t.kind === 'db' && openDb === t.path) await openDatabase(to)
+    if (openDb && (openDb === t.path || openDb.startsWith(`${t.path}/`))) await openDatabase(to + openDb.slice(t.path.length))
     else if (page && (page.path === t.path || page.path.startsWith(`${t.path}/`))) await open(to + page.path.slice(t.path.length), rowDb && rowDb.startsWith(t.path) ? to + rowDb.slice(t.path.length) : rowDb)
+    else if (page && shown !== null && (await window.api.readPage(page.path)).body !== shown) { setPage(null); await open(page.path, rowDb) } // its links were rewritten
   })
   const setIcon = (t: Target, icon: string) => act(async () => {
     await flush()
@@ -271,6 +273,7 @@ export function App() {
   const trashTarget = (t: Target) => act(async () => {
     if (t.kind === 'db') {
       if (!window.confirm(tr('Chuyển database “{name}” và mọi dòng của nó vào thùng rác?', { name: t.name }))) return
+      if (page && page.path.startsWith(`${t.path}/`)) { window.clearTimeout(timer.current); pending.current = null; setPage(null); setRowDb(null) }
       await window.api.deleteDatabase(t.path)
       if (openDb === t.path) { setOpenDb(null); setView('page') }
     } else {
@@ -311,7 +314,7 @@ export function App() {
       { label: tr('Mở'), onClick: () => void open(t.path) },
       { label: tr('Đổi tên…'), onClick: () => void renameTarget(t), separator: true },
       iconItem,
-      { label: tr('Nhân bản'), onClick: () => void act(async () => { const to = await window.api.duplicatePage(t.path); await refresh(); await open(to) }) },
+      { label: tr('Nhân bản'), onClick: () => void act(async () => { await flush(); const to = await window.api.duplicatePage(t.path); await refresh(); await open(to) }) },
       { label: tr('Mở trong Explorer'), onClick: () => void window.api.reveal(t.path) },
       { label: tr('Chuyển vào thùng rác'), onClick: () => void trashTarget(t), danger: true, separator: true }
     ]
