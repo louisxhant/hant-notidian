@@ -6,9 +6,11 @@ import { tr } from './i18n'
  * Header of a database row opened as a page (Notion-style): a way back to the database and the row's
  * properties. The body below is the row's own .md file, edited like any page.
  */
-export function RowProps({ db, id, onBack, onRenamed }: {
+export function RowProps({ db, id, onBack, onRenamed, beforeChange }: {
   db: string
   id: string
+  /** Save the page body still waiting for autosave: a property change can rename the file under it. */
+  beforeChange: () => Promise<void>
   onBack: () => void
   /** A "title"-style file name can change when the first text column is edited, so the page has to follow it. */
   onRenamed: (id: string) => void
@@ -26,6 +28,7 @@ export function RowProps({ db, id, onBack, onRenamed }: {
   const save = async (c: Column, v: unknown) => {
     try {
       setErr('')
+      await beforeChange()
       const next = await window.api.updateCell(db, id, c.id, v)
       if (next !== id) return onRenamed(next)
       setData(await window.api.readDatabase(db))

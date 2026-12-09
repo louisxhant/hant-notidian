@@ -148,7 +148,8 @@ export function App() {
     await flush()
     setOutline([])
     setPage(await window.api.readPage(p))
-    setRowDb(db)
+    // reopening a row of the same database (version restore, reload after a sync) keeps the row header
+    setRowDb((cur) => db ?? (cur && p.startsWith(`${cur}/`) && !p.slice(cur.length + 1).includes('/') ? cur : null))
     setOpenDb(null)
     setView('page')
     setStatus('')
@@ -426,7 +427,7 @@ export function App() {
                 <button onClick={() => window.api.reveal(page.path)}>{tr('Mở trong Explorer')}</button>
                 <button onClick={deletePage}>{tr('Xoá trang')}</button>
               </div>
-              {rowDb && <RowProps key={page.path} db={rowDb} id={page.path.split('/').pop()!.replace(/\.md$/, '')} onBack={() => void openDatabase(rowDb)} onRenamed={(id) => void open(`${rowDb}/${id}.md`, rowDb)} />}
+              {rowDb && <RowProps key={rowDb} db={rowDb} id={page.path.split('/').pop()!.replace(/\.md$/, '')} beforeChange={flush} onBack={() => void openDatabase(rowDb)} onRenamed={(id) => { const to = `${rowDb}/${id}.md`; if (pending.current?.path === page.path) pending.current = { ...pending.current, path: to }; void open(to, rowDb) }} />}
               <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             <div className="rightcol">
