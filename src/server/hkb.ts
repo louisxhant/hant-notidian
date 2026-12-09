@@ -197,7 +197,9 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
   async function syncDocs(ix: Index, state: State, n: { pulled: number; pushed: number; conflicts: number }) {
     const remote = new Map(ix.docs.map((d) => [d.path, d.version]))
     const pull: string[] = []
+    const conflicted = new Set<string>() // pages whose Notidian text was just kept as a copy: HKB's text goes back
     const keepCopy = async (path: string, text: string) => {
+      conflicted.add(path)
       const rel = `${MIRROR}/${path}`.replace(/\.md$/, '-NOTIDIAN.md')
       await writeAtomic(abs(rel), text)
       changed(rel)
@@ -254,6 +256,10 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       const got = await api.fetch(pull, [])
       for (const d of got.docs) {
         const rel = `${MIRROR}/${d.path}`
+        // the page may have been saved while HKB answered: never write over an edit not sent yet
+        const now = await readText(abs(rel))
+        const st = state.docs[d.path]
+        if (now !== null && st && sha(now) !== st.hash && !conflicted.has(d.path)) continue
         await writeAtomic(abs(rel), d.body)
         state.docs[d.path] = { version: d.version, hash: sha(d.body) }
         changed(rel)
@@ -280,12 +286,18 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       else rows.set(String(id), row)
     }
     const pull = new Set<string>()
-    const write = async (t: HkbTask, file: string) => {
+    const write = async (t: HkbTask, file: string, expectHash?: string) => {
+      // pulling: the row may have been edited while HKB answered; leave it for the next round
+      if (expectHash !== undefined) {
+        const now = await readText(abs(file))
+        if (now !== null && sha(now) !== expectHash) return false
+      }
       const values = rowValues(t)
       const text = rowText(values, t.body)
       await writeAtomic(abs(file), text)
       state.tasks[String(t.id)] = { version: t.version, hash: sha(text), file, values, body: t.body }
       changed(file)
+      return true
     }
     for (const [id, version] of remote) {
       const st = state.tasks[id]
@@ -343,8 +355,9 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       for (let i = 0; i < ids.length; i += 500) {
         const got = await api.fetch([], ids.slice(i, i + 500))
         for (const t of got.tasks) {
-          await write(t, rows.get(String(t.id))?.file ?? state.tasks[String(t.id)]?.file ?? `${TASKS}/task-${t.id}.md`)
-          n.pulled++
+          const row = rows.get(String(t.id))
+          const file = row?.file ?? state.tasks[String(t.id)]?.file ?? `${TASKS}/task-${t.id}.md`
+          if (await write(t, file, row ? sha(row.text) : undefined)) n.pulled++
         }
       }
     }
