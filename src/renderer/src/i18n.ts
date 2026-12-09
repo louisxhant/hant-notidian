@@ -29,6 +29,7 @@ export const EN: Dict = {
   'Sao chép code': 'Copy code',
   'Ngôn ngữ': 'Language',
   'Đổi thành': 'Turn into',
+  'Đã có trang cùng tên, giữ tên file cũ': 'A page with that name exists; the file keeps its old name',
   // sidebar
   'Điều hướng workspace': 'Workspace navigation',
   'Chuyển workspace': 'Switch workspace',
@@ -578,6 +579,7 @@ export const JA: Dict = {
   'Sao chép code': 'コードをコピー',
   'Ngôn ngữ': '言語',
   'Đổi thành': 'ブロックの変換',
+  'Đã có trang cùng tên, giữ tên file cũ': '同じ名前のページがあるため、ファイル名はそのままです',
   'Điều hướng workspace': 'ワークスペースのナビゲーション',
   'Chuyển workspace': 'ワークスペースを切り替え',
   'chỉ trên máy này': 'このPCのみ',

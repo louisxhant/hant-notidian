@@ -25,7 +25,7 @@ import { describeSync, type Notice } from './syncNotice'
 import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
 interface PageNode { name: string; path: string; isDir: boolean; icon?: string; children?: PageNode[] }
-interface Page { path: string; data: Record<string, unknown>; body: string }
+interface Page { path: string; data: Record<string, unknown>; body: string; key?: string } // key: the path it was opened under, kept across a rename
 
 type Target = { kind: 'page' | 'folder' | 'db'; path: string; name: string; icon?: string }
 
@@ -112,6 +112,7 @@ export function App() {
   const timer = useRef<number | undefined>(undefined)
   const moving = useRef<string | null>(null) // path being renamed right now
   const renamed = useRef<{ from: string; to: string } | null>(null) // the last rename, for edits still queued under the old path
+  const titleTimer = useRef<number | undefined>(undefined)
   const pending = useRef<{ path: string; data: Record<string, unknown>; md: string } | null>(null)
 
   const refresh = useCallback(async () => {
@@ -365,6 +366,24 @@ export function App() {
   }
 
   // Autosave after typing stops (atomic write in main process)
+  /** A while after the title stops changing, rename the file to match it (Notion keeps them as one). */
+  const followTitle = useCallback((path: string) => {
+    window.clearTimeout(titleTimer.current)
+    titleTimer.current = window.setTimeout(async () => {
+      if (pending.current) return // still typing: the next save tries again
+      try {
+        const r = await window.api.syncTitle(path)
+        if (r.taken) setStatus(tr('Đã có trang cùng tên, giữ tên file cũ'))
+        if (!r.renamed) return
+        const cur = (pending as typeof pending).current // typing may have started while the rename ran
+        if (cur?.path === path) pending.current = { ...cur, path: r.path }
+        setPage((p) => (p && p.path === path ? { ...p, path: r.path, key: p.key ?? path } : p))
+        await refresh()
+      } catch { /* the page stays under its old name */ }
+    }, 1500)
+  }, [refresh])
+  useEffect(() => () => window.clearTimeout(titleTimer.current), [])
+
   const onChange = useCallback(
     (md: string) => {
       if (!page) return
@@ -375,12 +394,13 @@ export function App() {
         try {
           await flush()
           setStatus(tr('Đã lưu vào ổ đĩa'))
+          if (!rowDb) followTitle(page.path)
         } catch (e) {
           setStatus(tr('Lỗi lưu: {error}', { error: (e as Error).message }))
         }
       }, debounceMs)
     },
-    [page, debounceMs, flush]
+    [page, debounceMs, flush, rowDb, followTitle]
   )
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
@@ -561,7 +581,7 @@ export function App() {
                 </button>
               )}
               {rowDb && <RowProps key={rowDb} db={rowDb} id={page.path.split('/').pop()!.replace(/\.md$/, '')} beforeChange={flush} onBack={() => void openDatabase(rowDb)} onRenamed={(id) => { const to = `${rowDb}/${id}.md`; if (pending.current?.path === page.path) pending.current = { ...pending.current, path: to }; void open(to, rowDb) }} />}
-              <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
+              <Editor key={page.key ?? page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             {right.open && <div className="resizer" role="separator" aria-orientation="vertical" aria-label={tr('Kéo để đổi độ rộng')} title={tr('Kéo để đổi độ rộng, bấm đúp để về mặc định')} aria-valuenow={right.width} aria-valuemin={right.min} aria-valuemax={right.max} tabIndex={0} onPointerDown={right.startDrag} onKeyDown={right.onKey} onDoubleClick={right.reset} />}
             {right.open && <div className="rightcol" style={{ width: right.width }}>

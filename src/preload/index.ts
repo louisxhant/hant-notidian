@@ -27,6 +27,7 @@ const api = {
   listDatabases: (): Promise<{ path: string; name: string; icon?: string }[]> => ipcRenderer.invoke('db:list'),
   renameEntry: (rel: string, name: string): Promise<string> => ipcRenderer.invoke('pages:rename', rel, name),
   relinkPending: (from: string, to: string, page: string, text: string): Promise<string> => ipcRenderer.invoke('pages:relinkPending', from, to, page, text),
+  syncTitle: (rel: string): Promise<{ path: string; renamed: boolean; taken?: boolean }> => ipcRenderer.invoke('pages:syncTitle', rel),
   duplicatePage: (rel: string): Promise<string> => ipcRenderer.invoke('pages:duplicate', rel),
   setPageIcon: (rel: string, icon: string): Promise<void> => ipcRenderer.invoke('pages:setIcon', rel, icon),
   setDatabaseIcon: (rel: string, icon: string): Promise<void> => ipcRenderer.invoke('db:setIcon', rel, icon),
