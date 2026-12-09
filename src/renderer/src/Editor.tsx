@@ -17,6 +17,7 @@ import { tr } from './i18n'
 import { CodeBlock } from './codeblock'
 import { BlockMenu, selectBlock } from './BlockMenu'
 import { DEFAULT_KEYMAP, type Keymap } from '../../main/keymap'
+import { TableExtensions, MdHardBreak, alignColumn, tableAt } from './table'
 import { Syntax, TextColor, TEXT_COLORS, QuoteRule, FoldHeadingRule, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
 
 interface Ctx { pickFile: (kind: 'image' | 'file') => void; pickPage: () => void; newDatabase: () => void }
@@ -41,6 +42,7 @@ const COMMANDS: Cmd[] = [
   { label: 'Ảnh', hint: '', group: 'Code & phương tiện', run: (_e, c) => c.pickFile('image') },
   { label: 'File đính kèm', hint: '', group: 'Code & phương tiện', run: (_e, c) => c.pickFile('file') },
   { label: 'Liên kết tới trang', hint: '[[', group: 'Nâng cao', run: (_e, c) => c.pickPage() },
+  { label: 'Bảng', hint: '|', group: 'Cơ bản', run: (e) => e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
   { label: 'Bảng (database)', hint: '', group: 'Nâng cao', run: (_e, c) => c.newDatabase() }
 ]
 
@@ -96,8 +98,9 @@ export function makeExtensions(pagePath = '', onThread: (id: string) => void = (
     }
   })
   return [
-    StarterKit.configure({ underline: false, codeBlock: false }), CodeBlock, UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
+    StarterKit.configure({ underline: false, codeBlock: false, hardBreak: false }), MdHardBreak, CodeBlock, UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
     Syntax, TextColor, QuoteRule, FoldHeadingRule, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath), CommentMarks(onThread), Keys(getKeymap),
+    ...TableExtensions,
     Markdown.configure({ tightLists: true, html: false }),
     ...(inlineDb ? [InlineDatabases(inlineDb)] : [])
   ]
@@ -384,8 +387,11 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
     onSelectionUpdate: ({ editor: e }) => {
       const { from, to, empty } = e.state.selection
       onSelect?.(empty ? '' : e.state.doc.textBetween(from, to, ' '))
-      if (empty && !e.isActive('callout')) return setBar(null)
-      const c = e.view.coordsAtPos(from)
+      const table = tableAt(e)
+      if (empty && !e.isActive('callout') && table === null) return setBar(null)
+      // in a table the bar sits above the table, so it never covers the row being typed in
+      const dom = table !== null && empty ? (e.view.nodeDOM(table) as HTMLElement | null) : null
+      const c = dom?.getBoundingClientRect ? dom.getBoundingClientRect() : e.view.coordsAtPos(from)
       setBar({ x: c.left, y: Math.max(c.top - 46, 4) })
     }
   })
@@ -450,6 +456,18 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
             {Object.entries(TEXT_COLORS).map(([id, label]) => <option key={id} value={id}>{tr(label)}</option>)}
           </select>
           {onComment && fmt('💬', tr('Bình luận về đoạn này'), false, onComment)}
+          {tableAt(editor) !== null && (
+            <span className="tablebtns" role="group" aria-label={tr('Bảng')}>
+              {fmt('+↓', tr('Thêm hàng bên dưới'), false, () => editor.chain().focus().addRowAfter().run())}
+              {fmt('+→', tr('Thêm cột bên phải'), false, () => editor.chain().focus().addColumnAfter().run())}
+              {fmt('−↓', tr('Xoá hàng'), false, () => editor.chain().focus().deleteRow().run())}
+              {fmt('−→', tr('Xoá cột'), false, () => editor.chain().focus().deleteColumn().run())}
+              {fmt('⇤', tr('Căn trái cột'), editor.isActive('tableCell', { align: 'left' }) || editor.isActive('tableHeader', { align: 'left' }), () => alignColumn(editor, 'left'))}
+              {fmt('↔', tr('Căn giữa cột'), editor.isActive('tableCell', { align: 'center' }) || editor.isActive('tableHeader', { align: 'center' }), () => alignColumn(editor, 'center'))}
+              {fmt('⇥', tr('Căn phải cột'), editor.isActive('tableCell', { align: 'right' }) || editor.isActive('tableHeader', { align: 'right' }), () => alignColumn(editor, 'right'))}
+              {fmt('🗑', tr('Xoá bảng'), false, () => editor.chain().focus().deleteTable().run())}
+            </span>
+          )}
           {editor.isActive('callout') && (
             <select
               aria-label={tr('Loại callout')}

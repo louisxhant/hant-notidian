@@ -138,6 +138,14 @@ kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side
 .ProseMirror a:hover { color:var(--accent-strong) }
 .ProseMirror img { max-width:100%; height:auto; border-radius:8px }
 .ProseMirror img.ProseMirror-selectednode { outline:2px solid var(--accent) }
+/* Markdown tables (GFM): a wide table scrolls sideways inside the page instead of widening it */
+.ProseMirror .tableWrapper { max-width:100%; overflow-x:auto; margin:8px 0; padding-bottom:2px }
+.ProseMirror .tableWrapper table { border-collapse:collapse; margin:0; table-layout:auto }
+.ProseMirror .tableWrapper th, .ProseMirror .tableWrapper td { border:1px solid var(--line); padding:6px 10px; vertical-align:top; min-width:60px; position:relative; text-align:left }
+.ProseMirror .tableWrapper th { background:var(--side); font-weight:600 }
+.ProseMirror .tableWrapper th > p, .ProseMirror .tableWrapper td > p { margin:0 }
+.ProseMirror .tableWrapper .selectedCell::after { content:''; position:absolute; inset:0; background:var(--sel); opacity:.6; pointer-events:none }
+.fmtbar .tablebtns { display:flex; gap:1px; padding-left:4px; margin-left:2px; border-left:1px solid var(--line) }
 .syncline { font-size:12px; color:var(--muted); padding:4px 10px }
 .history { width:min(860px, 94vw); max-height:80vh; overflow:auto; background:var(--bg); border-radius:12px; box-shadow:0 12px 40px var(--shadow-lg); padding:16px; display:flex; flex-direction:column; gap:8px }
 .history header { display:flex; justify-content:space-between; align-items:center }
