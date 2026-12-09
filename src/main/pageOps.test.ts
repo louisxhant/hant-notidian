@@ -129,3 +129,14 @@ describe('wiki targets ignore database rows', () => {
     expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('[[New]]\n')
   })
 })
+
+describe('other links keep their target', () => {
+  it('qualifies a link the renamed page would otherwise capture', async () => {
+    mkdirSync(join(root, 'Notes'), { recursive: true })
+    writeFileSync(join(root, 'Notes', 'New.md'), 'x')
+    writeFileSync(join(root, 'New.md'), 'renamed from Old')
+    writeFileSync(join(root, 'Home.md'), '[[New]]\n')
+    await rewriteLinks(root, 'Old.md', 'New.md')
+    expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('[[Notes/New]]\n')
+  })
+})

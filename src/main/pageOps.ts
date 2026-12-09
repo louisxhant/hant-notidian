@@ -164,7 +164,11 @@ export async function rewriteLinks(root: string, from: string, to: string, write
     const next = outsideCode(text, (part) => part
       .replace(/\[\[([^\]\n|]+)((?:\|[^\]\n]*)?)\]\]/g, (all, target: string, alias: string) => {
         const hit = findPage(target, before, old)
-        if (!hit || !moved(hit)) return all
+        if (!hit) return all
+        if (!moved(hit)) {
+          // the renamed page may now be a nearer match for this link: name its own target in full
+          return findPage(target, pagesNow, p) === hit ? all : `[[${hit.replace(/\.md$/i, '')}${alias}]]`
+        }
         const full = remap(hit)
         const np = full.replace(/\.md$/i, '')
         const short = np.split('/').pop()!
