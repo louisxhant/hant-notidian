@@ -390,3 +390,16 @@ button.ghost:hover, button.ghost.on { background:var(--hover); color:var(--text)
 .fmtbar select { border:0; background:transparent; padding:0 4px; border-radius:5px; cursor:pointer }
 .fmtbar select:hover { background:var(--hover) }
 .side button, .node { min-height:28px; padding:4px 8px; transition:background .1s }
+.pagebar { gap:2px }
+.pagebar button { border:0; background:transparent; color:var(--muted); font-size:13px; padding:4px 8px; min-height:28px; border-radius:6px; transition:background .12s, color .12s }
+.pagebar button:hover { background:var(--hover); color:var(--text) }
+.dbview .toolbar { gap:4px }
+.dbview .toolbar button:not(.primary) { border-color:transparent; color:var(--muted) }
+.dbview .toolbar button:not(.primary):hover { background:var(--hover); color:var(--text) }
+.dbview .toolbar button.primary { border-radius:6px }
+.viewtabs { border:0; gap:2px }
+.viewtabs button { border-radius:6px !important }
+.viewtabs button.on { background:var(--hover) !important; color:var(--text) }
+.dbview .rowbtns button { border-color:transparent; color:var(--muted); opacity:0; min-height:28px; padding:2px 8px }
+.dbview tr:hover .rowbtns button, .dbview .rowbtns button:focus-visible { opacity:1 }
+.dbview .rowbtns button:hover { background:var(--hover); color:var(--text) }
