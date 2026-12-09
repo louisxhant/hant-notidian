@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Column, Database, DbView } from '../../main/databases'
 import { sortRows, filterRows, searchRows, groupRows, nextSort, isActive, type Filter, type Sort } from '../../main/dbquery'
 import { Icon } from './Icon'
@@ -30,6 +30,12 @@ export function DatabaseView({ path, onDeleted, onOpenRow }: { path: string; onD
   }, [path])
   useEffect(() => { load().catch((e) => setErr((e as Error).message)) }, [load])
 
+  // the last cell save per row: it can rename the row's file, so opening the row waits for it and uses the id it returns
+  const saving = useRef(new Map<string, Promise<string>>())
+  const openRow = async (id: string) => {
+    const p = saving.current.get(id)
+    onOpenRow?.(p ? await p.catch(() => id) : id)
+  }
   const run = async (fn: () => Promise<unknown>) => {
     try { setErr(''); await fn(); await load() } catch (e) { setErr((e as Error).message) }
   }
@@ -60,7 +66,11 @@ export function DatabaseView({ path, onDeleted, onOpenRow }: { path: string; onD
   const cell = (c: Column, r: Database['rows'][number]) => {
     const v = r.values[c.id]
     const label = `${c.name} – ${r.id}`
-    const save = (val: unknown) => run(() => window.api.updateCell(path, r.id, c.id, val))
+    const save = (val: unknown) => run(() => {
+      const p = window.api.updateCell(path, r.id, c.id, val)
+      saving.current.set(r.id, p)
+      return p.finally(() => { if (saving.current.get(r.id) === p) saving.current.delete(r.id) })
+    })
     if (c.type === 'checkbox') return <input type="checkbox" aria-label={label} checked={Boolean(v)} onChange={(e) => save(e.target.checked)} />
     if (c.type === 'select') {
       return (
@@ -84,7 +94,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow }: { path: string; onD
   const body = (list: typeof rows) => list.map((r) => (
     <tr key={r.id}>
       {visible.map((c) => <td key={c.id}>{cell(c, r)}</td>)}
-      <td className="rowbtns">{onOpenRow && <button onClick={() => onOpenRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>↗ {tr('Mở')}</button>}<button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button></td>
+      <td className="rowbtns">{onOpenRow && <button onClick={() => void openRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>↗ {tr('Mở')}</button>}<button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button></td>
     </tr>
   ))
 
