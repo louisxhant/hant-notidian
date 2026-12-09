@@ -18,6 +18,8 @@ export interface PageContent {
   path: string
   data: Record<string, unknown>
   body: string
+  /** Renderer only: the path the page was opened under, so a rename keeps the same editor. */
+  key?: string
 }
 
 const IGNORED = (n: string) => n.startsWith('.') || n === 'assets'

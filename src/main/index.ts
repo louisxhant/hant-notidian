@@ -12,7 +12,7 @@ import { snapshotBefore, listVersions, readVersion, restoreVersion, moveHistory 
 import { syncStatus, oneDriveInfo } from './syncstatus'
 import { startSyncWatch, type SyncWatch } from './syncwatch'
 import { saveAttachment, allPages, backlinks, isImage } from './attachments'
-import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, rewriteLinks, relinkPending } from './pageOps'
+import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, rewriteLinks, relinkPending, syncTitle } from './pageOps'
 import { addRecent, loadRecent, existingOnly, removeRecent } from './recent'
 import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
@@ -232,6 +232,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('conflicts:resolve', (_e, c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged))
   ipcMain.handle('db:list', () => listDatabasesWithIcons(need()))
   ipcMain.handle('pages:relinkPending', (_e, from: string, to: string, page: string, text: string) => relinkPending(need(), from, to, page, text))
+  ipcMain.handle('pages:syncTitle', async (_e, rel: string) => {
+    const r = await ownWrite(rel, () => syncTitle(need(), rel))
+    if (r.renamed) { await markOwn([rel, r.path]); await relink(rel, r.path) }
+    return r
+  })
   ipcMain.handle('pages:rename', async (_e, rel: string, name: string) => { const to = await renameEntry(need(), rel, name); await markOwn([rel, to]); await relink(rel, to); return to })
   ipcMain.handle('pages:duplicate', async (_e, rel: string) => { const to = await duplicatePage(need(), rel); await markOwn([to]); return to })
   ipcMain.handle('pages:setIcon', (_e, rel: string, icon: string) => ownWrite(rel, () => setPageIcon(need(), rel, icon)))
@@ -266,7 +271,14 @@ app.whenReady().then(async () => {
     const made = await createDatabaseFromCsv(need(), name?.trim() || 'Nhập CSV', text)
     return { path: made.path, rows: made.rows, skipped: [] as string[], ambiguous: [] as string[], unmatched: [] as string[] }
   })
-  ipcMain.handle('db:updateCell', async (_e, rel: string, id: string, col: string, v: unknown) => updateCell(need(), rel, id, col, v, (await readConfig(need())).fileNaming))
+  ipcMain.handle('db:updateCell', async (_e, rel: string, id: string, col: string, v: unknown) => {
+    const naming = (await readConfig(need())).fileNaming
+    const row = `${rel}/${id}.md`
+    const next = await ownWrite(row, () => updateCell(need(), rel, id, col, v, naming))
+    // a title edit can rename the row file: both names are the app's own change, not another machine's
+    if (next !== id) await markOwn([row, `${rel}/${next}.md`])
+    return next
+  })
   ipcMain.handle('db:pressButton', async (_e, rel: string, id: string, col: string) => pressButton(need(), rel, id, col, (await readConfig(need())).fileNaming))
   ipcMain.handle('db:deleteRow', (_e, rel: string, id: string) => deleteRow(need(), rel, id))
   ipcMain.handle('search:query', async (_e, q: string) => {

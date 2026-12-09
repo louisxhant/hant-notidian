@@ -371,3 +371,13 @@ describe('sorting, filtering and grouping of new types', () => {
     expect(groupRows(rows, tags).map((g) => [g.key, ids(g.rows)])).toEqual([['a', ['2']], ['b', ['1']], ['c', ['2']], ['', ['3']]])
   })
 })
+
+describe('column icons', () => {
+  it('keeps a short icon, drops an empty one and refuses a long one', async () => {
+    const rel = await createDatabase(root, { name: 'Ic', columns: [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'n', name: 'Số', type: 'number' }] })
+    const s = await updateSchema(root, rel, [{ id: 'title', name: 'Tên', type: 'text', icon: ' 📌 ' }, { id: 'n', name: 'Số', type: 'number', icon: '' }])
+    expect(s.columns[0].icon).toBe('📌')
+    expect('icon' in s.columns[1]).toBe(false)
+    await expect(updateSchema(root, rel, [{ id: 'title', name: 'Tên', type: 'text', icon: 'abcdefghij' }, { id: 'n', name: 'Số', type: 'number' }])).rejects.toThrow()
+  })
+})

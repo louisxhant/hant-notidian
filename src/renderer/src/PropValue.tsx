@@ -64,8 +64,10 @@ function FilesField({ label, value, onChange }: { label: string; value: string[]
  * The value of one property, editable when its type allows: used by the table cells and by the
  * property list of a row opened as a page.
  */
-export function PropValue({ col: c, value: v, db, label, onSave, onPress }: {
+export function PropValue({ col: c, value: v, db, label, onSave, onPress, wrap = false }: {
   col: Column
+  /** Long text wraps onto more lines instead of scrolling inside one line. */
+  wrap?: boolean
   value: unknown
   db: Pick<Database, 'relations'>
   label: string
@@ -121,6 +123,14 @@ export function PropValue({ col: c, value: v, db, label, onSave, onPress }: {
       onBlur={(e) => { if (e.target.value !== text) onSave(e.target.value) }}
     />
   )
+  if (wrap && (c.type === 'text' || c.type === 'place')) {
+    // a textarea that grows with its text (field-sizing); Enter still ends the edit, values stay one line
+    return (
+      <textarea className="wraptext" rows={1} aria-label={label} defaultValue={text} key={text}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }}
+        onBlur={(e) => { const nv = e.target.value.replace(/\s*\n\s*/g, ' '); if (nv !== text) onSave(nv) }} />
+    )
+  }
   if (c.type !== 'url' && c.type !== 'email' && c.type !== 'phone' && c.type !== 'place') return input
   return (
     <span className="proplink">

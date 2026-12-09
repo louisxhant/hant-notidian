@@ -363,3 +363,165 @@ select.opt option { color:var(--text); font-weight:400 }
 .coleditor .colcfg { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted) }
 .coleditor .colgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:8px }
 .coleditor .mono { font-family:'JetBrains Mono', monospace }
+
+/* ---- code block: header with language + copy, colour highlighting ---- */
+.ProseMirror .codeblock { position:relative; margin:8px 0; background:var(--side); border-radius:8px }
+.ProseMirror .codeblock pre { margin:0; padding:6px 16px 14px; background:transparent; border-radius:0 0 8px 8px; font-size:13px; line-height:1.55 }
+.ProseMirror .codeblock.wrap pre { white-space:pre-wrap; overflow-wrap:anywhere }
+.codebar { position:relative; display:flex; align-items:center; gap:2px; padding:4px 6px 0; user-select:none; font-family:'Inter Variable', Inter, system-ui, sans-serif }
+.codebar .grow { flex:1 }
+.codebar .lang { font-size:12px; color:var(--muted); padding:2px 6px }
+.codebar button.ghost { opacity:0; transition:opacity .15s, background .12s }
+.codebar button.lang { opacity:1 }
+.codeblock:hover .codebar button.ghost, .codebar button.ghost:focus-visible, .codebar button.ghost.on { opacity:1 }
+button.ghost { border:0; background:transparent; color:var(--muted); font:500 12px 'Inter Variable', Inter, system-ui, sans-serif; padding:3px 7px; border-radius:5px; cursor:pointer; min-height:24px }
+button.ghost:hover, button.ghost.on { background:var(--hover); color:var(--text) }
+.hljs-comment, .hljs-quote { color:var(--muted); font-style:italic }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-built_in, .hljs-doctag { color:var(--c-purple) }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-template-string, .hljs-attribute { color:var(--c-green) }
+.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-variable.constant_ { color:var(--c-orange) }
+.hljs-title, .hljs-section, .hljs-function .hljs-title, .hljs-title.function_ { color:var(--c-blue) }
+.hljs-type, .hljs-class .hljs-title, .hljs-title.class_, .hljs-tag, .hljs-name, .hljs-selector-class, .hljs-selector-id { color:var(--c-red) }
+.hljs-attr, .hljs-property, .hljs-params, .hljs-meta { color:var(--c-orange) }
+.hljs-deletion { color:var(--c-red) }
+.hljs-emphasis { font-style:italic }
+.hljs-strong { font-weight:600 }
+
+/* ---- Notion-style popovers: language picker and block menu ---- */
+.langpicker, .blockmenu { background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 32px var(--shadow-lg); padding:6px; font:14px 'Inter Variable', Inter, system-ui, sans-serif; color:var(--text) }
+.langpicker { position:absolute; top:30px; left:4px; z-index:30; width:240px; display:flex; flex-direction:column; gap:4px }
+.langpicker input, .blockmenu input { font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--side); color:var(--text); outline:none; width:100% }
+.langpicker input:focus, .blockmenu input:focus { border-color:var(--accent) }
+.langlist { max-height:280px; overflow:auto; display:flex; flex-direction:column }
+.langlist button, .blockmenu button { display:flex; align-items:center; gap:10px; width:100%; border:0; background:transparent; color:var(--text); font:inherit; text-align:left; padding:5px 8px; border-radius:6px; cursor:pointer; min-height:30px }
+.langlist button.sel, .blockmenu button.sel, .blockmenu button:hover, .blockmenu button.open { background:var(--hover) }
+.langlist .check { margin-left:auto; color:var(--muted) }
+.blockmenu { position:fixed; z-index:40; width:250px; display:flex; flex-direction:column; gap:1px }
+.blockmenu .menu-group { font-size:11px; font-weight:600; color:var(--muted); padding:8px 8px 2px }
+.blockmenu .mi { width:22px; text-align:center; color:var(--muted); font-size:13px; flex:none }
+.blockmenu .ml { flex:1 }
+.blockmenu .mh { color:var(--muted); font-size:12px }
+.blockmenu button.danger .ml, .blockmenu button.danger .mi { color:var(--danger) }
+.blockmenu .sub { position:absolute; left:calc(100% + 4px); top:36px }
+.blockmenu.sub { width:220px; padding:6px }
+.blockmenu .langsub .langpicker { position:static }
+
+/* ---- lighter, Notion-like buttons across the app ---- */
+.dbview button, .askbox button, .comments button, .conflict button, .settings section > button, .rowprops button, .history button { min-height:30px; padding:4px 10px; border:1px solid var(--line); border-radius:6px; background:transparent; color:var(--text); font-weight:500; transition:background .12s, border-color .12s }
+.dbview button:hover, .askbox button:hover, .comments button:hover, .conflict button:hover, .settings section > button:hover, .rowprops button:hover, .history button:hover { background:var(--hover) }
+.askbox button.primary, button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent) }
+.askbox button.primary:hover, button.primary:hover { background:var(--accent-strong); border-color:var(--accent-strong) }
+.fmtbar { padding:3px; border-radius:8px; gap:1px }
+.fmtbar button { width:28px; height:28px; border-radius:5px; font-weight:500; transition:background .12s }
+.fmtbar button:hover { background:var(--hover) }
+.fmtbar select { border:0; background:transparent; padding:0 4px; border-radius:5px; cursor:pointer }
+.fmtbar select:hover { background:var(--hover) }
+.side button, .node { min-height:28px; padding:4px 8px; transition:background .1s }
+.pagebar { gap:2px }
+.pagebar button { border:0; background:transparent; color:var(--muted); font-size:13px; padding:4px 8px; min-height:28px; border-radius:6px; transition:background .12s, color .12s }
+.pagebar button:hover { background:var(--hover); color:var(--text) }
+.dbview .toolbar { gap:4px }
+.dbview .toolbar button:not(.primary) { border-color:transparent; color:var(--muted) }
+.dbview .toolbar button:not(.primary):hover { background:var(--hover); color:var(--text) }
+.dbview .toolbar button.primary { border-radius:6px }
+.viewtabs { border:0; gap:2px }
+.viewtabs button { border-radius:6px !important }
+.viewtabs button.on { background:var(--hover) !important; color:var(--text) }
+.dbview .rowbtns button { border-color:transparent; color:var(--muted); opacity:0; min-height:28px; padding:2px 8px }
+.dbview tr:hover .rowbtns button, .dbview .rowbtns button:focus-visible { opacity:1 }
+.dbview .rowbtns button:hover { background:var(--hover); color:var(--text) }
+
+/* ---- panels: hide/show and drag to resize ---- */
+.side { position:relative; flex:none; width:260px }
+.panelclose { position:absolute; top:14px; right:6px; z-index:2; width:auto !important; opacity:0; font-size:14px !important }
+.side:hover .panelclose, .panelclose:focus-visible { opacity:1 }
+.panelopen { position:fixed; top:10px; left:10px; z-index:15; font-size:15px; padding:4px 9px; border:1px solid var(--line); background:var(--bg) }
+.resizer { flex:none; width:6px; margin:0 -3px; cursor:col-resize; position:relative; z-index:3; align-self:stretch; background:transparent; transition:background .15s }
+.resizer:hover, .resizer:focus-visible, body.resizing .resizer { background:var(--accent); opacity:.35; outline:none }
+body.resizing { cursor:col-resize; user-select:none }
+.pagewrap .resizer { min-height:60vh; margin:0 -14px }
+.rightcol { flex:none; max-width:none; width:300px }
+.doc.full { max-width:none }
+.pagewrap .doc.full { flex-basis:auto }
+.pagewrap { flex-wrap:nowrap }
+.pagewrap .doc { flex:1 1 auto; max-width:var(--page-w) }
+.pagewrap .doc.full { max-width:none }
+@media (max-width: 900px) {
+  .pagewrap { flex-wrap:wrap }
+  .pagewrap .resizer { display:none }
+  .pagewrap .rightcol { width:100% !important }
+}
+.pagewrap .doc { min-width:min(420px, 100%) }
+.pagewrap .rightcol { flex:0 1 auto; min-width:220px }
+.pagebar { flex-wrap:wrap }
+.pagebar button { white-space:nowrap }
+/* property values (table cells and the row page): tags, links, read-only values, buttons */
+.multipick { display:flex; flex-wrap:wrap; gap:4px; align-items:center; min-height:32px }
+.multipick .tag { display:inline-flex; align-items:center; gap:2px; padding:1px 2px 1px 8px; border:1px solid var(--line); border-radius:999px; font-size:12px; font-weight:600; background:var(--bg); max-width:220px }
+.multipick .tag a { color:var(--accent); text-decoration:underline; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.multipick .tag button { border:0; background:transparent; color:var(--muted); cursor:pointer; padding:0 4px; min-height:0; font:inherit; line-height:1 }
+.multipick .tag button:hover { color:var(--danger) }
+.multipick select, .dbview td .multipick select, .rowprops dd .multipick select { width:auto; min-width:0; min-height:26px; padding:0 6px; border:1px dashed var(--line); border-radius:999px; color:var(--muted); background:transparent }
+.multipick input, .dbview td .multipick input, .rowprops dd .multipick input:not([type=checkbox]) { flex:1; min-width:110px; width:auto; min-height:28px; font:inherit; font-size:12px; padding:4px 6px; border:1px dashed var(--line); border-radius:6px; background:transparent; color:var(--text) }
+/* a wide table squeezes its cells: each type keeps enough room to be read and edited */
+.dbview td.t-text, .dbview td.t-multi_select, .dbview td.t-relation, .dbview td.t-files, .dbview td.t-person { min-width:180px }
+.dbview td.t-url, .dbview td.t-email, .dbview td.t-phone, .dbview td.t-place { min-width:170px }
+.dbview td.t-select, .dbview td.t-status, .dbview td.t-date, .dbview td.t-created_time, .dbview td.t-last_edited_time, .dbview td.t-formula, .dbview td.t-rollup { min-width:130px }
+.dbview td.t-number, .dbview td.t-id, .dbview td.t-created_by, .dbview td.t-last_edited_by { min-width:90px }
+.rowprops dd .proplink { display:inline-flex }
+.proplink { display:flex; align-items:center; gap:4px }
+.proplink input { flex:1; min-width:0 }
+.proplink a { color:var(--accent); text-decoration:none; padding:2px 6px; border-radius:6px }
+.proplink a:hover { background:var(--hover) }
+.dbview td input[type=email], .dbview td input[type=tel] { width:100%; font:inherit; padding:6px; border:1px solid transparent; border-radius:6px; background:transparent; min-height:36px }
+.propro { display:inline-block; padding:6px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:280px; vertical-align:middle }
+.propro.warn { color:var(--warn) }
+.propbtn { padding:4px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; font-size:13px; cursor:pointer; min-height:30px; white-space:nowrap }
+.propbtn:hover { border-color:var(--accent); color:var(--accent-strong) }
+.drawer .coleditor .opt, .drawer .coleditor .colhide { flex-direction:row }
+.coleditor .colcfg { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted) }
+.coleditor .colgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:8px }
+.coleditor .mono { font-family:'JetBrains Mono', monospace }
+
+/* ---- row opened as a page: Notion-like header ---- */
+.rowprops { margin:0 0 18px; padding-bottom:14px; border-bottom:1px solid var(--line) }
+.rowprops > .crumb { display:inline-flex; gap:6px; align-items:center; font-size:13px; color:var(--muted); padding:2px 6px; margin-left:-6px; border-radius:6px; min-height:0; border:0 }
+.rowprops > .crumb:hover { background:var(--hover); color:var(--text) }
+.rowprops .pageicon { margin-top:10px }
+.rowtitle { display:block; width:100%; margin:6px 0 14px; padding:0; border:0; outline:none; resize:none; background:transparent; color:var(--text); font:700 40px/1.2 var(--content-font); field-sizing:content; overflow:hidden; overflow-wrap:anywhere }
+.rowtitle::placeholder { color:var(--muted); opacity:.5 }
+.proplist { display:flex; flex-direction:column; gap:1px }
+.proplist .prop { display:grid; grid-template-columns:minmax(120px, 200px) 1fr; align-items:start; gap:8px; min-height:34px }
+.proplist .prop.hidden { opacity:.6 }
+.rowprops .propname { display:flex; align-items:center; gap:8px; width:100%; min-height:32px; padding:4px 6px; border:0; border-radius:6px; background:transparent; color:var(--muted); font:inherit; font-size:14px; text-align:left; cursor:pointer }
+.rowprops .propname:hover { background:var(--hover) }
+.propicon { width:18px; flex:none; text-align:center; font-size:13px }
+.proplabel { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.propval { min-width:0; padding:1px 0 }
+.propval input:not([type=checkbox]), .propval select, .propval textarea { width:100%; max-width:100%; min-width:0 !important }
+.propval .propro { display:block; padding:6px 8px; color:var(--text) }
+.rowprops .propmore { align-self:flex-start; border:0; background:transparent; color:var(--muted); font:inherit; font-size:14px; padding:4px 6px; border-radius:6px; min-height:30px; cursor:pointer }
+.rowprops .propmore:hover { background:var(--hover); color:var(--text) }
+textarea.wraptext { display:block; width:100%; resize:none; field-sizing:content; min-height:34px; font:inherit; line-height:1.45; padding:6px 8px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--text); overflow:hidden; overflow-wrap:anywhere }
+textarea.wraptext:hover, textarea.wraptext:focus { border-color:var(--line); background:var(--bg); outline:none }
+.rowprops dd, .rowprops dl { margin:0 }
+
+/* ---- table: property icons, add column, wrap or one line ---- */
+.thicon { display:inline-block; width:1.3em; margin-right:4px; text-align:center; color:var(--muted); font-weight:400 }
+.dbview th.addcol { width:1%; text-align:right }
+.dbview th.addcol button.ghost { font-size:16px; padding:0 8px; min-height:26px; border:0; opacity:.7 }
+.dbview th.addcol button.ghost:hover { opacity:1 }
+.dbview table.nowrapcells th { white-space:nowrap }
+.dbview table.nowrapcells td select, .dbview table.nowrapcells td input { text-overflow:ellipsis }
+.dbview table.wrapcells th { white-space:normal }
+.dbview table.wrapcells td { vertical-align:top }
+.dbview .toolbar button.on { background:var(--hover); color:var(--text) }
+.coleditor .colicon { width:34px; min-height:34px; padding:0; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--muted); font-size:15px; cursor:pointer; flex:none }
+.coleditor .colicon:hover { background:var(--hover); color:var(--text) }
+.propedit { width:min(760px, 94vw) }
+
+.propval input:not([type=checkbox]), .propval select { border:1px solid transparent !important; background:transparent !important; border-radius:6px; min-height:32px; padding:4px 8px; font:inherit; color:var(--text) }
+.propval input:not([type=checkbox]):hover, .propval select:hover, .propval input:not([type=checkbox]):focus, .propval select:focus { background:var(--hover) !important; outline:none }
+.propval input[type=checkbox] { margin:9px 8px }
+.rowprops button.pageicon { border:0; min-height:0 }
+.rowprops button.pageicon.noicon { padding:2px 6px }

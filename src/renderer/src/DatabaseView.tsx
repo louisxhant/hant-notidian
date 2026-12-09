@@ -8,6 +8,7 @@ import { FilterMenu, describeFilter } from './DbFilter'
 import { Kanban, Calendar } from './DbViews'
 import { DatabaseSettings } from './DatabaseSettings'
 import { tr } from './i18n'
+import { PropertyMenu, AddPropertyMenu, propIcon } from './PropertyMenu'
 
 const views = (): [DbView, string, string][] => [['table', tr('Bảng'), 'table'], ['kanban', 'Kanban', 'kanban'], ['calendar', tr('Lịch'), 'calendar']]
 type Menu = null | 'sort' | 'group' | 'cols' | 'new' | `filter:${string}`
@@ -24,6 +25,11 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   const [menu, setMenu] = useState<Menu>(null)
   const [drawer, setDrawer] = useState(false)
   const [templates, setTemplates] = useState<string[]>([])
+  const [propMenu, setPropMenu] = useState<{ x: number; y: number; col: Column } | null>(null)
+  const [adding, setAdding] = useState<{ x: number; y: number } | null>(null)
+  // long text wraps in its cell or stays on one line; remembered per database
+  const [wrap, setWrap] = useState(() => localStorage.getItem(`wrapcells:${path}`) === '1')
+  const toggleWrap = () => { const v = !wrap; setWrap(v); localStorage.setItem(`wrapcells:${path}`, v ? '1' : '0') }
 
   const load = useCallback(async () => {
     const d = await window.api.readDatabase(path)
@@ -75,7 +81,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
       return p.finally(() => { if (saving.current.get(r.id) === p) saving.current.delete(r.id) })
     }
     return (
-      <PropValue col={c} value={r.values[c.id]} db={db} label={`${c.name} – ${r.id}`}
+      <PropValue col={c} value={r.values[c.id]} db={db} label={`${c.name} – ${r.id}`} wrap={wrap}
         onSave={(val) => run(() => track(window.api.updateCell(path, r.id, c.id, val)))}
         onPress={() => run(() => track(window.api.pressButton(path, r.id, c.id)))} />
     )
@@ -91,17 +97,17 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
 
   const groupCol = columns.find((c) => c.id === groupBy)
   const table = (
-    <table>
+    <table className={wrap ? 'wrapcells' : 'nowrapcells'}>
       <thead>
         <tr>
           {visible.map((c) => {
             const dir = sort?.column === c.id ? sort.dir : null
             const filtered = activeFilters.some((f) => f.column === c.id)
             return (
-              <th key={c.id} scope="col" aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
+              <th key={c.id} scope="col" onContextMenu={(e) => { e.preventDefault(); setPropMenu({ x: e.clientX, y: e.clientY, col: c }) }} aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
                 <span className="thwrap">
                   <button className="thbtn" onClick={() => setSort(nextSort(sort, c.id))} title={tr('Bấm để sắp xếp: tăng, giảm, bỏ')}>
-                    {c.name}{dir && <Icon name={dir === 'asc' ? 'up' : 'down'} size={12} />}
+                    <span className="thicon" aria-hidden="true">{propIcon(c)}</span>{c.name}{dir && <Icon name={dir === 'asc' ? 'up' : 'down'} size={12} />}
                   </button>
                   {c.type !== 'button' && (
                     <button className={'fbtn' + (filtered ? ' on' : '')} aria-label={tr('Lọc {name}', { name: c.name })} aria-expanded={menu === `filter:${c.id}`} onClick={() => pick(`filter:${c.id}`)}>
@@ -113,7 +119,9 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
               </th>
             )
           })}
-          <th scope="col"><span className="sr">{tr('Thao tác')}</span></th>
+          <th scope="col" className="addcol">
+            <button className="ghost" title={tr('Thêm thuộc tính')} aria-label={tr('Thêm thuộc tính')} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAdding({ x: r.left, y: r.bottom + 4 }) }}>+</button>
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -189,6 +197,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
         <label className="searchfield"><Icon name="search" /><input aria-label={tr('Tìm trong database')} placeholder={tr('Tìm…')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
         <button onClick={() => run(async () => { const r = await window.api.exportCsv(path); if (r) setMsg(tr('Đã xuất {n} dòng ra {file}', { n: r.rows, file: r.file })) })}><Icon name="download" /> {tr('Xuất CSV')}</button>
         <button onClick={() => void window.api.revealDatabase(path)}><Icon name="folder" /> {tr('Mở thư mục')}</button>
+        {current === 'table' && <button aria-pressed={wrap} className={wrap ? 'on' : ''} title={tr('Chữ dài xuống dòng trong ô, hoặc giữ một dòng')} onClick={toggleWrap}>↵ {tr('Xuống dòng')}</button>}
         <div className="menuwrap">
           <button className="primary" aria-expanded={menu === 'new'} onClick={() => pick('new')}><Icon name="plus" /> {tr('Mới')} <Icon name="chevron" size={12} /></button>
           {menu === 'new' && (
@@ -236,6 +245,12 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
       </p>
       {err && <p role="alert" className="status">{err}</p>}
 
+      {propMenu && (
+        <PropertyMenu x={propMenu.x} y={propMenu.y} col={propMenu.col} columns={columns} path={path} onChanged={load} onError={setErr} onClose={() => setPropMenu(null)} />
+      )}
+      {adding && (
+        <AddPropertyMenu x={adding.x} y={adding.y} columns={columns} path={path} onError={setErr} onClose={() => setAdding(null)} onAdded={load} />
+      )}
       {drawer && (
         <DatabaseSettings db={db} path={path} templates={templates} onChanged={() => run(async () => undefined)} onClose={() => setDrawer(false)} onDeleted={onDeleted} />
       )}

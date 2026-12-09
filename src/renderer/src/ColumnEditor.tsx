@@ -5,6 +5,7 @@ import { OPTION_COLORS, COLOR_LABELS } from '../../main/optionColors'
 import { AGGREGATES, STATUS_DEFAULT, STATUS_GROUPS, dependsOnRollup, hasOptions, isReadOnly, type Aggregate, type StatusGroup } from '../../main/proptypes'
 import { FORMULA_FUNCTIONS } from '../../main/formula'
 import { tr } from './i18n'
+import { IconPicker } from './IconPicker'
 
 /** Each type with a short text glyph, as shown in the type menu. */
 export const TYPE_GLYPHS: Record<ColumnType, string> = {
@@ -22,14 +23,14 @@ export const typeLabel = (t: ColumnType): string => ({
 })[t]
 
 /** The type menu, in groups like Notion's. */
-const typeGroups = (): [string, ColumnType[]][] => [
+export const typeGroups = (): [string, ColumnType[]][] => [
   [tr('Cơ bản'), ['text', 'number', 'select', 'multi_select', 'status', 'date', 'checkbox', 'person', 'files', 'url', 'email', 'phone', 'place']],
   [tr('Nâng cao'), ['formula', 'relation', 'rollup', 'button', 'id']],
   [tr('Tự động'), ['created_time', 'created_by', 'last_edited_time', 'last_edited_by']]
 ]
 
 /** What changes with the type: options are kept for option types, a status starts with its usual three. */
-function retype(c: Column, type: ColumnType): Column {
+export function retype(c: Column, type: ColumnType): Column {
   const next: Column = { ...c, type }
   if (!hasOptions(next)) { delete next.options; delete next.optionColors }
   if (type === 'status' && !(c.options ?? []).some((o) => o.trim())) Object.assign(next, structuredClone(STATUS_DEFAULT))
@@ -38,13 +39,16 @@ function retype(c: Column, type: ColumnType): Column {
 }
 
 /** Edits a list of columns in memory; the parent decides when to save it. */
-export function ColumnEditor({ initial, onSave, onCancel, saveLabel }: {
+export function ColumnEditor({ initial, onSave, onCancel, saveLabel, focus }: {
   initial: Column[]
+  /** Edit only this column (Notion's "Edit property"); the others are kept as they are. */
+  focus?: string
   onSave: (cols: Column[]) => void
   onCancel?: () => void
   saveLabel: string
 }) {
   const [cols, setCols] = useState<Column[]>(initial)
+  const [iconFor, setIconFor] = useState<{ i: number; x: number; y: number } | null>(null)
   const [dbs, setDbs] = useState<{ path: string; name: string }[]>([])
   const [targetCols, setTargetCols] = useState<Record<string, Column[]>>({})
   const set = (i: number, patch: Partial<Column>) => setCols(cols.map((c, j) => (j === i ? { ...c, ...patch } : c)))
@@ -183,9 +187,10 @@ export function ColumnEditor({ initial, onSave, onCancel, saveLabel }: {
   return (
     <div className="coleditor">
       <ul>
-        {cols.map((c, i) => (
+        {cols.map((c, i) => (focus && c.id !== focus ? null :
           <li key={c.id} className="col">
             <div className="colmain">
+              <button className="colicon" title={tr('Đổi icon')} aria-label={tr('Icon của cột {n}', { n: i + 1 })} onClick={(e) => setIconFor({ i, x: e.clientX, y: e.clientY + 12 })}>{c.icon || TYPE_GLYPHS[c.type]}</button>
               <input className="colname" aria-label={tr('Tên cột {n}', { n: i + 1 })} value={c.name} onChange={(e) => set(i, { name: e.target.value })} />
               <select aria-label={tr('Kiểu cột {n}', { n: i + 1 })} value={c.type} onChange={(e) => setCols(cols.map((x, j) => (j === i ? retype(x, e.target.value as ColumnType) : x)))}>
                 {typeGroups().map(([g, list]) => (
@@ -198,9 +203,11 @@ export function ColumnEditor({ initial, onSave, onCancel, saveLabel }: {
                 onChange={(e) => set(i, { default: e.target.value || undefined })} />
               <div className="colbtns">
                 <label className="colhide"><input type="checkbox" aria-label={tr('Ẩn cột {n}', { n: i + 1 })} checked={!!c.hidden} onChange={(e) => set(i, { hidden: e.target.checked || undefined })} /> {tr('Ẩn')}</label>
+                {!focus && <>
                 <button aria-label={tr('Đưa cột {n} lên', { n: i + 1 })} onClick={() => move(i, -1)} disabled={i === 0}>↑</button>
                 <button aria-label={tr('Đưa cột {n} xuống', { n: i + 1 })} onClick={() => move(i, 1)} disabled={i === cols.length - 1}>↓</button>
                 <button className="danger" aria-label={tr('Xoá cột {n}', { n: i + 1 })} onClick={() => setCols(cols.filter((_, j) => j !== i))}>{tr('Xoá')}</button>
+                </>}
               </div>
             </div>
             {config(c, i)}
@@ -208,11 +215,12 @@ export function ColumnEditor({ initial, onSave, onCancel, saveLabel }: {
         ))}
       </ul>
       <div className="row actions">
-        <button onClick={add}>{tr('+ Thêm cột')}</button>
+        {!focus && <button onClick={add}>{tr('+ Thêm cột')}</button>}
         <button className="primary" onClick={() => onSave(cols)} disabled={cols.length === 0}>{saveLabel}</button>
         {onCancel && <button onClick={onCancel}>{tr('Huỷ')}</button>}
       </div>
-      {cols.length > 0 && <p className="status">{tr('Xoá cột chỉ ẩn nó khỏi bảng; dữ liệu vẫn nằm trong các file .md.')}</p>}
+      {iconFor && <IconPicker x={iconFor.x} y={iconFor.y} current={cols[iconFor.i]?.icon} onClose={() => setIconFor(null)} onPick={(icon) => { set(iconFor.i, { icon: icon || undefined }); setIconFor(null) }} />}
+      {cols.length > 0 && !focus && <p className="status">{tr('Xoá cột chỉ ẩn nó khỏi bảng; dữ liệu vẫn nằm trong các file .md.')}</p>}
     </div>
   )
 }
