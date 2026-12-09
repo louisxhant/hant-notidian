@@ -21,7 +21,8 @@ import { safeJoin } from '../main/workspace'
 export const MIRROR = 'HKB'
 export const TASKS = `${MIRROR}/Tasks`
 const CONFLICTS = `${MIRROR}/Xung đột`
-const COPY = /-NOTIDIAN\.md$/
+/** `<name>-NOTIDIAN.md`, then `-NOTIDIAN-2.md`…: the conflict panel reads `-<MACHINE>.md` copies. */
+export const COPY = /-NOTIDIAN(?:-\d+)?\.md$/
 const DOC_PATH = /^(?:[A-Za-z0-9][A-Za-z0-9_-]*\/){0,3}[A-Za-z0-9][A-Za-z0-9._-]*\.md$/
 
 export interface HkbConfig {
@@ -70,6 +71,9 @@ export function httpApi(cfg: HkbConfig): HkbApi {
     }, (res) => {
       const parts: Buffer[] = []
       res.on('data', (c: Buffer) => parts.push(c))
+      // a connection cut after the headers ends without 'end': fail, so the round ends and the next one retries
+      res.on('error', fail)
+      res.on('close', () => { if (!res.complete) fail(new Error('HKB ngắt kết nối giữa chừng')) })
       res.on('end', () => {
         let json: any = {}
         try { json = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}') } catch { /* not JSON */ }
@@ -200,10 +204,18 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
     const conflicted = new Map<string, string>() // page → hash of the text kept as a copy: HKB's text goes back
     const keepCopy = async (path: string, text: string) => {
       conflicted.set(path, sha(text))
-      const rel = `${MIRROR}/${path}`.replace(/\.md$/, '-NOTIDIAN.md')
-      await writeAtomic(abs(rel), text)
-      changed(rel)
-      n.conflicts++
+      // a copy not resolved yet stays: the next conflict gets the next free name
+      const base = `${MIRROR}/${path}`.replace(/\.md$/, '')
+      for (let i = 1; ; i++) {
+        const rel = `${base}-NOTIDIAN${i === 1 ? '' : `-${i}`}.md`
+        const old = await readText(abs(rel))
+        if (old === text) return
+        if (old !== null) continue
+        await writeAtomic(abs(rel), text)
+        changed(rel)
+        n.conflicts++
+        return
+      }
     }
     for (const [path, version] of remote) {
       const rel = `${MIRROR}/${path}`
@@ -278,35 +290,53 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
     // local rows by task id (from frontmatter, so a renamed row file still maps)
     const rows = new Map<string, { file: string; text: string; data: Record<string, unknown>; body: string }>()
     const fresh: { file: string; text: string; data: Record<string, unknown>; body: string }[] = []
+    // a row's task comes from the mirror's own record of which file holds it, not from the editable `HKB #`
+    // cell: clearing or changing that cell must not create a second task or point the row at another one
+    const byFile = new Map(Object.entries(state.tasks).map(([id, st]) => [st.file, id]))
     const names = await fs.readdir(abs(TASKS)).catch(() => [] as string[])
+    const found: { id: string | null; row: { file: string; text: string; data: Record<string, unknown>; body: string } }[] = []
     for (const name of names) {
       if (!name.endsWith('.md') || name.startsWith('.') || name.startsWith('_')) continue
       const file = `${TASKS}/${name}`
       const text = (await readText(abs(file))) ?? ''
       const parsed = matter(text)
-      const id = parsed.data['hkb_id']
       const row = { file, text, data: parsed.data as Record<string, unknown>, body: parsed.content }
-      if (id === undefined || id === null || id === '') fresh.push(row)
-      else rows.set(String(id), row)
+      const cell = parsed.data['hkb_id']
+      found.push({ id: byFile.get(file) ?? (cell === undefined || cell === null || cell === '' ? null : String(cell)), row })
+    }
+    const known = new Set(found.map((f) => (byFile.has(f.row.file) ? f.id : null)))
+    for (const { id, row } of found) {
+      // a row file the mirror does not know (renamed, or copied in Notidian) keeps its cell's task only when
+      // no known file holds that task already; a copy becomes a new task
+      if (id === null || (!byFile.has(row.file) && known.has(id)) || rows.has(id)) fresh.push(row)
+      else rows.set(id, row)
     }
     const pull = new Set<string>()
-    const write = async (t: HkbTask, file: string, expectHash?: string) => {
+    /** Write HKB's task into its row. `before` is the row text the round started from. */
+    const write = async (t: HkbTask, file: string, before?: string) => {
       const now = await readText(abs(file))
-      // the row may have been edited while HKB answered: keep that edit; its new base is what HKB now holds,
-      // so the next round sends only what changed since
-      if (expectHash !== undefined && now !== null && sha(now) !== expectHash) {
-        const prev = state.tasks[String(t.id)]
-        state.tasks[String(t.id)] = { version: t.version, hash: prev?.hash ?? '', file, values: rowValues(t), body: t.body }
-        return false
-      }
       // Notidian's own keys (page id of comments, icon, columns the owner added) stay; HKB owns its fields
-      const local = now !== null ? (matter(now).data as Record<string, unknown>) : {}
+      const parsed = now !== null ? matter(now) : null
+      const local = (parsed?.data ?? {}) as Record<string, unknown>
       const values = rowValues(t)
-      const text = rowText({ ...local, ...values }, t.body)
+      if (before === undefined || now === null || now === before) {
+        const text = rowText({ ...local, ...values }, t.body)
+        await writeAtomic(abs(file), text)
+        state.tasks[String(t.id)] = { version: t.version, hash: sha(text), file, values, body: t.body }
+        changed(file)
+        return true
+      }
+      // the row was edited while HKB answered: lay that edit (what differs from `before`) over HKB's task, and
+      // leave the row marked as edited so the next round sends just that edit, against HKB's new values
+      const old = matter(before)
+      const delta: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(local)) if (k !== 'hkb_id' && !same(v, old.data[k])) delta[k] = v
+      const bodyEdited = parsed!.content !== old.content
+      const text = rowText({ ...local, ...values, ...delta }, bodyEdited ? parsed!.content : t.body)
       await writeAtomic(abs(file), text)
-      state.tasks[String(t.id)] = { version: t.version, hash: sha(text), file, values, body: t.body }
+      state.tasks[String(t.id)] = { version: t.version, hash: '', file, values, body: t.body }
       changed(file)
-      return true
+      return false
     }
     for (const [id, version] of remote) {
       const st = state.tasks[id]
@@ -317,7 +347,16 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       const changes = rowChanges(row.data, st.values)
       const bodyEdited = row.body !== st.body && row.body.trim() !== st.body.trim()
       if (bodyEdited) changes['body'] = row.body
-      if (!Object.keys(changes).length) { st.hash = sha(row.text); st.file = row.file; continue }
+      if (!Object.keys(changes).length) {
+        st.file = row.file
+        if (same(row.data['hkb_id'], Number(id))) { st.hash = sha(row.text); continue }
+        // only the `HKB #` cell changed: put the task's number back
+        const text = rowText({ ...row.data, hkb_id: Number(id) }, row.body)
+        await writeAtomic(abs(row.file), text)
+        st.hash = sha(text)
+        changed(row.file)
+        continue
+      }
       try {
         let r = await api.saveTask(Number(id), changes, bodyEdited ? st.version : null)
         if (r.conflict) {
@@ -332,7 +371,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
             r = Object.keys(changes).length ? await api.saveTask(Number(id), changes, null) : { task: now }
           }
         }
-        if (r.task) await write(r.task, row.file, sha(row.text))
+        if (r.task) await write(r.task, row.file, row.text)
         n.pushed++
       } catch (e) {
         if (!(e instanceof Refused)) throw e
@@ -347,13 +386,8 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       try {
         const r = await api.saveTask(null, changes, null)
         if (r.task) {
-          // the row must carry hkb_id even if edited meanwhile, or it would become a second task
-          if (!(await write(r.task, row.file, sha(row.text)))) {
-            const now = matter((await readText(abs(row.file))) ?? '')
-            const text = rowText({ ...now.data, hkb_id: r.task.id }, now.content)
-            await writeAtomic(abs(row.file), text)
-            state.tasks[String(r.task.id)] = { ...state.tasks[String(r.task.id)]!, hash: '' }
-          }
+          // write() keeps an edit made meanwhile; the state records the file, so it never becomes a second task
+          await write(r.task, row.file, row.text)
           n.pushed++
         }
       } catch (e) {
@@ -375,7 +409,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
         for (const t of got.tasks) {
           const row = rows.get(String(t.id))
           const file = row?.file ?? state.tasks[String(t.id)]?.file ?? `${TASKS}/task-${t.id}.md`
-          if (await write(t, file, row ? sha(row.text) : undefined)) n.pulled++
+          if (await write(t, file, row?.text)) n.pulled++
         }
       }
     }

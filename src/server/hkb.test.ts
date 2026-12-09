@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'fs'
 import { tmpdir } from 'os'
+import { createServer } from 'http'
+import type { AddressInfo } from 'net'
 import { join } from 'path'
 import { createHash } from 'crypto'
-import { createMirror, rowChanges, Refused, type HkbApi, type HkbTask, type Index } from './hkb'
+import { createMirror, rowChanges, httpApi, Refused, type HkbApi, type HkbTask, type Index } from './hkb'
 import { readDatabase, updateCell, addRow } from '../main/databases'
 import matter from 'gray-matter'
 
@@ -244,6 +246,82 @@ describe('HKB mirror keeps what belongs to Notidian', () => {
     expect(h.tasks.get(id)!.status).toBe('doing')
     const last = h.calls.filter((c) => c.kind === 'task').pop()!.arg as { changes: Record<string, unknown> }
     expect(last.changes).toEqual({ priority: 'urgent' })
+  })
+  it('keeps an earlier conflict copy when the same page conflicts again', async () => {
+    const h = fakeHkb()
+    const m = createMirror(ws, stateFile, h.api, { log: () => {} })
+    await m.sync()
+    writeFileSync(join(ws, 'HKB/knowledge/journal.md'), '# lần 1\n')
+    await m.sync()
+    writeFileSync(join(ws, 'HKB/knowledge/journal.md'), '# lần 2\n')
+    await m.sync()
+    expect(read('HKB/knowledge/journal-NOTIDIAN.md')).toBe('# lần 1\n')
+    expect(read('HKB/knowledge/journal-NOTIDIAN-2.md')).toBe('# lần 2\n')
+    const { listConflicts } = await import('../main/conflicts')
+    expect((await listConflicts(ws)).map((c) => c.copy).sort()).toEqual(['HKB/knowledge/journal-NOTIDIAN-2.md', 'HKB/knowledge/journal-NOTIDIAN.md'])
+  })
+
+  it('does not let the HKB # cell change which task a row is', async () => {
+    const h = fakeHkb()
+    const a = h.add({ title: 'A' })
+    const b = h.add({ title: 'B' })
+    const m = createMirror(ws, stateFile, h.api, { log: () => {} })
+    await m.sync()
+    await updateCell(ws, 'HKB/Tasks', `task-${a}`, 'hkb_id', '')
+    await m.sync()
+    expect(h.tasks.size).toBe(2) // no second task
+    expect(matter(read(`HKB/Tasks/task-${a}.md`)).data['hkb_id']).toBe(a) // number put back
+    await updateCell(ws, 'HKB/Tasks', `task-${a}`, 'hkb_id', b)
+    await updateCell(ws, 'HKB/Tasks', `task-${a}`, 'status', 'doing')
+    await m.sync()
+    expect(h.tasks.get(a)!.status).toBe('doing')
+    expect(h.tasks.get(b)!.status).toBe('todo')
+    expect(matter(read(`HKB/Tasks/task-${a}.md`)).data['hkb_id']).toBe(a)
+  })
+
+  it('keeps HKB changes when a row is edited while they are fetched', async () => {
+    const h = fakeHkb()
+    const id = h.add({ title: 'A', body: 'cũ\n' })
+    const file = join(ws, `HKB/Tasks/task-${id}.md`)
+    let typing = false
+    const slow: HkbApi = {
+      ...h.api,
+      async fetch(paths, ids) {
+        const r = await h.api.fetch(paths, ids)
+        if (typing && ids.length) writeFileSync(file, readFileSync(file, 'utf8').replace('status: todo', 'status: doing'))
+        return r
+      }
+    }
+    const m = createMirror(ws, stateFile, slow, { log: () => {} })
+    await m.sync()
+    Object.assign(h.tasks.get(id)!, { body: 'mới\n', priority: 'high', version: 2 }) // changed in HKB
+    typing = true
+    await m.sync()
+    typing = false
+    const row = matter(readFileSync(file, 'utf8'))
+    expect(row.data['status']).toBe('doing')
+    expect(row.data['priority']).toBe('high')
+    expect(row.content.trim()).toBe('mới')
+    await m.sync() // only the status edit goes back; HKB's body and priority stay
+    const t = h.tasks.get(id)!
+    expect(t).toMatchObject({ status: 'doing', priority: 'high', body: 'mới\n' })
+    const last = h.calls.filter((c) => c.kind === 'task').pop()!.arg as { changes: Record<string, unknown> }
+    expect(last.changes).toEqual({ status: 'doing' })
+  })
+
+  it('fails a call when HKB cuts the answer short, so the next round can retry', async () => {
+    const srv = createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '100' })
+      res.write('{"docs":')
+      setTimeout(() => res.socket?.destroy(), 20)
+    })
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok))
+    try {
+      const api = httpApi({ url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, key: 'k' })
+      await expect(api.index()).rejects.toThrow()
+    } finally {
+      srv.close()
+    }
   })
 })
 
