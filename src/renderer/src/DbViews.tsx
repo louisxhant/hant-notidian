@@ -5,7 +5,8 @@ import { groupRows } from '../../main/dbquery'
 import { optionsOf, valueText, type RelationTitles } from '../../main/proptypes'
 import { tr } from './i18n'
 
-const titleOf = (cols: Column[], r: Row) => String(r.values[cols.find((c) => c.type === 'text')?.id ?? ''] ?? '') || tr('(không tên)')
+// a cloud-only row has not been read: its file name stands in for the title
+const titleOf = (cols: Column[], r: Row) => (r.cloudOnly ? `☁ ${r.id}` : String(r.values[cols.find((c) => c.type === 'text')?.id ?? ''] ?? '') || tr('(không tên)'))
 
 /** Cards in one lane per option of a select / status column; drag a card (or use its menu) to change the value. */
 export function Kanban({ columns, rows, by, onMove, onAdd, onOpen, titles }: {

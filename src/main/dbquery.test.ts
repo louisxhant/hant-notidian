@@ -90,6 +90,10 @@ describe('counts, search and grouping', () => {
     expect(ids(searchRows(rows, cols, 'boi'))).toEqual(['4'])
     expect(searchRows(rows, cols, '  ')).toBe(rows)
   })
+  it('finds a cloud-only row by its file name', () => {
+    const cloud = [...rows, { id: 'Báo cáo quý', values: {}, cloudOnly: true }, { id: 'bao cao local', values: {} }]
+    expect(ids(searchRows(cloud, cols, 'bao cao'))).toEqual(['Báo cáo quý'])
+  })
   it('groups by a select column in option order', () => {
     expect(groupRows(rows, cols[3]).map((g) => [g.label, g.rows.length])).toEqual([['Chưa bắt đầu', 1], ['Đang làm', 1], ['Xong', 1], ['(trống)', 1]])
   })

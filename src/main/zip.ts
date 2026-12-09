@@ -75,14 +75,17 @@ export function safeEntryPath(dest: string, name: string): string | null {
   return rel && !rel.startsWith('..') && !isAbsolute(rel) ? p : null
 }
 
-/** Collect files under dir as zip entries (relative names, forward slashes). */
-export async function collectFiles(dir: string, skip: (rel: string) => boolean, prefix = ''): Promise<ZipEntry[]> {
+/**
+ * Collect files under dir as zip entries (relative names, forward slashes). `skipFile` can leave out a
+ * file after a look at it, e.g. a cloud-only one that reading would download.
+ */
+export async function collectFiles(dir: string, skip: (rel: string) => boolean, prefix = '', skipFile?: (full: string) => Promise<boolean>): Promise<ZipEntry[]> {
   const out: ZipEntry[] = []
   for (const e of await fs.readdir(join(dir, prefix), { withFileTypes: true })) {
     const rel = prefix ? `${prefix}/${e.name}` : e.name
     if (skip(rel)) continue
-    if (e.isDirectory()) out.push(...(await collectFiles(dir, skip, rel)))
-    else if (e.isFile()) out.push({ name: rel, data: await fs.readFile(join(dir, rel)) })
+    if (e.isDirectory()) out.push(...(await collectFiles(dir, skip, rel, skipFile)))
+    else if (e.isFile() && !(skipFile && (await skipFile(join(dir, rel))))) out.push({ name: rel, data: await fs.readFile(join(dir, rel)) })
   }
   return out
 }

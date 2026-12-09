@@ -525,3 +525,6 @@ textarea.wraptext:hover, textarea.wraptext:focus { border-color:var(--line); bac
 .propval input[type=checkbox] { margin:9px 8px }
 .rowprops button.pageicon { border:0; min-height:0 }
 .rowprops button.pageicon.noicon { padding:2px 6px }
+.dbview td.cloudrow { padding:8px 6px; color:var(--muted) }
+.dbview td.cloudrow .cloudhint { font-size:12px; margin-left:8px }
+.node .cloudmark { color:var(--muted); font-size:11px; margin-left:4px }

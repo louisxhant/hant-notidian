@@ -4,6 +4,7 @@ import matter from 'gray-matter'
 import { safeJoin } from './workspace'
 import { listDatabases } from './databases'
 import { findPage, relFromPage, resolveFromPage } from './linkpaths'
+import { cloudScan } from './cloudfiles'
 
 /** Characters Windows refuses in a file name, plus control characters. */
 const BAD_NAME = /[\\/:*?"<>|\x00-\x1f]/
@@ -143,11 +144,15 @@ export function outsideCode(text: string, fn: (part: string) => string): string 
  * After `from` (a page, folder or database folder) was renamed to `to`, point every
  * [[wiki]] and [text](href) link that meant it, or anything inside it, at the new path.
  * `write` saves a changed file; returns the files changed.
+ * Cloud-only files (OneDrive Files On-Demand) are not downloaded for this: their links keep the old
+ * path, and `skipped` receives them.
  */
-export async function rewriteLinks(root: string, from: string, to: string, write: (rel: string, text: string) => Promise<void> = async (rel, text) => fs.writeFile(safeJoin(root, rel), text, 'utf8')): Promise<string[]> {
+export async function rewriteLinks(root: string, from: string, to: string, write: (rel: string, text: string) => Promise<void> = async (rel, text) => fs.writeFile(safeJoin(root, rel), text, 'utf8'), skipped: string[] = []): Promise<string[]> {
   const { now, pagesNow, back } = await linkContext(root, from, to)
   const changed: string[] = []
+  const cloud = cloudScan(root)
   for (const p of now) {
+    if (await cloud.isCloudOnly(safeJoin(root, p))) { skipped.push(p); continue }
     const text = await fs.readFile(safeJoin(root, p), 'utf8')
     const next = relinkText(text, p, back(p), from, to, pagesNow)
     if (next !== text) { await write(p, next); changed.push(p) }

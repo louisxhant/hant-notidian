@@ -24,7 +24,7 @@ import { usePanel } from './panels'
 import { describeSync, type Notice } from './syncNotice'
 import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
-interface PageNode { name: string; path: string; isDir: boolean; icon?: string; children?: PageNode[] }
+interface PageNode { name: string; path: string; isDir: boolean; icon?: string; cloudOnly?: boolean; children?: PageNode[] }
 interface Page { path: string; data: Record<string, unknown>; body: string; key?: string } // key: the path it was opened under, kept across a rename
 
 type Target = { kind: 'page' | 'folder' | 'db'; path: string; name: string; icon?: string }
@@ -43,7 +43,7 @@ function Tree({ nodes, active, onOpen, onMenu }: { nodes: PageNode[]; active: st
         ) : (
           <button key={n.path} className={'node' + (n.path === active ? ' active' : '')} onClick={() => onOpen(n.path)}
             onContextMenu={(e) => onMenu(e, { kind: 'page', path: n.path, name: n.name, icon: n.icon })}>
-            <span className="nodeicon" aria-hidden="true">{n.icon ?? '📄'}</span>{n.name}
+            <span className="nodeicon" aria-hidden="true">{n.icon ?? '📄'}</span>{n.name}{n.cloudOnly && <span className="cloudmark" title={tr('Chỉ có trên đám mây (OneDrive): mở để tải về')}>☁</span>}
           </button>
         )
       )}
