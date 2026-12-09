@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Column, Database } from '../../main/databases'
 import { tr } from './i18n'
 
@@ -17,6 +17,9 @@ export function RowProps({ db, id, onBack, onRenamed, beforeChange }: {
 }) {
   const [data, setData] = useState<Database | null>(null)
   const [err, setErr] = useState('')
+  // false once the row page is left (back to the database…): a save finishing later must not reopen it
+  const active = useRef(true)
+  useEffect(() => { active.current = true; return () => { active.current = false } }, [])
 
   useEffect(() => {
     let live = true
@@ -30,8 +33,10 @@ export function RowProps({ db, id, onBack, onRenamed, beforeChange }: {
       setErr('')
       await beforeChange()
       const next = await window.api.updateCell(db, id, c.id, v)
+      if (!active.current) return
       if (next !== id) return onRenamed(next)
-      setData(await window.api.readDatabase(db))
+      const fresh = await window.api.readDatabase(db)
+      if (active.current) setData(fresh)
     } catch (e) { setErr((e as Error).message) }
   }
 
