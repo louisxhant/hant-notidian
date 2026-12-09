@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { Editor as TipTap } from '@tiptap/core'
 import { makeExtensions, outlineOf, toMarkdown, filterCommands, GROUPS, setBlockType, blockTypeOf, addBelow } from './Editor'
 import { foldKey, isClosed } from './blocks'
+import { alignColumn } from './table'
 import { findAnchors, commentsKey } from './commentMarks'
 import { DEFAULT_KEYMAP, assignKey, type Keymap } from '../../main/keymap'
 import { resolveFromPage } from '../../main/linkpaths'
@@ -263,7 +264,7 @@ describe('text colour, slash groups and block handles', () => {
     const groups = all.map((c) => c.group)
     expect(groups).toEqual([...groups].sort((a, b) => GROUPS.indexOf(a) - GROUPS.indexOf(b)))
     expect(new Set(groups)).toEqual(new Set(GROUPS))
-    expect(filterCommands('bang').map((c) => c.label)).toEqual(['Bảng (database)'])
+    expect(filterCommands('bang').map((c) => c.label)).toEqual(['Bảng', 'Bảng (database)'])
     expect(filterCommands('cong thuc').length).toBe(2)
   })
   it('a quote can be typed with " and a toggle with >-', () => {
@@ -330,5 +331,192 @@ describe('empty inline formula', () => {
     expect(again.getText()).toContain('ở giữa')
     expect(md(again)).toContain('$$\nx\n$$')
     expect(md(again).match(/\$\$/g)).toHaveLength(2)
+  })
+})
+
+describe('markdown tables (GFM)', () => {
+  // the two tables of the page from issue #65
+  const ISSUE = [
+    '# API-BV001-02 - Lấy danh sách các publication của dataset và project',
+    '',
+    '## Thông tin chung',
+    '',
+    '| **Mục** | **Nội dung** |',
+    '| --- | --- |',
+    '| **Method** | `GET` |',
+    '| **URL** | `/api/v1/projects/{projectId}/publications` |',
+    '| **Mô tả** | Lấy danh sách publication của dataset<br/>và project |',
+    '| **Tham số** | `projectId`: id của project<br/>`datasetId`: id của dataset (tuỳ chọn) |',
+    '',
+    '## Lịch sử cập nhật',
+    '',
+    '| **Phiên bản** | **Ngày**   | **Người cập nhật** | **Nội dung** |',
+    '|:-------------:|:----------:|--------------------|--------------|',
+    '| 1.0           | 2024-01-10 | HaNT               | Tạo mới      |',
+    '| 1.1           | 2024-02-01 | HaNT               | Đổi method từ `POST` sang `GET`<br/>Thêm tham số `datasetId` |'
+  ].join('\n')
+  const tables = (e: TipTap) => { const t: any[] = []; e.state.doc.forEach((n) => { if (n.type.name === 'table') t.push(n) }); return t }
+  /** Cursor at the end of the text of the first cell whose text is `text`. */
+  const into = (e: TipTap, text: string) => {
+    let at = -1
+    e.state.doc.descendants((n, pos) => { if (at < 0 && (n.type.name === 'tableCell' || n.type.name === 'tableHeader') && n.textContent === text) at = pos + n.nodeSize - 2 })
+    expect(at).toBeGreaterThan(0)
+    e.commands.setTextSelection(at)
+  }
+  const type = (e: TipTap, text: string) => e.commands.insertContent({ type: 'text', text })
+  const out = (e: TipTap) => md(e).trimEnd() // (the editor adds an empty paragraph after a last block)
+  /** The document without remembered table sources or trailing empty paragraphs: what the user sees. */
+  const shape = (e: TipTap) => JSON.parse(JSON.stringify(e.getJSON(), (k, v) => (k === 'source' ? undefined : v)).replace(/(,\{"type":"paragraph"(,"attrs":\{[^}]*\})?\})+\]\}$/, ']}'))
+
+  it('the issue page: two real tables, bold headers, inline code, and an unchanged save', () => {
+    const e = make(ISSUE)
+    const [info, history] = tables(e)
+    expect(tables(e)).toHaveLength(2)
+    expect(info.childCount).toBe(5)
+    expect(history.childCount).toBe(3)
+    expect(info.firstChild.firstChild.type.name).toBe('tableHeader')
+    expect(info.child(1).firstChild.type.name).toBe('tableCell')
+    const html = e.getHTML()
+    expect(html).toContain('<th style="text-align: center;"><p><strong>Phiên bản</strong></p></th>')
+    expect(html).toContain('<code>GET</code>')
+    expect(html).toContain('<code>POST</code>')
+    expect(html).toContain('dataset<br>và project')
+    expect(html).not.toContain('&lt;br')
+    expect(md(e).trimEnd()).toBe(ISSUE)
+    expect(md(make(md(e))).trimEnd()).toBe(ISSUE)
+  })
+  it('an edited table is written in one clean form that reads back the same', () => {
+    const e = make(ISSUE)
+    into(e, 'Tạo mới')
+    type(e, ' file')
+    const saved = md(e)
+    expect(saved).toContain('| **Phiên bản** | **Ngày** | **Người cập nhật** | **Nội dung** |\n| :---: | :---: | --- | --- |')
+    expect(saved).toContain('| 1.0 | 2024-01-10 | HaNT | Tạo mới file |')
+    expect(saved).toContain('| 1.1 | 2024-02-01 | HaNT | Đổi method từ `POST` sang `GET`<br/>Thêm tham số `datasetId` |')
+    expect(saved).toContain('| **Method** | `GET` |') // the other table was not touched: kept as written
+    expect(saved).not.toMatch(/\\[<>_{}-]/) // no extra escaping
+    const again = make(saved)
+    expect(shape(again)).toEqual(shape(e))
+    expect(out(again)).toBe(out(e))
+  })
+  it('<br/> in a cell is a line break, and written back as <br/>', () => {
+    const e = make('| a |\n| --- |\n| x<br>y<br />z **b<br/>c** |')
+    const cell = tables(e)[0].child(1).firstChild
+    expect(cell.firstChild.childCount).toBe(8)
+    expect(e.getHTML()).toContain('x<br>y<br>z <strong>b<br>c</strong>')
+    into(e, 'a')
+    type(e, '!')
+    expect(md(e)).toContain('| x<br/>y<br/>z **b<br/>c** |')
+    // outside a table <br/> is still plain text
+    expect(make('một<br/>hai').getHTML()).not.toContain('<br>')
+  })
+  it('escaped \\<br/> and &lt;br/&gt; in a cell stay literal text', () => {
+    const e = make('| a |\n| --- |\n| x\\<br/>y &lt;br/&gt; z |')
+    const cell = tables(e)[0].child(1).firstChild
+    expect(cell.textContent).toBe('x<br/>y <br/> z')
+    expect(e.getHTML()).not.toContain('<br>')
+    into(e, 'a')
+    type(e, '!')
+    const saved = md(e)
+    expect(saved).not.toMatch(/\| x<br\/>y/)
+    expect(tables(make(saved))[0].child(1).firstChild.textContent).toBe('x<br/>y <br/> z')
+  })
+  it('a backslash before a pipe in inline code survives an edit', () => {
+    const e = make('| a |\n| --- |\n| `x\\\\|y` and `p\\|q` and r \\| s |')
+    const cell = () => tables(e)[0].child(1).firstChild
+    expect(cell().textContent).toBe('x\\|y and p|q and r | s')
+    into(e, 'a')
+    type(e, '!')
+    const again = make(md(e))
+    expect(tables(again)[0].child(1).firstChild.textContent).toBe('x\\|y and p|q and r | s')
+  })
+  it('a code block cannot be put in a cell, so nothing is lost on save', () => {
+    const e = make('| a |\n| --- |\n| b |')
+    into(e, 'b')
+    expect(e.commands.setCodeBlock()).toBe(false)
+    expect(e.commands.toggleHeading({ level: 2 })).toBe(false)
+    expect(tables(e)[0].child(1).firstChild.firstChild.type.name).toBe('paragraph')
+  })
+  it('an image in a cell is written back, not dropped', () => {
+    const e = make('| a |\n| --- |\n| b |')
+    into(e, 'b')
+    e.chain().setImage({ src: 'anh.png', alt: 'ảnh' }).run()
+    into(e, 'a')
+    type(e, '!')
+    const saved = md(e)
+    expect(saved).toContain('![ảnh](anh.png)')
+    expect(make(saved).getHTML()).toContain('anh.png')
+  })
+  it('Enter in a cell adds a line break, Tab goes to the next cell', () => {
+    const e = make('| a | b |\n| --- | --- |\n| c | d |')
+    into(e, 'c')
+    const press = (key: string) => e.view.someProp('handleKeyDown', (f) => f(e.view, new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+    expect(press('Enter')).toBe(true)
+    type(e, 'mới')
+    expect(md(e)).toContain('| c<br/>mới | d |')
+    expect(press('Tab')).toBe(true)
+    type(e, '+')
+    expect(md(e)).toContain('| c<br/>mới | + |') // Tab selects the next cell's text, as in other editors
+  })
+  it('inline code, links and pipes in cells', () => {
+    const src = '| code | link |\n| --- | --- |\n| `a \\| b` | [trang](x.md) và c \\| d |'
+    const e = make(src)
+    expect(out(e)).toBe(src)
+    expect(e.getHTML()).toContain('<code>a | b</code>')
+    expect(e.getHTML()).toContain('<a ')
+    into(e, 'code')
+    type(e, 's')
+    expect(out(e)).toBe('| codes | link |\n| --- | --- |\n| `a \\| b` | [trang](x.md) và c \\| d |')
+    expect(shape(make(md(e)))).toEqual(shape(e))
+  })
+  it('column alignment is read, kept, and can be set for a whole column', () => {
+    const src = '| L | C | R | N |\n|:--|:-:|--:|---|\n| 1 | 2 | 3 | 4 |'
+    const e = make(src)
+    const aligns = (row: any) => { const a: unknown[] = []; row.forEach((c: any) => a.push(c.attrs.align)); return a }
+    expect(aligns(tables(e)[0].child(0))).toEqual(['left', 'center', 'right', null])
+    expect(aligns(tables(e)[0].child(1))).toEqual(['left', 'center', 'right', null])
+    expect(out(e)).toBe(src)
+    into(e, '4')
+    alignColumn(e as never, 'right')
+    expect(aligns(tables(e)[0].child(0))[3]).toBe('right')
+    expect(out(e)).toBe('| L | C | R | N |\n| :--- | :---: | ---: | ---: |\n| 1 | 2 | 3 | 4 |')
+  })
+  it('empty cells stay empty', () => {
+    const src = '| a |  | c |\n| --- | --- | --- |\n|  | x |  |'
+    const e = make(src)
+    expect(tables(e)[0].child(1).firstChild.textContent).toBe('')
+    expect(out(e)).toBe(src)
+    into(e, 'x')
+    type(e, 'y')
+    expect(out(e)).toBe('| a |  | c |\n| --- | --- | --- |\n|  | xy |  |')
+    expect(shape(make(md(e)))).toEqual(shape(e))
+  })
+  it('undoing an edit gives back the table exactly as written', () => {
+    const src = '|a|b|\n|-|-|\n|1|2|'
+    const e = make(src)
+    expect(out(e)).toBe(src)
+    into(e, '1')
+    type(e, '0')
+    expect(out(e)).toBe('| a | b |\n| --- | --- |\n| 10 | 2 |')
+    e.commands.undo()
+    expect(out(e)).toBe(src)
+  })
+  it('rows and columns can be added and removed; a new table has a header row', () => {
+    const e = make('chữ')
+    e.commands.setTextSelection(4)
+    e.chain().insertTable({ rows: 2, cols: 2, withHeaderRow: true }).run()
+    expect(md(e)).toContain('|  |  |\n| --- | --- |\n|  |  |')
+    e.chain().addColumnAfter().addRowAfter().run()
+    expect(md(e)).toContain('|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |')
+    e.chain().deleteRow().deleteColumn().run()
+    expect(md(e)).toContain('|  |  |\n| --- | --- |\n|  |  |')
+    expect(md(e)).toContain('chữ')
+  })
+  it('a table inside a list or quote round trips too', () => {
+    const e = make('- mục\n\n  | a | b |\n  | --- | --- |\n  | 1 | 2 |\n\n> | q |\n> | --- |\n> | 1 |')
+    expect(md(make(md(e)))).toBe(md(e))
+    let n = 0
+    e.state.doc.descendants((x) => { if (x.type.name === 'table') n++ })
+    expect(n).toBe(2)
   })
 })
