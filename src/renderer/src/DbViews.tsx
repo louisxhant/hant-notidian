@@ -7,7 +7,8 @@ import { tr } from './i18n'
 const titleOf = (cols: Column[], r: Row) => String(r.values[cols.find((c) => c.type === 'text')?.id ?? ''] ?? '') || tr('(không tên)')
 
 /** Cards in one lane per option of a select column; drag a card (or use its menu) to change the value. */
-export function Kanban({ columns, rows, by, onMove, onAdd }: {
+export function Kanban({ columns, rows, by, onMove, onAdd, onOpen }: {
+  onOpen?: (id: string) => void
   columns: Column[]
   rows: Row[]
   by: Column
@@ -26,7 +27,7 @@ export function Kanban({ columns, rows, by, onMove, onAdd }: {
           <h3 className={`opt opt-${by.optionColors?.[l.key] ?? 'gray'}`}>{l.key === '' ? tr(l.label) : l.label} <span className="status">{l.rows.length}</span></h3>
           {l.rows.map((r) => (
             <article key={r.id} className="card" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', r.id)}>
-              <strong>{titleOf(columns, r)}</strong>
+              {onOpen ? <button className="cardtitle" onClick={() => onOpen(r.id)} title={tr('Mở thành trang')}>{titleOf(columns, r)}</button> : <strong>{titleOf(columns, r)}</strong>}
               {shown.map((c) => r.values[c.id] !== '' && r.values[c.id] !== undefined && <div key={c.id} className="status">{c.name}: {c.type === 'checkbox' ? (r.values[c.id] ? '✓' : '—') : String(r.values[c.id])}</div>)}
               <select aria-label={tr('Chuyển “{title}” tới', { title: titleOf(columns, r) })} value={String(r.values[by.id] ?? '')} onChange={(e) => onMove(r.id, e.target.value)}>
                 <option value="">{tr('(trống)')}</option>
@@ -60,7 +61,7 @@ export const shiftMonth = (ym: string, d: number): string => {
 }
 
 /** Month view: rows sit on the day in their date column; "+" on a day adds a row for it. */
-export function Calendar({ columns, rows, by, onAdd }: { columns: Column[]; rows: Row[]; by: Column; onAdd: (date: string) => void }) {
+export function Calendar({ columns, rows, by, onAdd, onOpen }: { columns: Column[]; rows: Row[]; by: Column; onAdd: (date: string) => void; onOpen?: (id: string) => void }) {
   const [ym, setYm] = useState(() => localToday().slice(0, 7))
   const weeks = monthGrid(ym)
   const undated = rows.filter((r) => !/^\d{4}-\d{2}-\d{2}/.test(String(r.values[by.id] ?? ''))).length
@@ -82,7 +83,7 @@ export function Calendar({ columns, rows, by, onAdd }: { columns: Column[]; rows
                 <td key={j} className="day">
                   {d && <>
                     <div className="status">{Number(d.slice(8))} <button aria-label={tr('Thêm dòng ngày {date}', { date: d })} onClick={() => onAdd(d)}>+</button></div>
-                    {rows.filter((r) => String(r.values[by.id] ?? '').slice(0, 10) === d).map((r) => <div key={r.id} className="chip">{titleOf(columns, r)}</div>)}
+                    {rows.filter((r) => String(r.values[by.id] ?? '').slice(0, 10) === d).map((r) => onOpen ? <button key={r.id} className="chip" onClick={() => onOpen(r.id)} title={tr('Mở thành trang')}>{titleOf(columns, r)}</button> : <div key={r.id} className="chip">{titleOf(columns, r)}</div>)}
                   </>}
                 </td>
               ))}

@@ -10,6 +10,7 @@ import { tr, setLang, loadLang, type Lang } from './i18n'
 import { Settings, loadAppearance, applyAppearance, type Appearance } from './Settings'
 import { SearchBox } from './SearchBox'
 import { DatabaseView } from './DatabaseView'
+import { RowProps } from './RowProps'
 import { ConflictPanel, type Conflict } from './ConflictPanel'
 import { NewDatabase } from './NewDatabase'
 import { TrashView } from './TrashView'
@@ -141,10 +142,14 @@ export function App() {
       setStatus((e as Error).message)
     }
   }
-  const open = async (p: string) => {
+  // set while the open page is a row of a database (path of that database)
+  const [rowDb, setRowDb] = useState<string | null>(null)
+  const open = async (p: string, db: string | null = null) => {
     await flush()
     setOutline([])
     setPage(await window.api.readPage(p))
+    // reopening a row of the same database (version restore, reload after a sync) keeps the row header
+    setRowDb((cur) => db ?? (cur && p.startsWith(`${cur}/`) && !p.slice(cur.length + 1).includes('/') ? cur : null))
     setOpenDb(null)
     setView('page')
     setStatus('')
@@ -409,7 +414,7 @@ export function App() {
         ) : view === 'trash' ? (
           <TrashView onChanged={refresh} />
         ) : view === 'db' && openDb ? (
-          <DatabaseView key={openDb} path={openDb} onDeleted={() => { setOpenDb(null); setView('page'); void refresh() }} />
+          <DatabaseView key={openDb} path={openDb} onDeleted={() => { setOpenDb(null); setView('page'); void refresh() }} onOpenRow={(id) => void open(`${openDb}/${id}.md`, openDb)} />
         ) : page ? (
           <div className="pagewrap">
             <div className="doc">
@@ -422,6 +427,7 @@ export function App() {
                 <button onClick={() => window.api.reveal(page.path)}>{tr('Mở trong Explorer')}</button>
                 <button onClick={deletePage}>{tr('Xoá trang')}</button>
               </div>
+              {rowDb && <RowProps key={rowDb} db={rowDb} id={page.path.split('/').pop()!.replace(/\.md$/, '')} beforeChange={flush} onBack={() => void openDatabase(rowDb)} onRenamed={(id) => { const to = `${rowDb}/${id}.md`; if (pending.current?.path === page.path) pending.current = { ...pending.current, path: to }; void open(to, rowDb) }} />}
               <Editor key={page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             <div className="rightcol">
