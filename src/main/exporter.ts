@@ -26,6 +26,12 @@ export interface PageDoc { rel: string; title: string; body: string }
 
 const titleOf = (rel: string, data: Record<string, unknown>) => (typeof data['title'] === 'string' && data['title'] ? data['title'] : basename(rel, '.md'))
 
+/** The export adds the title itself, so drop a leading `# Title` line that only repeats it. */
+export function dropRepeatedTitle(body: string, title: string): string {
+  const m = /^\s*#\s+(.+?)\s*(?:\r?\n|$)/.exec(body)
+  return m && m[1].trim() === title.trim() ? body.slice(m[0].length).replace(/^\s*\n/, '') : body
+}
+
 async function isDb(root: string, rel: string) {
   return exists(join(root, rel, 'schema.json'))
 }
@@ -34,7 +40,8 @@ async function isDb(root: string, rel: string) {
 export async function collectPages(root: string, scope: Scope, dir = ''): Promise<PageDoc[]> {
   if (scope.kind === 'page') {
     const parsed = matter(await fs.readFile(safeJoin(root, scope.rel), 'utf8'))
-    return [{ rel: scope.rel, title: titleOf(scope.rel, parsed.data), body: parsed.content }]
+    const title = titleOf(scope.rel, parsed.data)
+    return [{ rel: scope.rel, title, body: dropRepeatedTitle(parsed.content, title) }]
   }
   const start = dir || (scope.kind === 'folder' ? scope.rel : '')
   const out: PageDoc[] = []
@@ -47,7 +54,8 @@ export async function collectPages(root: string, scope: Scope, dir = ''): Promis
       out.push(...(await collectPages(root, scope, rel)))
     } else if (e.name.endsWith('.md')) {
       const parsed = matter(await fs.readFile(join(root, rel), 'utf8'))
-      out.push({ rel, title: titleOf(rel, parsed.data), body: parsed.content })
+      const title = titleOf(rel, parsed.data)
+      out.push({ rel, title, body: dropRepeatedTitle(parsed.content, title) })
     }
   }
   return out
@@ -84,7 +92,7 @@ export async function renderPage(root: string, page: PageDoc): Promise<string> {
   return html
 }
 
-const CSS = 'body{font:16px/1.6 Inter,system-ui,sans-serif;color:#1F1E1C;max-width:760px;margin:2rem auto;padding:0 1rem}h1,h2,h3{line-height:1.25}pre,code{font-family:"JetBrains Mono",Consolas,monospace;background:#F4F3F0}pre{padding:.8rem;overflow:auto}code{padding:.1em .3em}blockquote{border-left:3px solid #5B3CC4;margin-left:0;padding-left:1rem;color:#5E5B56}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #E6E3DE;padding:.3rem .6rem}section{page-break-after:always}a{color:#5B3CC4}'
+const CSS = 'body{font:16px/1.6 "Segoe UI",Arial,"Noto Sans",sans-serif;color:#1F1E1C;max-width:760px;margin:2rem auto;padding:0 1rem}h1,h2,h3{line-height:1.25}pre,code{font-family:"JetBrains Mono",Consolas,monospace;background:#F4F3F0}pre{padding:.8rem;overflow:auto}code{padding:.1em .3em}blockquote{border-left:3px solid #5B3CC4;margin-left:0;padding-left:1rem;color:#5E5B56}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #E6E3DE;padding:.3rem .6rem}section{page-break-after:always}a{color:#5B3CC4}'
 
 export async function buildHtml(root: string, pages: PageDoc[], title: string): Promise<string> {
   const sections: string[] = []

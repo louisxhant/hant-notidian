@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { writePage } from './workspace'
 import { createDatabase } from './databases'
-import { buildExport, stripWikiLinks, markdownToDocxBody } from './exporter'
+import { buildExport, stripWikiLinks, markdownToDocxBody, dropRepeatedTitle } from './exporter'
 import { readZip } from './zip'
 
 let root: string
@@ -15,6 +15,21 @@ beforeEach(async () => {
   mkdirSync(join(root, 'assets'))
   writeFileSync(join(root, 'assets', 'p.png'), Buffer.from([137, 80, 78, 71]))
   await createDatabase(root, { name: 'Việc', columns: [{ id: 'name', name: 'Tên', type: 'text' }] } as never)
+})
+
+describe('dropRepeatedTitle', () => {
+  it('drops a leading heading that repeats the title, and only that', () => {
+    expect(dropRepeatedTitle('# Trang thử\n\nNội dung\n', 'Trang thử')).toBe('Nội dung\n')
+    expect(dropRepeatedTitle('# Khác\n\nNội dung\n', 'Trang thử')).toBe('# Khác\n\nNội dung\n')
+    expect(dropRepeatedTitle('Mở đầu\n# Trang thử\n', 'Trang thử')).toBe('Mở đầu\n# Trang thử\n')
+    expect(dropRepeatedTitle('# Trang thử\r\n\r\nA', 'Trang thử')).toBe('A')
+  })
+  it('html shows the page title once', async () => {
+    const r = mkdtempSync(join(tmpdir(), 'exp-title-'))
+    await writePage(r, 'Một.md', {}, '# Một\n\nChữ\n')
+    const html = (await buildExport(r, { kind: 'page', rel: 'Một.md' }, 'html')).data.toString('utf8')
+    expect(html.match(/<h1>Một<\/h1>/g)).toHaveLength(1)
+  })
 })
 
 describe('export', () => {
