@@ -53,3 +53,18 @@ describe('new page naming and template', () => {
     expect(tree[0].children![0].name).toBe('Ý tưởng')
   })
 })
+
+describe('database row pages', () => {
+  it('saving the body of a row never rewrites its properties (the database owns them)', async () => {
+    const { createDatabase, addRow, updateCell, readDatabase } = await import('./databases')
+    const p = await createDatabase(root, { name: 'Việc', columns: [{ id: 'title', name: 'Tên', type: 'text' }, { id: 'done', name: 'Xong', type: 'checkbox' }] })
+    const r = await addRow(root, p)
+    await updateCell(root, p, r.id, 'title', 'Bản đầu')
+    const page = await readPage(root, `${p}/${r.id}.md`)
+    await updateCell(root, p, r.id, 'done', true) // properties change while the page is open
+    await writePage(root, `${p}/${r.id}.md`, page.data, 'Nội dung viết trong trang\n') // editor saves with the stale properties
+    const row = (await readDatabase(root, p)).rows.find((x) => x.id === r.id)!
+    expect(row.values).toMatchObject({ title: 'Bản đầu', done: true })
+    expect((await readPage(root, `${p}/${r.id}.md`)).body).toContain('Nội dung viết trong trang')
+  })
+})

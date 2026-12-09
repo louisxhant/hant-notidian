@@ -62,6 +62,11 @@ export async function readPage(root: string, rel: string): Promise<PageContent> 
 export async function writePage(root: string, rel: string, data: Record<string, unknown>, body: string): Promise<void> {
   const target = safeJoin(root, rel)
   await fs.mkdir(join(target, '..'), { recursive: true })
+  // a database row: its properties are edited through the database, so a body save keeps what is on disk
+  if (await fs.access(join(target, '..', 'schema.json')).then(() => true, () => false)) {
+    const onDisk = await fs.readFile(target, 'utf8').then((t) => matter(t).data, () => null)
+    if (onDisk) data = onDisk
+  }
   // the page id (comments hang on it) is not shown in the editor, so a save that omits it must not drop it
   if (data['id'] === undefined) {
     const kept = await fs.readFile(target, 'utf8').then((t) => matter(t).data['id'], () => undefined)

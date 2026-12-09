@@ -288,3 +288,18 @@ kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side
 .opt-blue { color:var(--c-blue) } .opt-purple { color:var(--c-purple) } .opt-gray { color:var(--muted) }
 select.opt { font-weight:600 }
 select.opt option { color:var(--text); font-weight:400 }
+
+.rowprops { margin:4px 0 16px; padding-bottom:12px; border-bottom:1px solid var(--line) }
+.rowprops > .link { background:none; border:0; padding:4px 0; color:var(--muted); font:inherit; cursor:pointer }
+.rowprops > .link:hover { color:var(--accent-strong) }
+.rowprops dl { margin:10px 0 0; display:grid; gap:6px }
+.rowprops .prop { display:grid; grid-template-columns:140px 1fr; align-items:center; gap:8px }
+.rowprops dt { color:var(--muted); font-size:13px }
+.rowprops dd { margin:0 }
+.rowprops dd input:not([type=checkbox]), .rowprops dd select { font:inherit; padding:5px 8px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--text); min-height:34px; min-width:200px }
+.rowprops dd input:not([type=checkbox]):hover, .rowprops dd select:hover, .rowprops dd input:not([type=checkbox]):focus, .rowprops dd select:focus { border-color:var(--line); background:var(--bg) }
+.dbview .rowbtns { white-space:nowrap }
+.dbview .rowbtns button + button { margin-left:4px }
+.card .cardtitle { display:block; width:100%; padding:0; border:0; background:none; font:inherit; font-weight:700; text-align:left; color:var(--text); cursor:pointer; min-height:0 }
+.card .cardtitle:hover { color:var(--accent-strong); text-decoration:underline }
+.dbview button.chip { border:0; cursor:pointer; text-align:left; font:inherit; min-height:0; padding:2px 6px }

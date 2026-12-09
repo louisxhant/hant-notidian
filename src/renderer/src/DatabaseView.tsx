@@ -10,7 +10,7 @@ import { tr } from './i18n'
 const views = (): [DbView, string, string][] => [['table', tr('Bảng'), 'table'], ['kanban', 'Kanban', 'kanban'], ['calendar', tr('Lịch'), 'calendar']]
 type Menu = null | 'sort' | 'group' | 'cols' | 'new' | `filter:${string}`
 
-export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () => void }) {
+export function DatabaseView({ path, onDeleted, onOpenRow }: { path: string; onDeleted: () => void; onOpenRow?: (id: string) => void }) {
   const [db, setDb] = useState<Database | null>(null)
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
@@ -84,7 +84,7 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
   const body = (list: typeof rows) => list.map((r) => (
     <tr key={r.id}>
       {visible.map((c) => <td key={c.id}>{cell(c, r)}</td>)}
-      <td><button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button></td>
+      <td className="rowbtns">{onOpenRow && <button onClick={() => onOpenRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>↗ {tr('Mở')}</button>}<button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button></td>
     </tr>
   ))
 
@@ -209,12 +209,12 @@ export function DatabaseView({ path, onDeleted }: { path: string; onDeleted: () 
 
       {current === 'table' && table}
       {current === 'kanban' && (selectCols.length
-        ? <Kanban columns={columns} rows={rows} by={selectCols.find((c) => c.id === groupBy) ?? selectCols[0]}
+        ? <Kanban onOpen={onOpenRow} columns={columns} rows={rows} by={selectCols.find((c) => c.id === groupBy) ?? selectCols[0]}
             onMove={(id, v) => run(() => window.api.updateCell(path, id, (selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id, v))}
             onAdd={(v) => addRow(undefined, { [(selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id]: v })} />
         : <p className="status">{tr('Kanban cần một cột kiểu “Lựa chọn” (ví dụ Trạng thái). Thêm cột trong Cài đặt database › Thuộc tính.')}</p>)}
       {current === 'calendar' && (dateCols.length
-        ? <Calendar columns={columns} rows={rows} by={dateCols[0]} onAdd={(d) => addRow(undefined, { [dateCols[0].id]: d })} />
+        ? <Calendar onOpen={onOpenRow} columns={columns} rows={rows} by={dateCols[0]} onAdd={(d) => addRow(undefined, { [dateCols[0].id]: d })} />
         : <p className="status">{tr('Lịch cần một cột kiểu “Ngày”. Thêm cột trong Cài đặt database › Thuộc tính.')}</p>)}
       {current !== 'calendar' && empty}
 
