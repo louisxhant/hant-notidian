@@ -236,7 +236,7 @@ app.whenReady().then(async () => {
     if (!index) throw new Error('Chưa chọn workspace')
     await index.reindex(need())
     const dbs = await listDatabases(need()).catch(() => [])
-    const named = await Promise.all(dbs.map(async (d) => ({ path: d.path, name: await fsp.readFile(join(need(), d.path, 'schema.json'), 'utf8').then((t) => (JSON.parse(t) as { name?: string }).name || d.name, () => d.name) })))
+    const named = await Promise.all(dbs.map(async (d) => ({ path: d.path, name: await fsp.readFile(join(need(), d.path, 'schema.json'), 'utf8').then((t) => (JSON.parse(t) as { name?: string }).name || d.name).catch(() => d.name) })))
     return typeHits(index.search(q), q, named)
   })
   ipcMain.handle('keymap:read', () => readKeymap(need()))
