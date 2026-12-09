@@ -144,7 +144,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   return (
     <div className="doc dbview">
       <h1 className="dbtitle">
-        {onIcon && <button className={'pageicon inline' + (db.schema.icon ? '' : ' empty')} aria-label={tr('Đổi icon')} onClick={(e) => onIcon(e.clientX, e.clientY + 12, db.schema.icon)}>{db.schema.icon || '▦'}</button>}
+        {onIcon && <button className={'pageicon inline' + (db.schema.icon ? '' : ' noicon')} aria-label={tr('Đổi icon')} onClick={(e) => onIcon(e.clientX, e.clientY + 12, db.schema.icon)}>{db.schema.icon || '▦'}</button>}
         {db.schema.name}
       </h1>
       {db.schema.description && <p className="status">{db.schema.description}</p>}

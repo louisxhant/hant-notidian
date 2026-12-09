@@ -518,7 +518,7 @@ export function App() {
                 <button onClick={deletePage}>{tr('Xoá trang')}</button>
               </div>
               {!rowDb && (
-                <button className={'pageicon' + (typeof page.data['icon'] === 'string' && page.data['icon'] ? '' : ' empty')} aria-label={tr('Đổi icon')}
+                <button className={'pageicon' + (typeof page.data['icon'] === 'string' && page.data['icon'] ? '' : ' noicon')} aria-label={tr('Đổi icon')}
                   onClick={(e) => setIconFor({ x: e.clientX, y: e.clientY + 12, target: { kind: 'page', path: page.path, name: page.path, icon: typeof page.data['icon'] === 'string' ? page.data['icon'] : undefined } })}>
                   {typeof page.data['icon'] === 'string' && page.data['icon'] ? page.data['icon'] : tr('☺ Thêm icon')}
                 </button>

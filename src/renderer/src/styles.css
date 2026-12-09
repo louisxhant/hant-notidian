@@ -331,8 +331,8 @@ select.opt option { color:var(--text); font-weight:400 }
 .side-gap { flex:1; min-height:24px }
 .pageicon { display:block; margin:4px 0 -4px; padding:2px 4px; border:0; border-radius:8px; background:transparent; font-size:44px; line-height:1.15; cursor:pointer; color:var(--text) }
 .pageicon:hover { background:var(--hover) }
-.pageicon.empty { font-size:13px; color:var(--muted); opacity:0; transition:opacity .15s; padding:4px 8px }
-.doc:hover .pageicon.empty, .pageicon.empty:focus { opacity:1 }
+.pageicon.noicon { font-size:13px; color:var(--muted); opacity:0; transition:opacity .15s; padding:4px 8px }
+.doc:hover .pageicon.noicon, .pageicon.noicon:focus { opacity:1 }
 .pageicon.inline { display:inline-block; font-size:inherit; margin:0 6px 0 -4px; vertical-align:baseline }
-.pageicon.inline.empty { font-size:inherit; opacity:.45; padding:2px 4px }
+.pageicon.inline.noicon { font-size:inherit; opacity:.45; padding:2px 4px }
 .dbtitle { display:flex; align-items:center }
