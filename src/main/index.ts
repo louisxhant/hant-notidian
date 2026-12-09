@@ -272,7 +272,14 @@ app.whenReady().then(async () => {
     const made = await createDatabaseFromCsv(need(), name?.trim() || 'Nhập CSV', text)
     return { path: made.path, rows: made.rows, skipped: [] as string[], ambiguous: [] as string[], unmatched: [] as string[] }
   })
-  ipcMain.handle('db:updateCell', async (_e, rel: string, id: string, col: string, v: unknown) => updateCell(need(), rel, id, col, v, (await readConfig(need())).fileNaming))
+  ipcMain.handle('db:updateCell', async (_e, rel: string, id: string, col: string, v: unknown) => {
+    const naming = (await readConfig(need())).fileNaming
+    const row = `${rel}/${id}.md`
+    const next = await ownWrite(row, () => updateCell(need(), rel, id, col, v, naming))
+    // a title edit can rename the row file: both names are the app's own change, not another machine's
+    if (next !== id) await markOwn([row, `${rel}/${next}.md`])
+    return next
+  })
   ipcMain.handle('db:pressButton', async (_e, rel: string, id: string, col: string) => pressButton(need(), rel, id, col, (await readConfig(need())).fileNaming))
   ipcMain.handle('db:deleteRow', (_e, rel: string, id: string) => deleteRow(need(), rel, id))
   ipcMain.handle('search:query', async (_e, q: string) => {

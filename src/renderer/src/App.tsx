@@ -476,6 +476,12 @@ export function App() {
       </>
     )
 
+  const pageIcon = page && (
+                <button className={'pageicon' + (typeof page.data['icon'] === 'string' && page.data['icon'] ? '' : ' noicon')} aria-label={tr('Đổi icon')}
+                  onClick={(e) => setIconFor({ x: e.clientX, y: e.clientY + 12, target: { kind: 'page', path: page.path, name: page.path, icon: typeof page.data['icon'] === 'string' ? page.data['icon'] : undefined } })}>
+                  {typeof page.data['icon'] === 'string' && page.data['icon'] ? page.data['icon'] : tr('☺ Thêm icon')}
+                </button>
+  )
   const wsName = root.split(/[\\/]/).filter(Boolean).pop() ?? root
 
   return (
@@ -574,13 +580,8 @@ export function App() {
                 <button aria-pressed={fullWidth} title={tr('Toàn chiều rộng')} onClick={() => { setFullWidth(!fullWidth); localStorage.setItem('fullWidth', fullWidth ? '0' : '1') }}>{fullWidth ? '⇥⇤' : '⇤⇥'}</button>
                 <button aria-pressed={right.open} title={right.open ? tr('Ẩn panel bên phải') : tr('Hiện panel bên phải')} aria-label={right.open ? tr('Ẩn panel bên phải') : tr('Hiện panel bên phải')} onClick={() => right.setOpen(!right.open)}>{right.open ? '⇥' : '⇤'}</button>
               </div>
-              {!rowDb && (
-                <button className={'pageicon' + (typeof page.data['icon'] === 'string' && page.data['icon'] ? '' : ' noicon')} aria-label={tr('Đổi icon')}
-                  onClick={(e) => setIconFor({ x: e.clientX, y: e.clientY + 12, target: { kind: 'page', path: page.path, name: page.path, icon: typeof page.data['icon'] === 'string' ? page.data['icon'] : undefined } })}>
-                  {typeof page.data['icon'] === 'string' && page.data['icon'] ? page.data['icon'] : tr('☺ Thêm icon')}
-                </button>
-              )}
-              {rowDb && <RowProps key={rowDb} db={rowDb} id={page.path.split('/').pop()!.replace(/\.md$/, '')} beforeChange={flush} onBack={() => void openDatabase(rowDb)} onRenamed={(id) => { const to = `${rowDb}/${id}.md`; if (pending.current?.path === page.path) pending.current = { ...pending.current, path: to }; void open(to, rowDb) }} />}
+              {!rowDb && pageIcon}
+              {rowDb && <RowProps key={rowDb} db={rowDb} icon={pageIcon} id={page.path.split('/').pop()!.replace(/\.md$/, '')} beforeChange={flush} onBack={() => void openDatabase(rowDb)} onRenamed={(id) => { const to = `${rowDb}/${id}.md`; if (pending.current?.path === page.path) pending.current = { ...pending.current, path: to }; void open(to, rowDb) }} />}
               <Editor key={page.key ?? page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             {right.open && <div className="resizer" role="separator" aria-orientation="vertical" aria-label={tr('Kéo để đổi độ rộng')} title={tr('Kéo để đổi độ rộng, bấm đúp để về mặc định')} aria-valuenow={right.width} aria-valuemin={right.min} aria-valuemax={right.max} tabIndex={0} onPointerDown={right.startDrag} onKeyDown={right.onKey} onDoubleClick={right.reset} />}

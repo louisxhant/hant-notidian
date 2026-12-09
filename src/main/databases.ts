@@ -28,6 +28,7 @@ export interface Column {
   relation?: { database: string } // relation: folder of the linked database; the value is a list of its row ids
   rollup?: { relation: string; property: string; aggregate: Aggregate } // rollup: relation column id, property id in the linked database
   button?: { label: string; property: string; value: string } // button: sets `property` of the row to `value`
+  icon?: string // emoji shown before the name in headers and row pages
 }
 
 export type DbView = 'table' | 'kanban' | 'calendar'
@@ -451,6 +452,10 @@ async function normalizeColumns(root: string, columns: Column[], self?: string):
   const out = columns.map((c) => structuredClone(c))
   for (const c of out) {
     if (!c.name.trim()) throw new Error('Tên cột không được để trống')
+    if (typeof c.icon === 'string' && c.icon.trim()) {
+      if ([...c.icon.trim()].length > 8) throw new Error('Icon quá dài')
+      c.icon = c.icon.trim()
+    } else delete c.icon
     if (hasOptions(c)) {
       if (c.type === 'status' && !(c.options ?? []).some((o) => o.trim())) {
         c.options = [...STATUS_DEFAULT.options]
