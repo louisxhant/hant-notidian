@@ -3,6 +3,7 @@ import type { Column, Database, DbView } from '../../main/databases'
 import { sortRows, filterRows, searchRows, groupRows, nextSort, isActive, isGroupable, type Filter, type Sort } from '../../main/dbquery'
 import { PropValue } from './PropValue'
 import { titleMaps } from '../../main/proptypes'
+import { addOptionTo } from './OptionPicker'
 import { Icon } from './Icon'
 import { FilterMenu, describeFilter } from './DbFilter'
 import { Kanban, Calendar } from './DbViews'
@@ -12,6 +13,22 @@ import { PropertyMenu, AddPropertyMenu, propIcon } from './PropertyMenu'
 
 const views = (): [DbView, string, string][] => [['table', tr('Bảng'), 'table'], ['kanban', 'Kanban', 'kanban'], ['calendar', tr('Lịch'), 'calendar']]
 type Menu = null | 'sort' | 'group' | 'cols' | 'new' | `filter:${string}`
+// the row actions (Open, Delete) scale with the font size and language, so their column is sized in em
+const ROWBTNS_W = '11em'
+const MIN_W = 60
+
+/** Starting width of a table column, by what it holds (a column can then be dragged wider or narrower). */
+export function defaultWidth(c: Pick<Column, 'type'>, first: boolean): number {
+  if (first) return 260
+  switch (c.type) {
+    case 'text': case 'place': return 260
+    case 'multi_select': case 'relation': case 'files': case 'person': case 'rollup': return 220
+    case 'url': case 'email': case 'phone': case 'formula': return 200
+    case 'number': case 'id': return 110
+    case 'checkbox': return 90
+    default: return 170
+  }
+}
 
 export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: string; onDeleted: () => void; onOpenRow?: (id: string) => void; onIcon?: (x: number, y: number, current?: string) => void }) {
   const [db, setDb] = useState<Database | null>(null)
@@ -30,6 +47,29 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   // long text wraps in its cell or stays on one line; remembered per database
   const [wrap, setWrap] = useState(() => localStorage.getItem(`wrapcells:${path}`) === '1')
   const toggleWrap = () => { const v = !wrap; setWrap(v); localStorage.setItem(`wrapcells:${path}`, v ? '1' : '0') }
+  // column widths dragged by the user, remembered per database on this machine
+  const [widths, setWidths] = useState<Record<string, number>>(() => {
+    try { return JSON.parse(localStorage.getItem(`colwidths:${path}`) ?? '{}') as Record<string, number> } catch { return {} }
+  })
+  const resize = (e: React.PointerEvent<HTMLSpanElement>, id: string, from: number) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const handle = e.currentTarget
+    handle.setPointerCapture(e.pointerId)
+    const x0 = e.clientX
+    let now = from
+    const move = (m: PointerEvent) => { now = Math.max(MIN_W, Math.round(from + m.clientX - x0)); setWidths((w) => ({ ...w, [id]: now })) }
+    const up = () => {
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', up)
+      handle.removeEventListener('pointercancel', up)
+      setWidths((w) => { const n = { ...w, [id]: now }; localStorage.setItem(`colwidths:${path}`, JSON.stringify(n)); return n })
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', up)
+    handle.addEventListener('pointercancel', up)
+  }
+  const resetWidth = (id: string) => setWidths((w) => { const n = { ...w }; delete n[id]; localStorage.setItem(`colwidths:${path}`, JSON.stringify(n)); return n })
 
   const load = useCallback(async () => {
     const d = await window.api.readDatabase(path)
@@ -75,6 +115,8 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   const pick = (m: Menu) => setMenu(menu === m ? null : m)
   const addRow = (tpl?: string, extra?: Record<string, unknown>) => run(() => window.api.addRow(path, tpl, extra))
 
+  const addOption = (c: Column, o: string) => addOptionTo(path, columns, c, o)
+
   const cell = (c: Column, r: Database['rows'][number]) => {
     const track = (p: Promise<string>) => {
       saving.current.set(r.id, p)
@@ -82,6 +124,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
     }
     return (
       <PropValue col={c} value={r.values[c.id]} db={db} label={`${c.name} – ${r.id}`} wrap={wrap}
+        onAddOption={(o) => addOption(c, o)} onEditProp={(x, y) => setPropMenu({ x, y, col: c })}
         onSave={(val) => run(() => track(window.api.updateCell(path, r.id, c.id, val)))}
         onPress={() => run(() => track(window.api.pressButton(path, r.id, c.id)))} />
     )
@@ -102,8 +145,15 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   ))
 
   const groupCol = columns.find((c) => c.id === groupBy)
+  const widthOf = (c: Column) => widths[c.id] ?? defaultWidth(c, c.id === columns[0]?.id)
+  const tableW = `calc(${visible.reduce((s, c) => s + widthOf(c), 0)}px + ${ROWBTNS_W})`
   const table = (
-    <table className={wrap ? 'wrapcells' : 'nowrapcells'}>
+    <div className="tablescroll">
+    <table className={'dbtable ' + (wrap ? 'wrapcells' : 'nowrapcells')} style={{ width: tableW }}>
+      <colgroup>
+        {visible.map((c) => <col key={c.id} style={{ width: widthOf(c) }} />)}
+        <col style={{ width: ROWBTNS_W }} />
+      </colgroup>
       <thead>
         <tr>
           {visible.map((c) => {
@@ -122,6 +172,9 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
                   )}
                 </span>
                 {menu === `filter:${c.id}` && <FilterMenu col={c} rows={db.rows} filter={filters.find((f) => f.column === c.id)} onChange={setFilter} onClose={() => setMenu(null)} />}
+                <span className="colresize" role="separator" aria-orientation="vertical" aria-label={tr('Kéo để đổi độ rộng cột {name}', { name: c.name })}
+                  title={tr('Kéo để đổi độ rộng, bấm đúp để trả về mặc định')}
+                  onPointerDown={(e) => resize(e, c.id, widthOf(c))} onDoubleClick={() => resetWidth(c.id)} />
               </th>
             )
           })}
@@ -139,6 +192,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
           : body(rows)}
       </tbody>
     </table>
+    </div>
   )
 
   const empty = rows.length === 0 && (
