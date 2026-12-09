@@ -79,6 +79,10 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: check
     runs-on: ubuntu-latest
+    # A push and a Run workflow on the same commit take turns on its release (the workflow groups differ).
+    concurrency:
+      group: web-release-${{ github.sha }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -107,6 +111,11 @@ jobs:
           name=${{ steps.pack.outputs.name }}
           # A release that already has both files is left alone: the HKB VPS installs the newest release, and
           # replacing its files (a re-run, Run workflow) would show it a missing file or a different sha256.
+          # A draft left by a run that died between create and publish is never published: start it again.
+          if [[ $(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null) == true ]]; then
+            echo "Release $tag is a leftover draft; deleting it."
+            gh release delete "$tag" --yes
+          fi
           if have=$(gh release view "$tag" --json assets --jq '.assets[].name' 2>view.err); then
             if grep -qxF "$name" <<<"$have" && grep -qxF "$name.sha256" <<<"$have"; then
               echo "Release $tag already has its files; not replaced."
