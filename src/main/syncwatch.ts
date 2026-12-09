@@ -2,7 +2,7 @@ import { watch as fsWatch, promises as fs, type FSWatcher } from 'fs'
 import { createHash } from 'crypto'
 import { join } from 'path'
 import { syncStatus, type SyncStatus } from './syncstatus'
-import { cloudScan } from './cloudfiles'
+import { cloudScan, forgetCloudListings } from './cloudfiles'
 
 /** Something worth telling the user about, noticed while the app is open. */
 export type SyncEvent =
@@ -88,6 +88,8 @@ export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
       if (stopped || !name) return
       const rel = String(name).split('\\').join('/')
       if (rel === '.workspace' || rel.startsWith('.workspace/')) return
+      // something changed on disk (a new file, OneDrive "free up space"...): cached placeholder listings are stale
+      forgetCloudListings()
       later()
       if (!rel.endsWith('.md')) return
       clearTimeout(pages.get(rel))
