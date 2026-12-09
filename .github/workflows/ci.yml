@@ -4,6 +4,13 @@ on:
     branches: [main]
   push:
     branches: [main]
+  workflow_dispatch:
+
+# Huỷ run cũ của cùng PR/nhánh khi có push mới; run trên main thì không huỷ.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     # Repo is public, so GitHub-hosted runners are fine.
@@ -25,6 +32,8 @@ jobs:
     # The NSIS installer can only be built on Windows (electron-builder needs wine elsewhere).
     # If the repo becomes private, switch to: runs-on: [self-hosted, bitbucket-to-github, windows]
     # (a Windows runner with that extra label; see docs/runner.md).
+    # Chỉ chạy sau khi merge vào main hoặc khi bấm Run workflow (phút Windows tính x2).
+    if: github.event_name != 'pull_request'
     needs: check
     runs-on: windows-latest
     steps:
@@ -51,3 +60,4 @@ jobs:
           name: notidian-installer
           path: dist/Notidian-Setup-*.exe
           if-no-files-found: error
+          retention-days: 3
