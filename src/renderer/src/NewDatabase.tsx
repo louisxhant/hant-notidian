@@ -28,20 +28,22 @@ export function NewDatabase({ onCreate, onCancel, onImported }: {
   return (
     <div className="doc newdb">
       <h1>{tr('Tạo database mới')}</h1>
-      <label>{tr('Tên database')}{' '}
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Ví dụ: Công việc')} autoFocus />
-      </label>
-      <label>{tr('Mẫu')}{' '}
-        <select aria-label={tr('Mẫu database')} value={tpl} onChange={(e) => setTpl(e.target.value)}>
-          {DB_TEMPLATES.map((t) => <option key={t.id} value={t.id}>{tr(t.label)}</option>)}
-        </select>
-      </label>
-      <label>{tr('Hiển thị')}{' '}
-        <select aria-label={tr('Kiểu hiển thị')} value={display} onChange={(e) => setDisplay(e.target.value as 'page' | 'inline')}>
-          <option value="page">{tr('Trang riêng')}</option>
-          <option value="inline">{tr('Inline trong trang')}</option>
-        </select>
-      </label>
+      <div className="fields">
+        <label className="wide"><span>{tr('Tên database')}</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Ví dụ: Công việc')} autoFocus />
+        </label>
+        <label><span>{tr('Mẫu')}</span>
+          <select aria-label={tr('Mẫu database')} value={tpl} onChange={(e) => setTpl(e.target.value)}>
+            {DB_TEMPLATES.map((t) => <option key={t.id} value={t.id}>{tr(t.label)}</option>)}
+          </select>
+        </label>
+        <label><span>{tr('Hiển thị')}</span>
+          <select aria-label={tr('Kiểu hiển thị')} value={display} onChange={(e) => setDisplay(e.target.value as 'page' | 'inline')}>
+            <option value="page">{tr('Trang riêng')}</option>
+            <option value="inline">{tr('Inline trong trang')}</option>
+          </select>
+        </label>
+      </div>
       <h2>{tr('Các cột')}</h2>
       <ColumnEditor
         key={tpl}
@@ -53,7 +55,10 @@ export function NewDatabase({ onCreate, onCancel, onImported }: {
           try { setErr(''); await onCreate(name.trim(), cols, display) } catch (e) { setErr((e as Error).message) }
         }}
       />
-      <p><button onClick={() => void importCsv()}>{tr('Hoặc nhập từ tệp CSV / Excel (.xlsx)…')}</button> <span className="status">{tr('Dòng đầu là tên cột; kiểu cột được đoán từ dữ liệu. Excel: lưu thành CSV UTF-8 rồi nhập.')}</span></p>
+      <section className="import">
+        <button onClick={() => void importCsv()}>{tr('Hoặc nhập từ tệp CSV / Excel (.xlsx)…')}</button>
+        <span className="status">{tr('Dòng đầu là tên cột; kiểu cột được đoán từ dữ liệu.')}</span>
+      </section>
       {err && <p role="alert" className="status">{err}</p>}
     </div>
   )

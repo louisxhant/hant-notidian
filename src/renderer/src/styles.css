@@ -88,15 +88,35 @@ kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side
 .trash li > span { flex:1; overflow-wrap:anywhere }
 .trash button { padding:6px 10px; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; font:inherit; cursor:pointer; min-height:34px }
 .dbview .toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:12px }
-.dbview .toolbar select, .newdb input, .coleditor input, .coleditor select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); min-height:36px }
+.dbview .toolbar select, .newdb input, .newdb select, .coleditor input, .coleditor select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); min-height:36px }
 .dbview tr.filters td input, .dbview tr.filters td select { font-size:12px; color:var(--muted); border-color:var(--line) }
-.coleditor ul { list-style:none; padding:0; display:flex; flex-direction:column; gap:8px }
-.coleditor li { display:flex; gap:6px; align-items:center; flex-wrap:wrap }
+.newdb .fields { display:grid; grid-template-columns:1fr 1fr; gap:14px 16px; max-width:640px; margin:8px 0 8px }
+.newdb .fields label { display:flex; flex-direction:column; gap:6px }
+.newdb .fields label.wide { grid-column:1 / -1 }
+.newdb .fields label > span { font-size:13px; color:var(--muted); font-weight:600 }
+.newdb .fields input, .newdb .fields select { width:100% }
+.newdb .import { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:20px; padding-top:16px; border-top:1px solid var(--line) }
+.coleditor { container:coled / inline-size }
+.coleditor ul { list-style:none; padding:0; margin:8px 0 12px; display:flex; flex-direction:column; gap:10px }
+.coleditor li.col { display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid var(--line); border-radius:12px; background:var(--bg) }
+.coleditor .colmain { display:grid; grid-template-columns:minmax(140px,1fr) 140px 150px auto; gap:8px; align-items:center }
+.coleditor .colmain input, .coleditor .colmain select { width:100%; min-width:0 }
+.coleditor .colbtns { display:flex; align-items:center; gap:4px }
+.coleditor .colbtns button { width:34px; padding:6px 0; text-align:center }
+.coleditor .colbtns button.danger { width:auto; padding:6px 10px; color:var(--danger) }
+.coleditor .colhide { display:flex; align-items:center; line-height:1; gap:4px; font-size:13px; color:var(--muted); margin-right:6px; white-space:nowrap }
+.coleditor .colhide input { width:auto; min-height:0 }
+.coleditor .colopts { display:flex; flex-direction:column; gap:8px; padding-top:10px; border-top:1px dashed var(--line) }
+.coleditor .colopts > input { width:100% }
+.coleditor .chips { display:flex; flex-wrap:wrap; gap:6px }
+.coleditor .opt { display:inline-flex; align-items:center; gap:4px; padding:2px 4px 2px 10px; border:1px solid var(--line); border-radius:999px; font-size:13px; font-weight:600; background:var(--bg) }
+.coleditor .opt select { border:0; background:transparent; min-height:28px; padding:2px 4px; font-size:12px; color:var(--muted); width:auto }
+.coleditor .row { display:flex; gap:8px; flex-wrap:wrap }
+@container coled (max-width:640px) { .coleditor .colmain { grid-template-columns:1fr 1fr } .coleditor .colmain .colname { grid-column:1 / -1 } .coleditor .colbtns { grid-column:1 / -1; justify-content:flex-end } }
+@media (max-width:760px) { .newdb .fields { grid-template-columns:1fr } }
 .coleditor button, .newdb button { padding:6px 10px; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; font:inherit; cursor:pointer; min-height:34px }
 .coleditor button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent) }
 .coleditor button:disabled { opacity:.5; cursor:default }
-.coleditor .row { display:flex; gap:8px; flex-wrap:wrap }
-.newdb label { display:flex; gap:8px; align-items:center }
 .rightcol { flex:1 1 280px; max-width:340px; display:flex; flex-direction:column; gap:20px }
 .rightcol .comments { max-width:none; flex:none }
 .toc { font-size:13px; display:flex; flex-direction:column; gap:4px }
