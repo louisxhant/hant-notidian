@@ -86,6 +86,11 @@ export function OptionPicker({ col: c, value, label, onChange, onAddOption, onEd
     el.style.left = `${Math.max(8, Math.min(open.x, window.innerWidth - el.offsetWidth - 8))}px`
   })
 
+  // keyboard navigation keeps the active row visible in a long list
+  useEffect(() => {
+    pop.current?.querySelector('.optrow.active')?.scrollIntoView({ block: 'nearest' })
+  }, [active, open])
+
   const choose = (o: string) => {
     if (multi) onChange(value.includes(o) ? value.filter((x) => x !== o) : [...value, o])
     else { onChange(value[0] === o ? [] : [o]); close() }
@@ -105,12 +110,12 @@ export function OptionPicker({ col: c, value, label, onChange, onAddOption, onEd
     if (e.key === 'Escape') { e.preventDefault(); close(); return }
     // other buttons in the dropdown (remove a pill, Edit property) keep their own Enter / Space
     if (e.target !== input.current) return
-    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, total - 1)) }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.max(0, Math.min(a + 1, total - 1))) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)) }
     else if (e.key === 'Enter') {
       e.preventDefault()
-      if (active < flat.length) choose(flat[active])
-      else if (canCreate) void create()
+      if (active >= 0 && active < flat.length) choose(flat[active])
+      else if (active === flat.length && canCreate) void create()
     } else if (e.key === 'Backspace' && !q && value.length) onChange(value.slice(0, -1))
   }
 
