@@ -153,3 +153,20 @@ describe('other links keep their target', () => {
     expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe('[[Notes/New]]\n')
   })
 })
+
+describe('rewrite edge cases', () => {
+  it('keeps escaped image paths valid and frontmatter untouched', async () => {
+    mkdirSync(join(root, 'B'))
+    writeFileSync(join(root, "O'Brien.md"), 'x')
+    writeFileSync(join(root, 'Home.md'), "---\nrelated: '[[Old]]'\n---\n" + String.raw`![photo](A/a\(1\).png) [[Old]]` + '\n')
+    await rewriteLinks(root, 'A', 'B')
+    await rewriteLinks(root, 'Old.md', "O'Brien.md")
+    expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe("---\nrelated: '[[Old]]'\n---\n" + String.raw`![photo](B/a\(1\).png) [[O'Brien]]` + '\n')
+  })
+  it('lists databases even when one schema is damaged', async () => {
+    await createDatabase(root, { name: 'Good', columns: [{ id: 'title', name: 'Tên', type: 'text' }] } as never)
+    mkdirSync(join(root, 'Bad'))
+    writeFileSync(join(root, 'Bad', 'schema.json'), '{ broken')
+    expect((await listDatabasesWithIcons(root)).map((d) => d.path).sort()).toEqual(['Bad', 'Good'])
+  })
+})

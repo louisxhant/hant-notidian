@@ -101,7 +101,7 @@ export async function listDatabasesWithIcons(root: string): Promise<{ path: stri
   const out: { path: string; name: string; icon?: string }[] = []
   for (const d of await listDatabases(root)) {
     // only schema.json: reading every row just for the sidebar would be slow on big databases
-    const icon = await fs.readFile(join(safeJoin(root, d.path), 'schema.json'), 'utf8').then((t) => JSON.parse(t).icon as unknown, () => undefined)
+    const icon = await fs.readFile(join(safeJoin(root, d.path), 'schema.json'), 'utf8').then((t) => JSON.parse(t).icon as unknown).catch(() => undefined) // a damaged schema: list it without an icon
     out.push(typeof icon === 'string' && icon ? { ...d, icon } : d)
   }
   return out
@@ -161,7 +161,9 @@ export async function rewriteLinks(root: string, from: string, to: string, write
   for (const p of now) {
     const old = back(p)
     const text = await fs.readFile(safeJoin(root, p), 'utf8')
-    const next = outsideCode(text, (part) => part
+    // frontmatter is YAML: left exactly as written, only the Markdown body is rewritten
+    const fm = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[0] ?? ''
+    const next = fm + outsideCode(text.slice(fm.length), (part) => part
       .replace(/\[\[([^\]\n|]+)((?:\|[^\]\n]*)?)\]\]/g, (all, target: string, alias: string) => {
         const hit = findPage(target, before, old)
         if (!hit) return all
@@ -177,11 +179,14 @@ export async function rewriteLinks(root: string, from: string, to: string, write
       })
       // images too: they move with a renamed folder
       // an optional link title ("…", '…' or (…)) is kept as written
-      .replace(/(!?\[[^\]\n]*\]\()([^)\s]+)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)\)/g, (all, head: string, href: string, title: string) => {
+      // the destination may hold backslash-escaped characters such as a\(1\).png
+      .replace(/(!?\[[^\]\n]*\]\()((?:\\.|[^)\s\\])+)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)\)/g, (all, head: string, raw: string, title: string) => {
+        const href = raw.replace(/\\(.)/g, '$1')
         const target = resolveFromPage(old, href)
         if (target === null || !moved(target)) return all
         const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
-        return `${head}${relFromPage(p, remap(target))}${hash}${title})`
+        const dest = `${relFromPage(p, remap(target))}${hash}`.replace(/[()]/g, (c) => `\\${c}`)
+        return `${head}${dest}${title})`
       }))
     if (next !== text) { await write(p, next); changed.push(p) }
   }
