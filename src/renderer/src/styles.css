@@ -336,3 +336,23 @@ select.opt option { color:var(--text); font-weight:400 }
 .pageicon.inline { display:inline-block; font-size:inherit; margin:0 6px 0 -4px; vertical-align:baseline }
 .pageicon.inline.noicon { font-size:inherit; opacity:.45; padding:2px 4px }
 .dbtitle { display:flex; align-items:center }
+/* property values (table cells and the row page): tags, links, read-only values, buttons */
+.multipick { display:flex; flex-wrap:wrap; gap:4px; align-items:center; min-height:32px }
+.multipick .tag { display:inline-flex; align-items:center; gap:2px; padding:1px 2px 1px 8px; border:1px solid var(--line); border-radius:999px; font-size:12px; font-weight:600; background:var(--bg); max-width:220px }
+.multipick .tag a { color:var(--accent); text-decoration:underline; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.multipick .tag button { border:0; background:transparent; color:var(--muted); cursor:pointer; padding:0 4px; min-height:0; font:inherit; line-height:1 }
+.multipick .tag button:hover { color:var(--danger) }
+.multipick select, .dbview td .multipick select, .rowprops dd .multipick select { width:auto; min-width:0; min-height:26px; padding:0 6px; border:1px dashed var(--line); border-radius:999px; color:var(--muted); background:transparent }
+.multipick input, .dbview td .multipick input, .rowprops dd .multipick input:not([type=checkbox]) { flex:1; min-width:110px; width:auto; min-height:28px; font:inherit; font-size:12px; padding:4px 6px; border:1px dashed var(--line); border-radius:6px; background:transparent; color:var(--text) }
+.proplink { display:flex; align-items:center; gap:4px }
+.proplink input { flex:1; min-width:0 }
+.proplink a { color:var(--accent); text-decoration:none; padding:2px 6px; border-radius:6px }
+.proplink a:hover { background:var(--hover) }
+.dbview td input[type=email], .dbview td input[type=tel] { width:100%; font:inherit; padding:6px; border:1px solid transparent; border-radius:6px; background:transparent; min-height:36px }
+.propro { display:inline-block; padding:6px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:280px; vertical-align:middle }
+.propro.warn { color:var(--warn) }
+.propbtn { padding:4px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; font-size:13px; cursor:pointer; min-height:30px; white-space:nowrap }
+.propbtn:hover { border-color:var(--accent); color:var(--accent-strong) }
+.coleditor .colcfg { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted) }
+.coleditor .colgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:8px }
+.coleditor .mono { font-family:'JetBrains Mono', monospace }

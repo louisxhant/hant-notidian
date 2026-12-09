@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Column, Database } from '../../main/databases'
 import { tr } from './i18n'
+import { PropValue } from './PropValue'
 
 /**
  * Header of a database row opened as a page (Notion-style): a way back to the database and the row's
@@ -28,11 +29,12 @@ export function RowProps({ db, id, onBack, onRenamed, beforeChange }: {
   }, [db, id])
 
   const row = data?.rows.find((r) => r.id === id)
-  const save = async (c: Column, v: unknown) => {
+  // a cell edit or a button press; both can rename the row file
+  const change = async (write: () => Promise<string>) => {
     try {
       setErr('')
       await beforeChange()
-      const next = await window.api.updateCell(db, id, c.id, v)
+      const next = await write()
       if (!active.current) return
       if (next !== id) return onRenamed(next)
       const fresh = await window.api.readDatabase(db)
@@ -40,27 +42,11 @@ export function RowProps({ db, id, onBack, onRenamed, beforeChange }: {
     } catch (e) { setErr((e as Error).message) }
   }
 
-  const field = (c: Column) => {
-    const v = row?.values[c.id]
-    if (c.type === 'checkbox') return <input type="checkbox" aria-label={c.name} checked={Boolean(v)} onChange={(e) => void save(c, e.target.checked)} />
-    if (c.type === 'select') {
-      return (
-        <select aria-label={c.name} className={`opt opt-${c.optionColors?.[String(v ?? '')] ?? 'gray'}`} value={String(v ?? '')} onChange={(e) => void save(c, e.target.value)}>
-          <option value="" />
-          {c.options?.map((o) => <option key={o} value={o}>{o}</option>)}
-        </select>
-      )
-    }
-    return (
-      <input
-        aria-label={c.name}
-        type={c.type === 'number' ? 'number' : c.type === 'date' ? 'date' : 'text'}
-        defaultValue={String(v ?? '')}
-        key={String(v ?? '')}
-        onBlur={(e) => { if (e.target.value !== String(v ?? '')) void save(c, e.target.value) }}
-      />
-    )
-  }
+  const field = (c: Column) => (
+    <PropValue col={c} value={row?.values[c.id]} db={data!} label={c.name}
+      onSave={(v) => void change(() => window.api.updateCell(db, id, c.id, v))}
+      onPress={() => void change(() => window.api.pressButton(db, id, c.id))} />
+  )
 
   return (
     <div className="rowprops">

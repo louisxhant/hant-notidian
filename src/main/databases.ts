@@ -1,20 +1,32 @@
 import { promises as fs } from 'fs'
 import { join, relative } from 'path'
+import { userInfo } from 'os'
 import matter from 'gray-matter'
 import { safeJoin } from './workspace'
 import { moveToTrash } from './trash'
 import { cleanOptionColors } from './optionColors'
+import { parseFormula, evaluateFormula, formatValue, FormulaError, type FValue, type FormulaNode } from './formula'
+import {
+  COLUMN_TYPES, STATUS_DEFAULT, STATUS_GROUPS, AGGREGATES, asList, coerceValue, formulaValue, aggregate, hasOptions, isComputed, isReadOnly, isList, optionsOf,
+  type ColumnType, type StatusGroup, type Aggregate
+} from './proptypes'
 
-export type ColumnType = 'text' | 'number' | 'checkbox' | 'select' | 'date'
+export type { ColumnType } from './proptypes'
 
 export interface Column {
   id: string // also the frontmatter key in every row file
   name: string
   type: ColumnType
-  options?: string[] // for select; their order is the business order used for sorting
+  options?: string[] // for select / multi_select / status; their order is the business order used for sorting
   optionColors?: Record<string, string> // option -> colour name (see optionColors.ts); gray/none is the default
+  statusGroups?: Record<string, StatusGroup> // status: option -> to-do / in progress / done
   hidden?: boolean // hidden from the table, data stays in the files
-  default?: string // value of a new row (text form; checkbox: 'true')
+  default?: string // value of a new row (text form; checkbox: 'true'; lists: comma separated)
+  idPrefix?: string // id: shown as PREFIX-12
+  formula?: string // formula: expression over the other properties of the row (see formula.ts)
+  relation?: { database: string } // relation: folder of the linked database; the value is a list of its row ids
+  rollup?: { relation: string; property: string; aggregate: Aggregate } // rollup: relation column id, property id in the linked database
+  button?: { label: string; property: string; value: string } // button: sets `property` of the row to `value`
 }
 
 export type DbView = 'table' | 'kanban' | 'calendar'
@@ -38,11 +50,23 @@ export interface Database {
   path: string // folder relative to workspace root
   schema: Schema
   rows: Row[]
+  /** Rows (id and title) of every database a relation column points to, keyed by its folder. */
+  relations?: Record<string, { id: string; title: string }[]>
 }
 
 const SCHEMA = 'schema.json'
 const exists = (p: string) => fs.access(p).then(() => true, () => false)
-const COLUMN_TYPES: ColumnType[] = ['text', 'number', 'checkbox', 'select', 'date']
+
+/** OS user name, stored by created_by / last_edited_by. */
+export function currentUser(): string {
+  try { return userInfo().username } catch { return '' }
+}
+
+/** Title of a row: its first text column, else the file name. */
+export function rowTitle(schema: Schema, r: Row): string {
+  const c = schema.columns.find((x) => x.type === 'text')
+  return (c && String(r.values[c.id] ?? '').trim()) || r.id
+}
 
 function validateSchema(s: Schema): void {
   if (!s.name.trim()) throw new Error('Database cần có tên')
@@ -81,8 +105,9 @@ export async function listDatabases(root: string, dir = ''): Promise<{ path: str
   return out
 }
 
-export async function createDatabase(root: string, schema: Schema): Promise<string> {
-  validateSchema(schema)
+export async function createDatabase(root: string, input: Schema): Promise<string> {
+  validateSchema(input)
+  const schema: Schema = { ...input, columns: await normalizeColumns(root, input.columns) }
   const rel = folderName(schema.name)
   const dir = safeJoin(root, rel)
   if (await isDatabase(root, rel)) throw new Error('Database đã tồn tại')
@@ -95,18 +120,108 @@ async function readSchema(root: string, rel: string): Promise<Schema> {
   return JSON.parse(await fs.readFile(join(safeJoin(root, rel), SCHEMA), 'utf8')) as Schema
 }
 
-export async function readDatabase(root: string, rel: string): Promise<Database> {
+/**
+ * The schema and every row. `compute`: 'full' also works out relation titles, rollups and formulas,
+ * 'formulas' only formulas (used for a linked database, so two databases linking each other do not loop),
+ * 'raw' only what is in the files (plus time stamps taken from the file when the row has none).
+ */
+export async function readDatabase(root: string, rel: string, compute: 'full' | 'formulas' | 'raw' = 'full'): Promise<Database> {
   const dir = safeJoin(root, rel)
   const schema = await readSchema(root, rel)
+  const types = new Map(schema.columns.map((c) => [c.id, c.type]))
+  const timeCols = schema.columns.filter((c) => c.type === 'created_time' || c.type === 'last_edited_time')
   const files = (await fs.readdir(dir)).filter((f) => f.endsWith('.md'))
   const rows: Row[] = []
   for (const f of files) {
     const parsed = matter(await fs.readFile(join(dir, f), 'utf8'))
-    const values = Object.fromEntries(Object.entries(parsed.data).map(([k, v]) => [k, v instanceof Date ? v.toISOString().slice(0, 10) : v]))
+    const values = Object.fromEntries(Object.entries(parsed.data).map(([k, v]) => {
+      const t = types.get(k)
+      return [k, v instanceof Date ? (t === 'created_time' || t === 'last_edited_time' ? v.toISOString() : v.toISOString().slice(0, 10)) : v]
+    }))
+    for (const c of schema.columns) if (isComputed(c)) delete values[c.id]
+    if (timeCols.some((c) => !values[c.id])) {
+      // rows made before the column existed: the file's own times stand in
+      const st = await fs.stat(join(dir, f))
+      for (const c of timeCols) {
+        if (values[c.id]) continue
+        const ms = c.type === 'created_time' ? st.birthtimeMs || st.mtimeMs : st.mtimeMs
+        values[c.id] = new Date(ms).toISOString()
+      }
+    }
     rows.push({ id: f.replace(/\.md$/, ''), values })
   }
   rows.sort((a, b) => a.id.localeCompare(b.id))
-  return { path: relative(root, dir).split('\\').join('/'), schema, rows }
+  const db: Database = { path: relative(root, dir).split('\\').join('/'), schema, rows }
+  if (compute !== 'raw') await computeDerived(root, db, compute === 'full')
+  return db
+}
+
+/** Relation titles, rollups and formulas, put into the rows in memory (never written to the files). */
+async function computeDerived(root: string, db: Database, deep: boolean): Promise<void> {
+  const cols = db.schema.columns
+  const linked = new Map<string, Database | null>()
+  const target = async (path: string | undefined): Promise<Database | null> => {
+    if (!path) return null
+    if (!linked.has(path)) linked.set(path, await readDatabase(root, path, 'formulas').catch(() => null))
+    return linked.get(path)!
+  }
+  const titles: Record<string, Record<string, string>> = {}
+  if (deep) {
+    db.relations = {}
+    for (const c of cols) {
+      if (c.type !== 'relation' || !c.relation?.database) continue
+      const t = await target(c.relation.database)
+      if (!t) continue
+      const list = t.rows.map((r) => ({ id: r.id, title: rowTitle(t.schema, r) }))
+      db.relations[c.relation.database] = list
+      titles[c.id] = Object.fromEntries(list.map((x) => [x.id, x.title]))
+    }
+    for (const c of cols) {
+      if (c.type !== 'rollup') continue
+      const relCol = cols.find((x) => x.id === c.rollup?.relation && x.type === 'relation')
+      const t = await target(relCol?.relation?.database)
+      const prop = t?.schema.columns.find((x) => x.id === c.rollup?.property)
+      for (const r of db.rows) {
+        if (!relCol || !t || !prop) { r.values[c.id] = ''; continue }
+        const related = asList(r.values[relCol.id]).map((id) => t.rows.find((x) => x.id === id)).filter((x): x is Row => !!x)
+        const vals = related.map((x) => (prop.type === 'relation' ? asList(x.values[prop.id]) : x.values[prop.id]))
+        r.values[c.id] = aggregate(c.rollup!.aggregate, vals, related.length)
+      }
+    }
+  }
+  const formulas = cols.filter((c) => c.type === 'formula')
+  if (!formulas.length) return
+  const parsed = new Map<string, FormulaNode | Error>(formulas.map((c) => {
+    try { return [c.id, parseFormula(c.formula ?? '')] as const } catch (e) { return [c.id, e as Error] as const }
+  }))
+  const byName = (n: string) => cols.find((c) => c.name === n) ?? cols.find((c) => c.name.toLowerCase() === n.toLowerCase()) ?? cols.find((c) => c.id === n)
+  const plain = (v: FValue): unknown => (v === null ? '' : v instanceof Date ? formatValue(v) : v)
+  for (const r of db.rows) {
+    const done = new Map<string, FValue>()
+    const busy = new Set<string>()
+    const get = (c: Column): FValue => {
+      if (c.type !== 'formula') return formulaValue(c, r.values[c.id], titles[c.id])
+      if (done.has(c.id)) return done.get(c.id)!
+      if (busy.has(c.id)) throw new FormulaError('Công thức tham chiếu vòng')
+      const node = parsed.get(c.id)!
+      if (node instanceof Error) throw node
+      busy.add(c.id)
+      try {
+        const v = evaluateFormula(node, {
+          prop: (n) => {
+            const col = byName(n)
+            if (!col) throw new FormulaError(`Không có thuộc tính “${n}”`)
+            return get(col)
+          }
+        })
+        done.set(c.id, v)
+        return v
+      } finally { busy.delete(c.id) }
+    }
+    for (const c of formulas) {
+      try { r.values[c.id] = plain(get(c)) } catch (e) { r.values[c.id] = `⚠ ${(e as Error).message}` }
+    }
+  }
 }
 
 async function writeAtomic(file: string, text: string): Promise<void> {
@@ -121,16 +236,53 @@ function rowFile(root: string, rel: string, id: string): string {
   return join(safeJoin(root, rel), `${id}.md`)
 }
 
-/** Starting value of a cell: the column's default, or empty. */
+/** Starting value of a cell (undefined: the column is not stored or is filled in by the app). */
 export function initialValue(c: Column): unknown {
   const d = c.default ?? ''
-  if (c.type === 'checkbox') return d === 'true'
-  if (c.type === 'number') return d === '' || Number.isNaN(Number(d)) ? '' : Number(d)
-  if (c.type === 'select') return c.options?.includes(d) ? d : ''
-  return d
+  switch (c.type) {
+    case 'checkbox': return d === 'true'
+    case 'number': return d === '' || Number.isNaN(Number(d)) ? '' : Number(d)
+    case 'select': return c.options?.includes(d) ? d : ''
+    case 'status': return optionsOf(c).includes(d) ? d : optionsOf(c)[0] ?? ''
+    case 'multi_select': return asList(d).filter((o) => optionsOf(c).includes(o))
+    case 'person': return asList(d)
+    case 'files':
+    case 'relation': return []
+    case 'text':
+    case 'date':
+    case 'url':
+    case 'email':
+    case 'phone':
+    case 'place': return d
+    default: return undefined
+  }
 }
 
 const TEMPLATES = '_templates'
+
+/** Highest id number in use for an id column, so a new row gets the next one. */
+async function maxId(root: string, rel: string, c: Column): Promise<number> {
+  const db = await readDatabase(root, rel, 'raw')
+  return db.rows.reduce((m, r) => { const n = Number(r.values[c.id]); return r.values[c.id] !== '' && Number.isFinite(n) && n > m ? n : m }, 0)
+}
+
+/** Values the app keeps up to date on every write of a row. */
+export function touchRow(cols: Column[], data: Record<string, unknown>, now = new Date().toISOString(), who = currentUser()): void {
+  for (const c of cols) {
+    if (c.type === 'last_edited_time') data[c.id] = now
+    if (c.type === 'last_edited_by') data[c.id] = who
+  }
+}
+
+/** Read a row file, apply `patch`, refresh last-edited values and write it back (body kept). */
+async function writeRow(root: string, rel: string, id: string, schema: Schema, patch: Record<string, unknown>, touched = true): Promise<void> {
+  const file = rowFile(root, rel, id)
+  const parsed = matter(await fs.readFile(file, 'utf8'))
+  Object.assign(parsed.data, patch)
+  for (const c of schema.columns) if (isComputed(c)) delete parsed.data[c.id]
+  if (touched) touchRow(schema.columns, parsed.data)
+  await writeAtomic(file, matter.stringify(parsed.content, parsed.data))
+}
 
 /**
  * New row file. `template` is the name of a file in _templates/: its frontmatter and body are the
@@ -138,38 +290,63 @@ const TEMPLATES = '_templates'
  * defaultTemplate is used when set.
  */
 export async function addRow(root: string, rel: string, template?: string, extra: Record<string, unknown> = {}): Promise<Row> {
-  const schema = await readSchema(root, rel) // not the rows: CSV import calls this once per line
-  const id = `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
-  const values: Record<string, unknown> = {}
-  for (const c of schema.columns) values[c.id] = initialValue(c)
+  return (await addRows(root, rel, [extra], template))[0]
+}
+
+/** Several new rows at once (CSV import): the schema, the template and the id counters are read once. */
+export async function addRows(root: string, rel: string, list: Record<string, unknown>[], template?: string): Promise<Row[]> {
+  const schema = await readSchema(root, rel) // the rows only when an id column needs the highest number
+  const next = new Map<string, number>()
+  for (const c of schema.columns) if (c.type === 'id') next.set(c.id, (await maxId(root, rel, c)) + 1)
+  let tplData: Record<string, unknown> = {}
   let body = ''
   const tpl = template ?? schema.defaultTemplate
   if (tpl) {
     const name = tpl.replace(/\.md$/, '')
     if (!name || /[\\/]/.test(name) || name.startsWith('.')) throw new Error('Tên mẫu không hợp lệ')
     const parsed = matter(await fs.readFile(join(safeJoin(root, rel), TEMPLATES, `${name}.md`), 'utf8'))
-    Object.assign(values, parsed.data)
+    tplData = parsed.data
     body = parsed.content
   }
-  Object.assign(values, extra)
-  await writeAtomic(rowFile(root, rel, id), matter.stringify(body, values))
-  return { id, values }
+  const out: Row[] = []
+  for (const extra of list) {
+    const id = `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    const values: Record<string, unknown> = {}
+    for (const c of schema.columns) {
+      const v = initialValue(c)
+      if (v !== undefined) values[c.id] = v
+    }
+    Object.assign(values, structuredClone(tplData), extra)
+    // the app's own values win over a template or the caller (a template saved from a row carries its id)
+    const now = new Date().toISOString()
+    for (const c of schema.columns) {
+      if (isComputed(c)) delete values[c.id]
+      else if (c.type === 'id') { values[c.id] = next.get(c.id)!; next.set(c.id, next.get(c.id)! + 1) }
+      else if (c.type === 'created_time' || c.type === 'last_edited_time') values[c.id] = now
+      else if (c.type === 'created_by' || c.type === 'last_edited_by') values[c.id] = currentUser()
+    }
+    await writeAtomic(rowFile(root, rel, id), matter.stringify(body, values))
+    out.push({ id, values })
+  }
+  return out
 }
 
 /** Change one cell; keeps the row's other properties and its page body. */
 export async function updateCell(root: string, rel: string, id: string, columnId: string, value: unknown, naming: 'title' | 'id' = 'id'): Promise<string> {
-  const db = await readDatabase(root, rel)
+  const db = await readDatabase(root, rel, 'raw')
   const col = db.schema.columns.find((c) => c.id === columnId)
   if (!col) throw new Error(`Không có cột ${columnId}`)
-  let v = value
-  if (col.type === 'number') v = value === '' || value === null ? '' : Number(value)
-  if (col.type === 'number' && v !== '' && Number.isNaN(v)) throw new Error('Giá trị phải là số')
-  if (col.type === 'checkbox') v = Boolean(value)
-  if (col.type === 'select' && value !== '' && !col.options?.includes(String(value))) throw new Error('Lựa chọn không có trong danh sách')
+  if (isReadOnly(col)) throw new Error(`Cột “${col.name}” chỉ đọc`)
+  const v = coerceValue(col, value)
+  if (col.type === 'relation' && (v as string[]).length) {
+    const target = col.relation?.database
+    if (!target || !(await isDatabase(root, target))) throw new Error('Cột liên kết chưa chọn database')
+    const ids = new Set((await readDatabase(root, target, 'raw')).rows.map((r) => r.id))
+    const bad = (v as string[]).find((x) => !ids.has(x))
+    if (bad) throw new Error(`Không có dòng “${bad}” trong database ${target}`)
+  }
   const file = rowFile(root, rel, id)
-  const parsed = matter(await fs.readFile(file, 'utf8'))
-  parsed.data[columnId] = v
-  await writeAtomic(file, matter.stringify(parsed.content, parsed.data))
+  await writeRow(root, rel, id, db.schema, { [columnId]: v })
   // "title" naming: a row still called row-xxxx takes its name from the first text column once that has a value
   const first = db.schema.columns.find((c) => c.type === 'text')
   if (naming === 'title' && first?.id === columnId && /^row-/.test(id) && typeof v === 'string' && v.trim()) {
@@ -178,10 +355,52 @@ export async function updateCell(root: string, rel: string, id: string, columnId
     for (let i = 2; name !== id && (await exists(rowFile(root, rel, name))); i++) name = `${base} ${i}`
     if (name !== id) {
       await fs.rename(file, rowFile(root, rel, name))
+      await renameRelationRefs(root, db.path, id, name)
       return name
     }
   }
   return id
+}
+
+/** A row file was renamed: relation values that point at it (in any database) follow. */
+async function renameRelationRefs(root: string, rel: string, from: string, to: string): Promise<void> {
+  for (const d of await listDatabases(root)) {
+    const schema = await readSchema(root, d.path).catch(() => null)
+    const cols = schema?.columns.filter((c) => c.type === 'relation' && c.relation?.database === rel) ?? []
+    if (!cols.length) continue
+    const dir = safeJoin(root, d.path)
+    for (const f of (await fs.readdir(dir)).filter((x) => x.endsWith('.md'))) {
+      const parsed = matter(await fs.readFile(join(dir, f), 'utf8'))
+      let changed = false
+      for (const c of cols) {
+        const list = asList(parsed.data[c.id])
+        if (!list.includes(from)) continue
+        parsed.data[c.id] = list.map((x) => (x === from ? to : x))
+        changed = true
+      }
+      if (changed) await writeAtomic(join(dir, f), matter.stringify(parsed.content, parsed.data))
+    }
+  }
+}
+
+/** Press a button property: set the property it names on this row to its value. Returns the row id (it can change). */
+export async function pressButton(root: string, rel: string, id: string, columnId: string, naming: 'title' | 'id' = 'id'): Promise<string> {
+  const schema = await readSchema(root, rel)
+  const col = schema.columns.find((c) => c.id === columnId)
+  if (col?.type !== 'button' || !col.button) throw new Error('Nút chưa được cài đặt')
+  const target = schema.columns.find((c) => c.id === col.button!.property)
+  if (!target) throw new Error('Nút trỏ tới cột không còn tồn tại')
+  const raw = col.button.value.trim()
+  let v: unknown = col.button.value
+  if (target.type === 'date' && /^@?(today|hôm nay)$/i.test(raw)) {
+    const d = new Date()
+    v = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+  if (target.type === 'checkbox' && /^@?toggle$/i.test(raw)) {
+    const row = (await readDatabase(root, rel, 'raw')).rows.find((r) => r.id === id)
+    v = !row?.values[target.id]
+  }
+  return updateCell(root, rel, id, target.id, v, naming)
 }
 
 /** Rows are moved to .workspace/trash (restorable) instead of being deleted. */
@@ -190,18 +409,17 @@ export async function deleteRow(root: string, rel: string, id: string): Promise<
   await moveToTrash(root, `${rel}/${id}.md`)
 }
 
-/**
- * Replace the columns of a database. The name stays (it is the folder name).
- * Existing row files are never rewritten: values of a removed column stay in
- * the files, so re-adding a column with the same id brings its data back.
- */
-export async function updateSchema(root: string, rel: string, columns: Column[]): Promise<Schema> {
-  const db = await readDatabase(root, rel)
-  const next: Schema = { ...db.schema, columns }
-  validateSchema(next)
-  for (const c of columns) {
+/** Clean the per-type settings of columns and check that they make sense; returns the columns to save. */
+async function normalizeColumns(root: string, columns: Column[]): Promise<Column[]> {
+  const out = columns.map((c) => structuredClone(c))
+  for (const c of out) {
     if (!c.name.trim()) throw new Error('Tên cột không được để trống')
-    if (c.type === 'select') {
+    if (hasOptions(c)) {
+      if (c.type === 'status' && !(c.options ?? []).some((o) => o.trim())) {
+        c.options = [...STATUS_DEFAULT.options]
+        c.statusGroups = { ...STATUS_DEFAULT.statusGroups, ...(c.statusGroups ?? {}) }
+        c.optionColors = { ...STATUS_DEFAULT.optionColors, ...(c.optionColors ?? {}) }
+      }
       // renaming an option in the editor keeps its colour only when the text is unchanged
       c.options = [...new Set((c.options ?? []).map((o) => o.trim()).filter(Boolean))]
       const colors = cleanOptionColors(c.optionColors, c.options)
@@ -211,15 +429,72 @@ export async function updateSchema(root: string, rel: string, columns: Column[])
       delete c.options
       delete c.optionColors
     }
+    if (c.type === 'status') {
+      const groups = STATUS_GROUPS.map(([g]) => g)
+      c.statusGroups = Object.fromEntries(c.options!.map((o) => [o, groups.includes(c.statusGroups?.[o] as StatusGroup) ? c.statusGroups![o] : 'todo']))
+    } else delete c.statusGroups
+    if (c.type === 'id') {
+      const p = (c.idPrefix ?? '').trim().replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 12)
+      if (p) c.idPrefix = p
+      else delete c.idPrefix
+    } else delete c.idPrefix
+    if (c.type === 'formula') {
+      try { parseFormula(c.formula ?? '') } catch (e) { throw new Error(`Công thức của cột “${c.name}”: ${(e as Error).message}`) }
+    } else delete c.formula
+    if (c.type === 'relation') {
+      const db = c.relation?.database
+      if (!db || !(await isDatabase(root, db))) throw new Error(`Chọn database để liên kết cho cột “${c.name}”`)
+      c.relation = { database: db }
+    } else delete c.relation
+    if (c.type === 'rollup') {
+      const r = c.rollup
+      if (!r || !out.some((x) => x.id === r.relation && x.type === 'relation') || !r.property) throw new Error(`Cột “${c.name}”: chọn cột liên kết và thuộc tính để tổng hợp`)
+      c.rollup = { relation: r.relation, property: r.property, aggregate: AGGREGATES.some(([a]) => a === r.aggregate) ? r.aggregate : 'show_original' }
+    } else delete c.rollup
+    if (c.type === 'button') {
+      const b = c.button
+      const t = out.find((x) => x.id === b?.property)
+      if (!b || !t || isReadOnly(t)) throw new Error(`Nút “${c.name}”: chọn một cột có thể sửa để đặt giá trị`)
+      c.button = { label: b.label?.trim() || c.name, property: b.property, value: b.value ?? '' }
+    } else delete c.button
+    if (isReadOnly(c) || c.type === 'relation' || c.type === 'files') delete c.default
+    else if (isList(c) && c.default !== undefined) {
+      const d = asList(c.default).join(', ')
+      if (d) c.default = d
+      else delete c.default
+    }
   }
+  return out
+}
+
+/** Rows without a number in a (new) id column get the next ones, in file-name order. */
+async function fillIds(root: string, rel: string, schema: Schema): Promise<void> {
+  const db = await readDatabase(root, rel, 'raw')
+  const isNum = (v: unknown) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))
+  for (const c of schema.columns.filter((x) => x.type === 'id')) {
+    let n = db.rows.reduce((m, r) => (isNum(r.values[c.id]) ? Math.max(m, Number(r.values[c.id])) : m), 0)
+    for (const r of db.rows) if (!isNum(r.values[c.id])) await writeRow(root, rel, r.id, schema, { [c.id]: ++n }, false)
+  }
+}
+
+/**
+ * Replace the columns of a database. The name stays (it is the folder name).
+ * Existing row files are not rewritten (except to number the rows of a new id column): values of a
+ * removed column stay in the files, so re-adding a column with the same id brings its data back.
+ */
+export async function updateSchema(root: string, rel: string, columns: Column[]): Promise<Schema> {
+  const db = await readDatabase(root, rel, 'raw')
+  const next: Schema = { ...db.schema, columns }
+  validateSchema(next)
+  next.columns = await normalizeColumns(root, columns)
   await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify(next, null, 2) + '\n')
+  if (next.columns.some((c) => c.type === 'id' && !db.schema.columns.some((o) => o.id === c.id && o.type === 'id'))) await fillIds(root, rel, next)
   return next
 }
 
 /** Name, description, default view, display and default row template (not the columns). */
 export async function updateSettings(root: string, rel: string, patch: Partial<Pick<Schema, 'description' | 'defaultView' | 'display' | 'defaultTemplate'>>): Promise<Schema> {
-  const db = await readDatabase(root, rel)
-  const next: Schema = { ...db.schema }
+  const next: Schema = { ...(await readSchema(root, rel)) }
   if (patch.description !== undefined) next.description = patch.description.trim() || undefined
   if (patch.defaultView !== undefined) {
     if (!['table', 'kanban', 'calendar'].includes(patch.defaultView)) throw new Error('View mặc định không hợp lệ')
@@ -239,12 +514,11 @@ export async function updateSettings(root: string, rel: string, patch: Partial<P
  * rewrites all rows: with OneDrive open on two machines it can create conflict copies).
  */
 export async function renameColumnKey(root: string, rel: string, oldId: string, newId: string): Promise<{ rows: number }> {
-  const db = await readDatabase(root, rel)
+  const db = await readDatabase(root, rel, 'raw')
   if (!db.schema.columns.some((c) => c.id === oldId)) throw new Error(`Không có cột ${oldId}`)
   if (!/^[A-Za-z0-9_]+$/.test(newId)) throw new Error(`Khoá không hợp lệ: ${newId}`)
   if (newId !== oldId && db.schema.columns.some((c) => c.id === newId)) throw new Error(`Đã có cột dùng khoá ${newId}`)
   if (newId === oldId) return { rows: 0 }
-  // a removed column leaves its values in the rows: renaming onto that key would drop one of the two
   // saved row templates carry the same keys as the rows
   const tplDir = join(safeJoin(root, rel), TEMPLATES)
   const tplFiles = (await fs.readdir(tplDir).catch(() => [] as string[])).filter((f) => f.endsWith('.md'))
@@ -260,8 +534,26 @@ export async function renameColumnKey(root: string, rel: string, oldId: string, 
     await writeAtomic(p.file, matter.stringify(p.content, data))
   }
   const n = affected.filter((p) => !p.file.startsWith(tplDir)).length
-  const columns = db.schema.columns.map((c) => (c.id === oldId ? { ...c, id: newId } : c))
+  // rollups and buttons of this database name columns by id
+  const columns = db.schema.columns.map((c) => {
+    const x: Column = c.id === oldId ? { ...c, id: newId } : { ...c }
+    if (x.rollup?.relation === oldId) x.rollup = { ...x.rollup, relation: newId }
+    if (x.button?.property === oldId) x.button = { ...x.button, property: newId }
+    return x
+  })
   await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify({ ...db.schema, columns }, null, 2) + '\n')
+  // rollups in other databases that read this column through a relation
+  for (const d of await listDatabases(root)) {
+    if (d.path === db.path) continue
+    const s = await readSchema(root, d.path).catch(() => null)
+    if (!s) continue
+    const relCols = new Set(s.columns.filter((c) => c.type === 'relation' && c.relation?.database === db.path).map((c) => c.id))
+    let changed = false
+    for (const c of s.columns) {
+      if (c.rollup && relCols.has(c.rollup.relation) && c.rollup.property === oldId) { c.rollup = { ...c.rollup, property: newId }; changed = true }
+    }
+    if (changed) await writeAtomic(join(safeJoin(root, d.path), SCHEMA), JSON.stringify(s, null, 2) + '\n')
+  }
   return { rows: n }
 }
 
