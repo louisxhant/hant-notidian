@@ -28,7 +28,7 @@ const titleOf = (rel: string, data: Record<string, unknown>) => (typeof data['ti
 
 /** The export adds the title itself, so drop a leading `# Title` line that only repeats it. */
 export function dropRepeatedTitle(body: string, title: string): string {
-  const m = /^\s*#\s+(.+?)\s*(?:\r?\n|$)/.exec(body)
+  const m = /^(?:[ \t]*\r?\n)*[ ]{0,3}#[ \t]+(.+?)[ \t]*(?:\r?\n|$)/.exec(body) // a real ATX heading: up to 3 spaces of indent, same line
   return m && m[1].trim() === title.trim() ? body.slice(m[0].length).replace(/^\s*\n/, '') : body
 }
 

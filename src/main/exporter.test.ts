@@ -23,6 +23,9 @@ describe('dropRepeatedTitle', () => {
     expect(dropRepeatedTitle('# Khác\n\nNội dung\n', 'Trang thử')).toBe('# Khác\n\nNội dung\n')
     expect(dropRepeatedTitle('Mở đầu\n# Trang thử\n', 'Trang thử')).toBe('Mở đầu\n# Trang thử\n')
     expect(dropRepeatedTitle('# Trang thử\r\n\r\nA', 'Trang thử')).toBe('A')
+    expect(dropRepeatedTitle('    # Example\n    print(1)\n', 'Example')).toBe('    # Example\n    print(1)\n') // indented code, not a heading
+    expect(dropRepeatedTitle('#\nExample\n', 'Example')).toBe('#\nExample\n')
+    expect(dropRepeatedTitle('\n\n# Trang thử\nA', 'Trang thử')).toBe('A')
   })
   it('html shows the page title once', async () => {
     const r = mkdtempSync(join(tmpdir(), 'exp-title-'))
