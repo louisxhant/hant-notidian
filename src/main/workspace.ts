@@ -2,6 +2,7 @@ import { promises as fs } from 'fs'
 import { join, relative, resolve, isAbsolute } from 'path'
 import { userInfo } from 'os'
 import matter from 'gray-matter'
+import { keepCreatedTime } from './rowtimes'
 
 const osUser = () => { try { return userInfo().username } catch { return '' } }
 
@@ -72,6 +73,10 @@ export async function writePage(root: string, rel: string, data: Record<string, 
     if (onDisk) data = onDisk
     // editing the row's page is an edit of the row: "last edited" properties follow
     const cols = await fs.readFile(schemaFile, 'utf8').then((t) => (JSON.parse(t) as { columns?: { id: string; type: string }[] }).columns ?? [], () => [])
+    if (onDisk) {
+      data = { ...data }
+      await keepCreatedTime(target, cols, data)
+    }
     for (const c of cols) {
       if (c.type === 'last_edited_time') data = { ...data, [c.id]: new Date().toISOString() }
       if (c.type === 'last_edited_by') data = { ...data, [c.id]: osUser() }

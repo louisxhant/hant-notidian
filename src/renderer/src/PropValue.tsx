@@ -6,16 +6,6 @@ import { tr } from './i18n'
 const optClass = (c: Column, o: string) => `opt opt-${c.optionColors?.[o] ?? 'gray'}`
 const isWeb = (f: string) => /^https?:\/\//i.test(f)
 
-/** Row id -> title of the rows a relation column can point at. */
-export function relationTitles(db: Pick<Database, 'relations'>, c: Column): Record<string, string> {
-  return Object.fromEntries((db.relations?.[c.relation?.database ?? ''] ?? []).map((x) => [x.id, x.title]))
-}
-
-/** Row id -> title over every linked database (for search). */
-export function allTitles(db: Pick<Database, 'relations'>): Record<string, string> {
-  return Object.fromEntries(Object.values(db.relations ?? {}).flat().map((x) => [x.id, x.title]))
-}
-
 /** Chosen items as tags (each removable) and a menu to add one of the others. */
 function MultiPick({ label, items, value, onChange, cls }: {
   label: string

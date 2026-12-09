@@ -4,7 +4,7 @@ import matter from 'gray-matter'
 import { safeJoin } from './workspace'
 import { readDatabase, createDatabase, addRows, isDatabase, initialValue, type Column, type ColumnType, type Database, type Schema } from './databases'
 import { newColumnId } from './dbquery'
-import { AUTO_TYPES, asList, coerceLoose, isComputed, isEmail, isPhone, isReadOnly, isUrl, normalizeFile, optionsOf, valueText } from './proptypes'
+import { AUTO_TYPES, asList, coerceLoose, isComputed, isEmail, isPhone, isReadOnly, isUrl, isList, normalizeFile, optionsOf, splitCsvList, titleMaps, valueText } from './proptypes'
 
 /* ---------------------------------------------------------------- templates for a new database */
 
@@ -80,16 +80,17 @@ const csvCell = (v: unknown): string => {
 
 /**
  * UTF-8 with BOM so Excel shows Vietnamese correctly; one line per row, header = column names.
- * Lists are written "a, b"; relations as the titles of the linked rows; buttons are left out.
+ * Lists are written "a, b" (a comma inside an item as "\,"); relations as the titles of the linked rows;
+ * numbers in full; buttons are left out.
  */
 export function toCsv(db: Pick<Database, 'schema' | 'rows' | 'relations'>): string {
   const cols = db.schema.columns.filter((c) => c.type !== 'button')
-  const titles = (c: Column) => (c.relation ? Object.fromEntries((db.relations?.[c.relation.database] ?? []).map((x) => [x.id, x.title])) : undefined)
+  const titles = titleMaps(db.relations)
   const lines = [cols.map((c) => csvCell(c.name)).join(',')]
   for (const r of db.rows) {
     lines.push(cols.map((c) => {
       const v = r.values[c.id]
-      return csvCell(c.type === 'text' || v === undefined || v === null ? v : valueText(c, v, { csv: true, titles: titles(c) }))
+      return csvCell(c.type === 'text' || v === undefined || v === null ? v : valueText(c, v, { csv: true, titles }))
     }).join(','))
   }
   return '﻿' + lines.join('\r\n') + '\r\n'
@@ -168,8 +169,8 @@ export async function importCsvRows(root: string, rel: string, text: string): Pr
       const t = raw.trim()
       if (c.type === 'checkbox') values[c.id] = /^true$/i.test(t)
       else if (c.type === 'text') values[c.id] = raw
-      else if (c.type === 'relation') values[c.id] = asList(t).map((x) => linked.get(c.id)?.get(fold(x))).filter(Boolean)
-      else values[c.id] = coerceLoose(c, t)
+      else if (c.type === 'relation') values[c.id] = splitCsvList(t).map((x) => linked.get(c.id)?.get(fold(x))).filter(Boolean)
+      else values[c.id] = coerceLoose(c, isList(c) ? splitCsvList(t) : t)
     })
     list.push(values)
   }

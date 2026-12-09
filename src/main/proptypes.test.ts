@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { coerceValue, coerceLoose, asList, valueText, linkHref, aggregate, statusGroupOf, optionsOf, normalizeFile } from './proptypes'
+import { coerceValue, coerceLoose, asList, valueText, linkHref, aggregate, statusGroupOf, optionsOf, normalizeFile, splitCsvList, joinCsvList } from './proptypes'
 import type { Column } from './databases'
 
 const col = (type: Column['type'], extra: Partial<Column> = {}): Column => ({ id: 'x', name: 'X', type, ...extra })
@@ -58,12 +58,24 @@ describe('display', () => {
     expect(valueText(col('id', { idPrefix: 'TASK' }), 7)).toBe('TASK-7')
     expect(valueText(col('id'), 7)).toBe('7')
     expect(valueText(col('multi_select'), ['a', 'b'])).toBe('a, b')
-    expect(valueText(col('relation'), ['r1', 'r2'], { titles: { r1: 'Một' } })).toBe('Một, r2')
+    expect(valueText(col('relation', { relation: { database: 'D' } }), ['r1', 'r2'], { titles: { D: { r1: 'Một' } } })).toBe('Một, r2')
+    // the same row id in another linked database does not lend its title
+    expect(valueText(col('relation', { relation: { database: 'E' } }), ['r1'], { titles: { D: { r1: 'Một' }, E: { r1: 'Khác' } } })).toBe('Khác')
+    expect(valueText(col('number'), 123456789012345, { csv: true })).toBe('123456789012345')
+    expect(valueText(col('number'), 0.1 + 0.2, { csv: true })).toBe(String(0.1 + 0.2))
     expect(valueText(col('checkbox'), true)).toBe('✓')
     expect(valueText(col('checkbox'), false, { csv: true })).toBe('false')
     expect(valueText(col('formula'), 0.1 + 0.2)).toBe('0.3')
     const d = new Date(2026, 11, 9, 8, 5)
     expect(valueText(col('created_time'), d.toISOString())).toBe('2026-12-09 08:05')
+  })
+  it('encodes lists in a CSV cell so commas inside an item survive', () => {
+    const c = col('relation', { relation: { database: 'D' } })
+    const text = valueText(c, ['a', 'b'], { csv: true, titles: { D: { a: 'Hello, world', b: 'C:\\x' } } })
+    expect(text).toBe('Hello\\, world, C:\\\\x')
+    expect(splitCsvList(text)).toEqual(['Hello, world', 'C:\\x'])
+    expect(splitCsvList('Alpha, Beta')).toEqual(['Alpha', 'Beta'])
+    expect(splitCsvList(joinCsvList(['a\\', 'b']))).toEqual(['a\\', 'b'])
   })
   it('links url, email, phone and place', () => {
     expect(linkHref(col('url'), 'example.com')).toBe('https://example.com')

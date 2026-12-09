@@ -5,6 +5,7 @@ import matter from 'gray-matter'
 import { safeJoin } from './workspace'
 import { moveToTrash } from './trash'
 import { cleanOptionColors } from './optionColors'
+import { keepCreatedTime } from './rowtimes'
 import { parseFormula, evaluateFormula, formatValue, FormulaError, type FValue, type FormulaNode } from './formula'
 import {
   COLUMN_TYPES, STATUS_DEFAULT, STATUS_GROUPS, AGGREGATES, asList, coerceValue, formulaValue, aggregate, hasOptions, isComputed, isReadOnly, isList, optionsOf,
@@ -279,6 +280,7 @@ async function writeRow(root: string, rel: string, id: string, schema: Schema, p
   const parsed = matter(await fs.readFile(file, 'utf8'))
   Object.assign(parsed.data, patch)
   for (const c of schema.columns) if (isComputed(c)) delete parsed.data[c.id]
+  await keepCreatedTime(file, schema.columns, parsed.data)
   if (touched) touchRow(schema.columns, parsed.data)
   await writeAtomic(file, matter.stringify(parsed.content, parsed.data))
 }
@@ -292,8 +294,26 @@ export async function addRow(root: string, rel: string, template?: string, extra
   return (await addRows(root, rel, [extra], template))[0]
 }
 
+/**
+ * One operation at a time per database folder for what hands out id numbers (adding rows, numbering
+ * rows of a new id column): two overlapping "+ Dòng mới" would otherwise read the same highest id.
+ */
+const idLocks = new Map<string, Promise<unknown>>()
+function withIdLock<T>(root: string, rel: string, fn: () => Promise<T>): Promise<T> {
+  const key = safeJoin(root, rel).toLowerCase()
+  const run = (idLocks.get(key) ?? Promise.resolve()).then(fn, fn)
+  const tail = run.catch(() => undefined)
+  idLocks.set(key, tail)
+  void tail.then(() => { if (idLocks.get(key) === tail) idLocks.delete(key) })
+  return run
+}
+
 /** Several new rows at once (CSV import): the schema, the template and the id counters are read once. */
-export async function addRows(root: string, rel: string, list: Record<string, unknown>[], template?: string): Promise<Row[]> {
+export function addRows(root: string, rel: string, list: Record<string, unknown>[], template?: string): Promise<Row[]> {
+  return withIdLock(root, rel, () => addRowsNow(root, rel, list, template))
+}
+
+async function addRowsNow(root: string, rel: string, list: Record<string, unknown>[], template?: string): Promise<Row[]> {
   const schema = await readSchema(root, rel) // the rows only when an id column needs the highest number
   const next = new Map<string, number>()
   for (const c of schema.columns) if (c.type === 'id') next.set(c.id, (await maxId(root, rel, c)) + 1)
@@ -377,7 +397,9 @@ async function renameRelationRefs(root: string, rel: string, from: string, to: s
         parsed.data[c.id] = list.map((x) => (x === from ? to : x))
         changed = true
       }
-      if (changed) await writeAtomic(join(dir, f), matter.stringify(parsed.content, parsed.data))
+      if (!changed) continue
+      await keepCreatedTime(join(dir, f), schema!.columns, parsed.data)
+      await writeAtomic(join(dir, f), matter.stringify(parsed.content, parsed.data))
     }
   }
 }
@@ -487,7 +509,7 @@ export async function updateSchema(root: string, rel: string, columns: Column[])
   validateSchema(next)
   next.columns = await normalizeColumns(root, columns)
   await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify(next, null, 2) + '\n')
-  if (next.columns.some((c) => c.type === 'id' && !db.schema.columns.some((o) => o.id === c.id && o.type === 'id'))) await fillIds(root, rel, next)
+  if (next.columns.some((c) => c.type === 'id' && !db.schema.columns.some((o) => o.id === c.id && o.type === 'id'))) await withIdLock(root, rel, () => fillIds(root, rel, next))
   return next
 }
 
@@ -527,19 +549,23 @@ export async function renameColumnKey(root: string, rel: string, oldId: string, 
   // a removed column leaves its values behind: renaming onto that key would drop one of the two
   const clash = affected.filter((p) => newId in p.data).length
   if (clash) throw new Error(`Không đổi được: ${clash} tệp dòng/mẫu vẫn còn dữ liệu ở khoá ${newId} (của cột đã xoá)`)
-  for (const p of affected) {
-    const data: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(p.data)) data[k === oldId ? newId : k] = v // keeps key order
-    await writeAtomic(p.file, matter.stringify(p.content, data))
-  }
-  const n = affected.filter((p) => !p.file.startsWith(tplDir)).length
-  // rollups and buttons of this database name columns by id
+  // rollups and buttons of this database name columns by id; a rollup over a relation to this same
+  // database also names one of its properties
+  const selfRel = new Set(db.schema.columns.filter((c) => c.type === 'relation' && c.relation?.database === db.path).map((c) => c.id))
   const columns = db.schema.columns.map((c) => {
     const x: Column = c.id === oldId ? { ...c, id: newId } : { ...c }
+    if (x.rollup && selfRel.has(x.rollup.relation) && x.rollup.property === oldId) x.rollup = { ...x.rollup, property: newId }
     if (x.rollup?.relation === oldId) x.rollup = { ...x.rollup, relation: newId }
     if (x.button?.property === oldId) x.button = { ...x.button, property: newId }
     return x
   })
+  for (const p of affected) {
+    const data: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(p.data)) data[k === oldId ? newId : k] = v // keeps key order
+    if (!p.file.startsWith(tplDir)) await keepCreatedTime(p.file, columns, data)
+    await writeAtomic(p.file, matter.stringify(p.content, data))
+  }
+  const n = affected.filter((p) => !p.file.startsWith(tplDir)).length
   await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify({ ...db.schema, columns }, null, 2) + '\n')
   // rollups in other databases that read this column through a relation
   for (const d of await listDatabases(root)) {
