@@ -80,9 +80,10 @@ export function DatabaseView({ path, onDeleted, onOpenRow }: { path: string; onD
     )
   }
 
-  const body = (list: typeof rows) => list.map((r) => (
-    <tr key={r.id}>
-      {visible.map((c) => <td key={c.id}>{cell(c, r)}</td>)}
+  // grouped by a multi-select a row shows once per option, so the group is part of its key
+  const body = (list: typeof rows, group = '') => list.map((r) => (
+    <tr key={`${group}/${r.id}`}>
+      {visible.map((c) => <td key={c.id} className={`t-${c.type}`}>{cell(c, r)}</td>)}
       <td className="rowbtns">{onOpenRow && <button onClick={() => void openRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>↗ {tr('Mở')}</button>}<button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button></td>
     </tr>
   ))
@@ -118,7 +119,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow }: { path: string; onD
         {groupCol
           ? groupRows(rows, groupCol).flatMap((g) => [
               <tr key={`g-${g.key}`} className="grouprow"><th colSpan={visible.length + 1} scope="colgroup">{g.key === '' ? tr(g.label) : g.label} <span className="status">{g.rows.length}</span></th></tr>,
-              ...body(g.rows)
+              ...body(g.rows, `g-${g.key}`)
             ])
           : body(rows)}
       </tbody>
