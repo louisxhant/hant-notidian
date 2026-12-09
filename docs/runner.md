@@ -21,4 +21,4 @@ và đăng ký runner như sau (cần quyền admin repo):
 
 ## Job tạo bản cài đặt (`installer`)
 
-Bản cài đặt NSIS chỉ build được trên Windows, nên job `installer` dùng `windows-latest`. Khi repo private, job này cần **một runner Windows** đăng ký như các bước trên, với nhãn `bitbucket-to-github` cộng thêm nhãn `windows` (`config.cmd ... --labels bitbucket-to-github,windows`), rồi đổi `runs-on` của job thành `[self-hosted, bitbucket-to-github, windows]`. Máy runner cần Node 24, git, và (nếu ký số) chứng chỉ như trong [signing.md](signing.md).
+Bản cài đặt NSIS chỉ build được trên Windows, nên job `installer` dùng `windows-latest`. Job chỉ chạy khi bấm **Actions → CI → Run workflow** (không chạy khi merge vào `main`); bộ cài nằm ở mục Artifacts của lần chạy đó, giữ 3 ngày. Khi repo private, job này cần **một runner Windows** đăng ký như các bước trên, với nhãn `bitbucket-to-github` cộng thêm nhãn `windows` (`config.cmd ... --labels bitbucket-to-github,windows`), rồi đổi `runs-on` của job thành `[self-hosted, bitbucket-to-github, windows]`. Máy runner cần Node 24, git, và (nếu ký số) chứng chỉ như trong [signing.md](signing.md).

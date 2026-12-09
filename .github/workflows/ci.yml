@@ -6,9 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Huỷ run cũ của cùng PR/nhánh khi có push mới; run trên main thì không huỷ.
+# Huỷ run cũ của cùng PR/nhánh khi có push mới; run trên main thì không huỷ. Run workflow có group riêng,
+# để một lần merge không huỷ lần bấm tay đang chờ (lần đó mới build bộ cài).
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'auto' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -41,8 +42,9 @@ jobs:
     # The NSIS installer can only be built on Windows (electron-builder needs wine elsewhere).
     # If the repo becomes private, switch to: runs-on: [self-hosted, bitbucket-to-github, windows]
     # (a Windows runner with that extra label; see docs/runner.md).
-    # Chỉ chạy sau khi merge vào main hoặc khi bấm Run workflow (phút Windows tính x2).
-    if: github.event_name != 'pull_request'
+    # Chỉ chạy khi bấm Run workflow (Actions → CI → Run workflow) hoặc gọi workflow_dispatch qua API;
+    # merge vào main không build bộ cài (đại ca chốt 09/12/2026, #75).
+    if: github.event_name == 'workflow_dispatch'
     needs: check
     runs-on: windows-latest
     steps:
@@ -77,6 +79,10 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: check
     runs-on: ubuntu-latest
+    # A push and a Run workflow on the same commit take turns on its release (the workflow groups differ).
+    concurrency:
+      group: web-release-${{ github.sha }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -102,8 +108,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=web-${{ steps.pack.outputs.sha }}
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "Notidian web ${{ steps.pack.outputs.sha }}" --notes "Bản web cho HKB (/notes). Commit $GITHUB_SHA." --latest=false
-          gh release upload "$tag" "${{ steps.pack.outputs.name }}" "${{ steps.pack.outputs.name }}.sha256" --clobber
+          name=${{ steps.pack.outputs.name }}
+          # A release that already has both files is left alone: the HKB VPS installs the newest release, and
+          # replacing its files (a re-run, Run workflow) would show it a missing file or a different sha256.
+          # A draft left by a run that died between create and publish is never published: start it again.
+          if [[ $(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null) == true ]]; then
+            echo "Release $tag is a leftover draft; deleting it."
+            gh release delete "$tag" --yes
+          fi
+          if have=$(gh release view "$tag" --json assets --jq '.assets[].name' 2>view.err); then
+            if grep -qxF "$name" <<<"$have" && grep -qxF "$name.sha256" <<<"$have"; then
+              echo "Release $tag already has its files; not replaced."
+              exit 0
+            fi
+            gh release upload "$tag" "$name" "$name.sha256" --clobber
+          elif grep -qi 'release not found' view.err; then
+            # with files given, gh creates a draft, uploads them, then publishes: never an empty release
+            gh release create "$tag" "$name" "$name.sha256" --target "$GITHUB_SHA" --title "Notidian web ${{ steps.pack.outputs.sha }}" --notes "Bản web cho HKB (/notes). Commit $GITHUB_SHA." --latest=false
+          else
+            cat view.err >&2
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: notidian-web
