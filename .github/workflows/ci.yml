@@ -41,8 +41,9 @@ jobs:
     # The NSIS installer can only be built on Windows (electron-builder needs wine elsewhere).
     # If the repo becomes private, switch to: runs-on: [self-hosted, bitbucket-to-github, windows]
     # (a Windows runner with that extra label; see docs/runner.md).
-    # Chỉ chạy sau khi merge vào main hoặc khi bấm Run workflow (phút Windows tính x2).
-    if: github.event_name != 'pull_request'
+    # Chỉ chạy khi bấm Run workflow (Actions → CI → Run workflow) hoặc gọi workflow_dispatch qua API;
+    # merge vào main không build bộ cài (đại ca chốt 09/12/2026, #75).
+    if: github.event_name == 'workflow_dispatch'
     needs: check
     runs-on: windows-latest
     steps:
@@ -102,8 +103,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=web-${{ steps.pack.outputs.sha }}
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "Notidian web ${{ steps.pack.outputs.sha }}" --notes "Bản web cho HKB (/notes). Commit $GITHUB_SHA." --latest=false
-          gh release upload "$tag" "${{ steps.pack.outputs.name }}" "${{ steps.pack.outputs.name }}.sha256" --clobber
+          name=${{ steps.pack.outputs.name }}
+          # A release that already has both files is left alone: the HKB VPS installs the newest release, and
+          # replacing its files (a re-run, Run workflow) would show it a missing file or a different sha256.
+          if have=$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null); then
+            if grep -qxF "$name" <<<"$have" && grep -qxF "$name.sha256" <<<"$have"; then
+              echo "Release $tag already has its files; not replaced."
+              exit 0
+            fi
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Notidian web ${{ steps.pack.outputs.sha }}" --notes "Bản web cho HKB (/notes). Commit $GITHUB_SHA." --latest=false
+          fi
+          gh release upload "$tag" "$name" "$name.sha256" --clobber
       - uses: actions/upload-artifact@v4
         with:
           name: notidian-web
