@@ -294,6 +294,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
     // cell: clearing or changing that cell must not create a second task or point the row at another one
     const byFile = new Map(Object.entries(state.tasks).map(([id, st]) => [st.file, id]))
     const names = await fs.readdir(abs(TASKS)).catch(() => [] as string[])
+    const scanned = new Set(names)
     const found: { id: string | null; row: { file: string; text: string; data: Record<string, unknown>; body: string } }[] = []
     for (const name of names) {
       if (!name.endsWith('.md') || name.startsWith('.') || name.startsWith('_')) continue
@@ -318,7 +319,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       if (before !== undefined && now === null) {
         // renamed while HKB answered (a title given to a `row-…` row renames its file): never bring the old name
         // back, which would leave a second row and a second task; write into the renamed file, or wait
-        const moved = await findMoved(before)
+        const moved = await findMoved()
         if (!moved) {
           // a task just created keeps its record, so the next round does not create it again
           state.tasks[String(t.id)] ??= { version: t.version, hash: '', file, values: rowValues(t), body: t.body }
@@ -345,7 +346,8 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       const delta: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(local)) if (k !== 'hkb_id' && !same(v, old.data[k])) delta[k] = v
       let bodyEdited = parsed!.content !== old.content
-      if (bodyEdited && t.body !== old.content) {
+      // HKB's body counts as changed only if it differs from the round's base beyond the newline gray-matter adds
+      if (bodyEdited && t.body.trim() !== old.content.trim()) {
         // the body changed on both sides: HKB's body stays, the Notidian body is kept as a conflict copy
         await keepTaskCopy(t.id, parsed!.content)
         bodyEdited = false
@@ -362,17 +364,16 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       changed(rel)
       n.conflicts++
     }
-    /** The file a row moved to during this round: a row file no task holds, without `hkb_id`, with the same body. */
-    const findMoved = async (before: string): Promise<string | null> => {
+    /** The file a row moved to during this round: the one row file that appeared after the scan, without `hkb_id`.
+     *  Files that were there at the scan (a blank row waiting for a title, another new row) are never taken. */
+    const findMoved = async (): Promise<string | null> => {
       const held = new Set(Object.values(state.tasks).map((st) => st.file))
-      const body = matter(before).content
       const found: string[] = []
       for (const name of await fs.readdir(abs(TASKS)).catch(() => [] as string[])) {
         const file = `${TASKS}/${name}`
-        if (!name.endsWith('.md') || name.startsWith('.') || name.startsWith('_') || held.has(file)) continue
-        const m = matter((await readText(abs(file))) ?? '')
-        const cell = m.data['hkb_id']
-        if ((cell === undefined || cell === null || cell === '') && m.content === body) found.push(file)
+        if (!name.endsWith('.md') || name.startsWith('.') || name.startsWith('_') || scanned.has(name) || held.has(file)) continue
+        const cell = matter((await readText(abs(file))) ?? '').data['hkb_id']
+        if (cell === undefined || cell === null || cell === '') found.push(file)
       }
       return found.length === 1 ? found[0] : null
     }
