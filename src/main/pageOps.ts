@@ -176,11 +176,12 @@ export async function rewriteLinks(root: string, from: string, to: string, write
         return `[[${!target.includes('/') && findPage(short, pagesNow, p) === full ? short : np}${alias}]]`
       })
       // images too: they move with a renamed folder
-      .replace(/(!?\[[^\]\n]*\]\()([^)\s]+)\)/g, (all, head: string, href: string) => {
+      // an optional link title ("…", '…' or (…)) is kept as written
+      .replace(/(!?\[[^\]\n]*\]\()([^)\s]+)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)\)/g, (all, head: string, href: string, title: string) => {
         const target = resolveFromPage(old, href)
         if (target === null || !moved(target)) return all
         const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
-        return `${head}${relFromPage(p, remap(target))}${hash})`
+        return `${head}${relFromPage(p, remap(target))}${hash}${title})`
       }))
     if (next !== text) { await write(p, next); changed.push(p) }
   }

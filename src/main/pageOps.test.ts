@@ -103,10 +103,23 @@ describe('rename safety', () => {
     const h = join(root, '.workspace', 'history')
     mkdirSync(join(h, 'A__P'), { recursive: true })
     mkdirSync(join(h, 'Solo'), { recursive: true })
+    mkdirSync(join(h, 'A__Standalone'), { recursive: true }) // a root page "A__Standalone.md", not inside A
+    writeFileSync(join(root, 'A__Standalone.md'), 'x')
+    mkdirSync(join(root, 'B'))
+    writeFileSync(join(root, 'B', 'P.md'), 'moved')
+    writeFileSync(join(root, 'Duo.md'), 'moved')
     await moveHistory(root, 'A', 'B')
     await moveHistory(root, 'Solo.md', 'Duo.md')
     expect(existsSync(join(h, 'B__P'))).toBe(true)
     expect(existsSync(join(h, 'Duo'))).toBe(true)
+    expect(existsSync(join(h, 'A__Standalone'))).toBe(true)
+  })
+
+  it('keeps a markdown link title when rewriting', async () => {
+    writeFileSync(join(root, 'New.md'), 'x')
+    writeFileSync(join(root, 'Home.md'), `[t](Old.md "A title") [u](Old.md 'x')\n`)
+    await rewriteLinks(root, 'Old.md', 'New.md')
+    expect(readFileSync(join(root, 'Home.md'), 'utf8')).toBe(`[t](New.md "A title") [u](New.md 'x')\n`)
   })
 
   it('refuses a rename onto another existing page', async () => {

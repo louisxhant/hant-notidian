@@ -100,6 +100,8 @@ export function App() {
   const pageRef = useRef<Page | null>(null)
   pageRef.current = page
   const timer = useRef<number | undefined>(undefined)
+  const moving = useRef<string | null>(null) // path being renamed right now
+  const renamed = useRef<{ from: string; to: string } | null>(null) // the last rename, for edits still queued under the old path
   const pending = useRef<{ path: string; data: Record<string, unknown>; md: string } | null>(null)
 
   const refresh = useCallback(async () => {
@@ -113,7 +115,13 @@ export function App() {
   const flush = useCallback(async () => {
     window.clearTimeout(timer.current)
     const p = pending.current
+    // while its page (or a folder above it) is being renamed, hold the edit: it is saved under the new path afterwards
+    const m = moving.current
+    if (p && m && (p.path === m || p.path.startsWith(`${m}/`))) return
     pending.current = null
+    // an edit queued under a path that was just renamed belongs to the page's new path
+    const r = renamed.current
+    if (p && r && (p.path === r.from || p.path.startsWith(`${r.from}/`))) p.path = r.to + p.path.slice(r.from.length)
     if (p) await window.api.writePage(p.path, p.data, p.md)
   }, [])
 
@@ -256,11 +264,20 @@ export function App() {
     if (!name || name === t.name) return
     await flush()
     const shown = page ? (await window.api.readPage(page.path)).body : null
-    const to = t.kind === 'db' ? await window.api.renameDatabase(t.path, name) : await window.api.renameEntry(t.path, name)
+    moving.current = t.path
+    let to: string
+    try {
+      to = t.kind === 'db' ? await window.api.renameDatabase(t.path, name) : await window.api.renameEntry(t.path, name)
+      renamed.current = { from: t.path, to } // edits typed during or just after the rename follow the page
+    } finally {
+      moving.current = null
+    }
     await refresh()
     if (openDb && (openDb === t.path || openDb.startsWith(`${t.path}/`))) await openDatabase(to + openDb.slice(t.path.length))
     else if (page && (page.path === t.path || page.path.startsWith(`${t.path}/`))) await open(to + page.path.slice(t.path.length), rowDb && rowDb.startsWith(t.path) ? to + rowDb.slice(t.path.length) : rowDb)
     else if (page && shown !== null && (await window.api.readPage(page.path)).body !== shown) { setPage(null); await open(page.path, rowDb) } // its links were rewritten
+    await flush()
+    renamed.current = null // the editor now uses the new path; a new page at the old name must keep its own
   })
   const setIcon = (t: Target, icon: string) => act(async () => {
     await flush()
