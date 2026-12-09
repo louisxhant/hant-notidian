@@ -138,7 +138,12 @@ export function dateGroupCounts(rows: Row[], col: Column, today = localToday()):
 export function searchRows(rows: Row[], columns: Column[], q: string, titles?: RelationTitles): Row[] {
   const f = fold(q.trim())
   if (!f) return rows
-  return rows.filter((r) => columns.some((c) => fold(valueText(c, r.values[c.id], { titles })).includes(f)))
+  return rows.filter(
+    (r) =>
+      // a cloud-only row has no values yet: it shows (and is found by) its file name
+      (r.cloudOnly && fold(r.id).includes(f)) ||
+      columns.some((c) => fold(valueText(c, r.values[c.id], { titles })).includes(f))
+  )
 }
 
 /**
