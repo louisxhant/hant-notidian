@@ -8,6 +8,7 @@ export const CHANNELS = {
   writeText: 'files:writeText',
   createFile: 'files:create',
   moveEntry: 'files:move',
+  copyEntry: 'files:copy',
   readPage: 'pages:read',
   writePage: 'pages:write',
   readRaw: 'pages:readRaw',

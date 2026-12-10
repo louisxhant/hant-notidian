@@ -445,6 +445,12 @@ export function App() {
     }
   }
   /** Drag and drop in the "Thư mục" section. */
+  const copyTo = (from: string, toDir: string) => act(async () => {
+    const to = await window.api.copyEntry(from, toDir)
+    await refresh()
+    if (toDir) reveal(toDir)
+    setStatus(tr('Đã sao chép thành “{path}”', { path: to }))
+  })
   const moveTo = (from: string, toDir: string) => act(() => relocate(from, () => window.api.moveEntry(from, toDir), () => { if (toDir) reveal(toDir) }))
   const copyPath = (rel: string, full: boolean) => act(async () => {
     const text = full && !web ? `${root}${root?.includes('\\') ? '\\' : '/'}${rel.split('/').join(root?.includes('\\') ? '\\' : '/')}` : rel
@@ -801,7 +807,7 @@ export function App() {
             <span className="nodeicon" aria-hidden="true">{d.icon ?? '▦'}</span>{d.name}
           </button>
         ))}
-        <FileTree nodes={tree} active={page?.path ?? textPath} openDirs={openDirs} onToggle={toggleDir} onOpen={openNode} onMenu={showMenu} onMove={(from, to) => void moveTo(from, to)} />
+        <FileTree nodes={tree} active={page?.path ?? textPath} openDirs={openDirs} onToggle={toggleDir} onOpen={openNode} onMenu={showMenu} onMove={(from, to) => void moveTo(from, to)} onCopy={(from, to) => void copyTo(from, to)} />
         <div className="side-gap" onContextMenu={(e) => showMenu(e, null)} />
         <div style={{ marginTop: 'auto' }} className="side-foot">
           {!web && inOneDrive !== null && (

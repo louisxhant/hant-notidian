@@ -5,7 +5,8 @@ import { tr } from './i18n'
 export type { FileNode }
 export type Target = { kind: 'page' | 'folder' | 'db' | 'file'; path: string; name: string; icon?: string; text?: boolean }
 
-const MIME = 'application/x-notidian-path'
+/** A workspace path dragged from the tree (the editor reads it to insert a link). */
+export const MIME = 'application/x-notidian-path'
 const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
 
 /** May `from` be dropped into folder `dir` ('' = workspace root)? Not into itself, a subfolder of it, or where it already is. */
@@ -13,6 +14,11 @@ export function canDrop(from: string, dir: string): boolean {
   if (!from) return false
   if (dir === from || dir.startsWith(`${from}/`)) return false
   return parentOf(from) !== dir
+}
+
+/** May `from` be copied into folder `dir`? Anywhere but into itself or a subfolder of it (its own folder makes a duplicate). */
+export function canCopy(from: string, dir: string): boolean {
+  return !!from && dir !== from && !dir.startsWith(`${from}/`)
 }
 
 /** The page a workspace opens on: `index.md` at its root, if there is one. */
@@ -47,11 +53,14 @@ interface Props {
   onOpen: (n: FileNode) => void
   onMenu: (e: React.MouseEvent, t: Target | null) => void
   onMove: (from: string, toDir: string) => void
+  /** Ctrl (⌘ on a Mac) held when dropping: copy instead of move. */
+  onCopy: (from: string, toDir: string) => void
 }
 
 /**
  * The "Thư mục" section: every folder and file of the workspace. Folders start collapsed; drag a file or folder onto
- * a folder (or the section title, for the workspace root) to move it; right-click for the usual actions.
+ * a folder (or the section title, for the workspace root) to move it, holding Ctrl to copy it; drag it into a page
+ * to link it there; right-click for the usual actions.
  */
 export function FileTree(p: Props) {
   const dragging = useRef<string | null>(null)
@@ -64,13 +73,14 @@ export function FileTree(p: Props) {
       if (!from) return // not one of ours (files from the desktop…)
       // the innermost folder decides: a refused drop must not fall through to a folder above, which would accept it
       e.stopPropagation()
-      if (!canDrop(from, dir)) {
+      const copy = e.ctrlKey || e.metaKey
+      if (!(copy ? canCopy(from, dir) : canDrop(from, dir))) {
         e.dataTransfer.dropEffect = 'none'
         if (over !== null) { setOver(null); window.clearTimeout(hoverTimer.current) }
         return
       }
       e.preventDefault()
-      e.dataTransfer.dropEffect = 'move'
+      e.dataTransfer.dropEffect = copy ? 'copy' : 'move'
       if (over !== dir) {
         setOver(dir)
         window.clearTimeout(hoverTimer.current)
@@ -90,14 +100,16 @@ export function FileTree(p: Props) {
       setOver(null)
       window.clearTimeout(hoverTimer.current)
       dragging.current = null
-      if (canDrop(from, dir)) p.onMove(from, dir)
+      if (e.ctrlKey || e.metaKey) { if (canCopy(from, dir)) p.onCopy(from, dir) }
+      else if (canDrop(from, dir)) p.onMove(from, dir)
     }
   })
   const dragProps = (path: string) => ({
     draggable: true,
     onDragStart: (e: React.DragEvent) => {
       dragging.current = path
-      e.dataTransfer.effectAllowed = 'move'
+      // move or copy in the tree, a link when dropped in a page
+      e.dataTransfer.effectAllowed = 'all'
       e.dataTransfer.setData(MIME, path)
     },
     onDragEnd: () => { dragging.current = null; setOver(null); window.clearTimeout(hoverTimer.current) }

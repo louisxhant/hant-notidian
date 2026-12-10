@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { FileTree, canDrop, homeOf, type FileNode } from './FileTree'
+import { FileTree, canDrop, canCopy, homeOf, type FileNode } from './FileTree'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -17,16 +17,17 @@ const tree: FileNode[] = [
 let root: Root | null = null
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = '' })
 
-function render(onMove: (from: string, to: string) => void) {
+function render(onMove: (from: string, to: string) => void, onCopy: (from: string, to: string) => void = () => undefined) {
   const el = document.createElement('div')
   document.body.appendChild(el)
   root = createRoot(el)
-  act(() => root!.render(<FileTree nodes={tree} active={null} openDirs={new Set(['Dự án', 'Dự án/Con'])} onToggle={() => undefined} onOpen={() => undefined} onMenu={() => undefined} onMove={onMove} />))
+  act(() => root!.render(<FileTree nodes={tree} active={null} openDirs={new Set(['Dự án', 'Dự án/Con'])} onToggle={() => undefined} onOpen={() => undefined} onMenu={() => undefined} onMove={onMove} onCopy={onCopy} />))
   return el
 }
 const row = (el: HTMLElement, text: string) => [...el.querySelectorAll<HTMLElement>('.node')].find((n) => n.textContent?.includes(text))!
-function drag(type: string, target: HTMLElement) {
+function drag(type: string, target: HTMLElement, ctrlKey = false) {
   const ev = new Event(type, { bubbles: true, cancelable: true })
+  Object.defineProperty(ev, 'ctrlKey', { value: ctrlKey })
   Object.defineProperty(ev, 'dataTransfer', { value: { setData() {}, getData: () => '', dropEffect: '', effectAllowed: '' } })
   act(() => { target.dispatchEvent(ev) })
   return ev
@@ -64,6 +65,18 @@ describe('folder tree', () => {
     drag('dragstart', row(el, 'index'))
     drag('drop', row(el, 'a.txt'))
     expect(onMove).toHaveBeenCalledWith('index.md', 'Dự án/Con')
+  })
+  it('copies with Ctrl held, also into its own folder (a duplicate), never into itself', () => {
+    const onMove = vi.fn()
+    const onCopy = vi.fn()
+    const el = render(onMove, onCopy)
+    drag('dragstart', row(el, 'a.txt'))
+    expect(drag('dragover', row(el, 'a.txt'), true).defaultPrevented).toBe(true)
+    drag('drop', row(el, 'a.txt'), true)
+    expect(onCopy).toHaveBeenCalledWith('Dự án/Con/a.txt', 'Dự án/Con')
+    expect(onMove).not.toHaveBeenCalled()
+    expect(canCopy('Dự án', 'Dự án/Con')).toBe(false)
+    expect(canCopy('Dự án/b.md', 'Dự án')).toBe(true)
   })
   it('moves into the folder it is dropped on', () => {
     const onMove = vi.fn()

@@ -9,6 +9,12 @@ export const LANGS: { id: Lang; label: string }[] = [{ id: 'vi', label: 'Tiếng
 type Dict = Record<string, string>
 
 export const EN: Dict = {
+  'Cắt': 'Cut',
+  'Dán': 'Paste',
+  'Dán không định dạng': 'Paste as plain text',
+  'Không đọc được clipboard: dùng Ctrl+V': 'Could not read the clipboard: use Ctrl+V',
+  'Không đọc được clipboard: dùng Ctrl+Shift+V': 'Could not read the clipboard: use Ctrl+Shift+V',
+  'Đã sao chép thành “{path}”': 'Copied as “{path}”',
   'Ẩn trên danh sách (bảng, Kanban, database trong trang)': 'Hide in lists (table, Kanban, inline database)',
   'Ẩn cột {n} trên danh sách': 'Hide column {n} in lists',
   'Ẩn ở danh sách': 'Hide in list',
@@ -675,6 +681,12 @@ export const EN: Dict = {
 }
 
 export const JA: Dict = {
+  'Cắt': '切り取り',
+  'Dán': '貼り付け',
+  'Dán không định dạng': '書式なしで貼り付け',
+  'Không đọc được clipboard: dùng Ctrl+V': 'クリップボードを読み取れませんでした: Ctrl+V を使ってください',
+  'Không đọc được clipboard: dùng Ctrl+Shift+V': 'クリップボードを読み取れませんでした: Ctrl+Shift+V を使ってください',
+  'Đã sao chép thành “{path}”': '「{path}」としてコピーしました',
   'Ẩn trên danh sách (bảng, Kanban, database trong trang)': '一覧で非表示（表・カンバン・ページ内データベース）',
   'Ẩn cột {n} trên danh sách': '列 {n} を一覧で非表示',
   'Ẩn ở danh sách': '一覧で非表示',

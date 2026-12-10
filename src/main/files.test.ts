@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, chmodSync, statSync, symlinkSync, readdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { listTree, readText, writeText, createFile, moveEntry, fileKind } from './files'
+import { listTree, readText, writeText, createFile, moveEntry, copyEntry, fileKind } from './files'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
 import { renameEntry, rewriteLinks, relinkProps } from './pageOps'
 import matter from 'gray-matter'
@@ -116,6 +116,19 @@ describe('sidebar files', () => {
     utimesSync(join(root, 'Dự án/ghi chú.txt'), new Date(), new Date(Date.now() + 5000))
     expect(await readText(root, 'Dự án/ghi chú.txt', f.mtime)).toMatchObject({ text: 'xin chào' })
     expect(await readText(root, 'Dự án/ghi chú.txt', null)).toMatchObject({ text: 'xin chào' })
+  })
+  it('copies a file or folder, never overwriting: a taken name gets (2), (3)', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'Lưu trữ'))
+    writeFileSync(join(root, 'Dự án/Con/a.md'), 'A')
+    expect(await copyEntry(root, 'Dự án/Con/a.md', 'Lưu trữ')).toBe('Lưu trữ/a.md')
+    expect(await copyEntry(root, 'Dự án/Con/a.md', 'Lưu trữ')).toBe('Lưu trữ/a (2).md')
+    expect(await copyEntry(root, 'Dự án/Con/a.md', 'Dự án/Con')).toBe('Dự án/Con/a (2).md')
+    expect(readFileSync(join(root, 'Dự án/Con/a.md'), 'utf8')).toBe('A')
+    expect(await copyEntry(root, 'Dự án/Con', '')).toBe('Con')
+    expect(readFileSync(join(root, 'Con/a.md'), 'utf8')).toBe('A')
+    await expect(copyEntry(root, 'Dự án', 'Dự án/Con')).rejects.toThrow()
+    await expect(copyEntry(root, '', 'Lưu trữ')).rejects.toThrow()
   })
   it('moving or renaming a folder leaves links that still work exactly as written', async () => {
     const root = workspace()

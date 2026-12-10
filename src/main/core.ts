@@ -17,7 +17,7 @@ import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
 import { journalPath } from './journal'
 import { safeJoin, listPages, readPage, writePage, createPage, readRaw } from './workspace'
-import { listTree, readText, writeText, createFile, moveEntry, realInside, type TextFormat } from './files'
+import { listTree, readText, writeText, createFile, moveEntry, copyEntry, realInside, type TextFormat } from './files'
 import { listDatabases, createDatabase, readDatabase, addRow, updateCell, pressButton, deleteRow, updateSchema, updateSettings, renameColumnKey, deleteDatabase, type Schema, type Column } from './databases'
 import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTemplates, saveRowTemplate, deleteRowTemplate } from './dbtools'
 import { createSnapshot, snapshotIfDue, listSnapshots, restoreSnapshot } from './snapshot'
@@ -260,6 +260,12 @@ export function createCore(host: Host): Core {
       const to = await moveEntry(r, rel, toDir)
       await markOwn([rel, to], r)
       await relink(rel, to, r).catch(() => undefined) // the move already happened: the page must follow it, links or not
+      return to
+    }),
+    'files:copy': (rel: string, toDir: string) => exclusive(async () => {
+      const r = need()
+      const to = await copyEntry(r, rel, toDir)
+      await markOwn([to], r)
       return to
     }),
     'pages:read': (rel: string) => readPage(need(), rel),
