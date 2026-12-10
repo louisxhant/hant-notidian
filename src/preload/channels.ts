@@ -1,6 +1,9 @@
 /** Which channel each `window.api` method calls (the same as in `preload/index.ts`); the web client uses it. */
 export const CHANNELS = {
   currentWorkspace: 'workspace:current',
+  hkbStatus: 'hkb:status',
+  hkbLogin: 'hkb:login',
+  hkbLogout: 'hkb:logout',
   chooseWorkspace: 'workspace:choose',
   listPages: 'pages:list',
   listFiles: 'files:list',

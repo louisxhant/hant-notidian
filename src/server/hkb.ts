@@ -24,7 +24,13 @@ const CONFLICTS = `${MIRROR}/Xung đột`
 export interface HkbConfig {
   url: string // e.g. http://127.0.0.1:8743
   host?: string // Host header HKB expects (kb.hantsolo.com)
-  key: string
+  /** The web server's shared key (`/internal/notes/*`). */
+  key?: string
+  /**
+   * The desktop app's OAuth access tokens (hant-notidian#102): the same API under `/api/notidian/*`, through the
+   * tunnel. A token HKB refuses is refreshed once and the call repeated.
+   */
+  token?: { get(): Promise<string>; rejected(token: string): Promise<string> }
 }
 
 export interface Index {
@@ -56,13 +62,24 @@ export class Refused extends Error {
 export const wrongKey = (e: Refused) => e.status === 403 && e.message === 'Forbidden'
 
 export function httpApi(cfg: HkbConfig): HkbApi & ChangesApi {
-  const call = (method: 'GET' | 'POST', path: string, body?: unknown, timeout = 30_000): Promise<any> => new Promise((ok, fail) => {
-    const url = new URL(path, cfg.url)
+  const base = cfg.token ? '/api/notidian' : '/internal/notes'
+  const call = async (method: 'GET' | 'POST', path: string, body?: unknown, timeout = 30_000): Promise<any> => {
+    if (!cfg.token) return send(method, path, body, timeout, { 'X-Notidian-Key': cfg.key ?? '' })
+    const token = await cfg.token.get()
+    try {
+      return await send(method, path, body, timeout, { Authorization: `Bearer ${token}` })
+    } catch (e) {
+      if (!(e instanceof Refused && e.status === 401)) throw e
+      return send(method, path, body, timeout, { Authorization: `Bearer ${await cfg.token.rejected(token)}` })
+    }
+  }
+  const send = (method: 'GET' | 'POST', path: string, body: unknown, timeout: number, auth: Record<string, string>): Promise<any> => new Promise((ok, fail) => {
+    const url = new URL(base + path, cfg.url)
     const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body))
     const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
       method,
       headers: {
-        'X-Notidian-Key': cfg.key,
+        ...auth,
         ...(cfg.host ? { Host: cfg.host } : {}),
         ...(data ? { 'Content-Type': 'application/json', 'Content-Length': String(data.length) } : {})
       },
@@ -85,12 +102,12 @@ export function httpApi(cfg: HkbConfig): HkbApi & ChangesApi {
     req.end(data)
   })
   return {
-    index: () => call('GET', '/internal/notes/index'),
-    fetch: (docs, tasks) => call('POST', '/internal/notes/fetch', { docs, tasks }),
-    saveDoc: (path, body, expected) => call('POST', '/internal/notes/doc', { path, body, expected_version: expected }),
-    saveTask: (id, changes, expected) => call('POST', '/internal/notes/task', { id, changes, expected_version: expected }),
+    index: () => call('GET', '/index'),
+    fetch: (docs, tasks) => call('POST', '/fetch', { docs, tasks }),
+    saveDoc: (path, body, expected) => call('POST', '/doc', { path, body, expected_version: expected }),
+    saveTask: (id, changes, expected) => call('POST', '/task', { id, changes, expected_version: expected }),
     // a long poll: HKB answers as soon as a document changes, or after `waitS` seconds
-    changes: (after, waitS) => call('GET', `/internal/notes/changes?wait=${waitS}${after ? `&after=${encodeURIComponent(after)}` : ''}`, undefined, (waitS + 20) * 1000)
+    changes: (after, waitS) => call('GET', `/changes?wait=${waitS}${after ? `&after=${encodeURIComponent(after)}` : ''}`, undefined, (waitS + 20) * 1000)
   }
 }
 
