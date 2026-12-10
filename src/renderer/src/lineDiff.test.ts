@@ -48,4 +48,11 @@ describe('line comparison', () => {
     expect(c.rough).toBe(true)
     expect(c.hunks[0].lines.filter((l) => l.kind === '-')).toHaveLength(5000)
   })
+
+  it('compares very long changes without overflowing the stack', () => {
+    const big = Array.from({ length: 150_000 }, (_, i) => `x${i}`).join('\n')
+    expect(compareLines('', big).hunks[0].lines).toHaveLength(150_001)
+    const other = Array.from({ length: 120_000 }, (_, i) => `y${i}`).join('\n')
+    expect(compareLines(other, big).rough).toBe(true)
+  })
 })

@@ -47,30 +47,28 @@ export function compareLines(first: string, second: string, context = 3): Compar
     }
   }
   for (let i = endA, j = endB; i < a.length; i++, j++) ops.push({ kind: ' ', text: a[i], a: i + 1, b: j + 1 })
-  // removed lines before added ones within a run of changes: reads as "this became that"
+  // removed lines before added ones within a run of changes: reads as "this became that". Built in loops, never by
+  // spreading arrays into a call (a run of 100k changed lines would overflow the stack)
+  const ordered: DiffLine[] = []
   for (let s = 0; s < ops.length; ) {
-    if (ops[s].kind === ' ') { s++; continue }
+    if (ops[s].kind === ' ') { ordered.push(ops[s++]); continue }
     let e = s
     while (e < ops.length && ops[e].kind !== ' ') e++
-    const run = ops.slice(s, e)
-    ops.splice(s, e - s, ...run.filter((o) => o.kind === '-'), ...run.filter((o) => o.kind === '+'))
+    for (let k = s; k < e; k++) if (ops[k].kind === '-') ordered.push(ops[k])
+    for (let k = s; k < e; k++) if (ops[k].kind === '+') ordered.push(ops[k])
     s = e
   }
-  // hunks: the changes with `context` lines around them; changes closer than that share a hunk
+  // hunks: every line within `context` lines of a change; consecutive such lines make one hunk
+  const near = new Uint8Array(ordered.length)
+  for (let k = 0; k < ordered.length; k++) {
+    if (ordered[k].kind === ' ') continue
+    for (let x = Math.max(0, k - context); x <= Math.min(ordered.length - 1, k + context); x++) near[x] = 1
+  }
   const hunks: Hunk[] = []
-  let cur: Hunk | null = null
-  let lastChange = -Infinity
-  ops.forEach((o, k) => {
-    if (o.kind === ' ') return
-    const from = Math.max(0, k - context, lastChange + context + 1)
-    if (!cur || k - lastChange > 2 * context + 1) {
-      if (cur) cur.lines.push(...ops.slice(lastChange + 1, Math.min(ops.length, lastChange + context + 1)))
-      cur = { lines: [] }
-      hunks.push(cur)
-      cur.lines.push(...ops.slice(from, k + 1))
-    } else cur.lines.push(...ops.slice(lastChange + 1, k + 1))
-    lastChange = k
-  })
-  if (cur) (cur as Hunk).lines.push(...ops.slice(lastChange + 1, Math.min(ops.length, lastChange + context + 1)))
+  for (let k = 0; k < ordered.length; k++) {
+    if (!near[k]) continue
+    if (k === 0 || !near[k - 1]) hunks.push({ lines: [] })
+    hunks[hunks.length - 1].lines.push(ordered[k])
+  }
   return { hunks, whitespaceOnly: !hunks.length && first !== second, rough }
 }
