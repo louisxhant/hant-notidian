@@ -29,7 +29,8 @@ export function checkIcon(icon: string): string {
 export async function renameEntry(root: string, rel: string, name: string): Promise<string> {
   const from = safeJoin(root, rel)
   const isPage = rel.endsWith('.md')
-  const next = checkName(name.replace(/\.md$/i, '')) + (isPage ? '.md' : '')
+  // a page keeps .md whatever is typed; any other file or a folder takes the name exactly as typed (extension included)
+  const next = isPage ? checkName(name.replace(/\.md$/i, '')) + '.md' : checkName(name)
   const parent = dirname(rel) === '.' ? '' : dirname(rel).replace(/\\/g, '/')
   const to = parent ? `${parent}/${next}` : next
   if (to === rel) return rel

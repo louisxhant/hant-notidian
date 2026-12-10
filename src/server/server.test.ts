@@ -67,6 +67,7 @@ describe('web server', () => {
     const r = await fetch(`${srv.url()}/files/${a.path.split('/').map(encodeURIComponent).join('/')}`, { headers: { 'X-Notidian-Key': KEY } })
     expect(r.status).toBe(200)
     expect(r.headers.get('content-security-policy')).toContain('sandbox')
+    expect(r.headers.get('content-security-policy')).toContain("media-src 'self'") // audio/video play in the browser's own viewer
     expect(Buffer.from(await r.arrayBuffer())).toEqual(png)
     const md = await fetch(`${srv.url()}/files/Chao.md`, { headers: { 'X-Notidian-Key': KEY } })
     expect(md.status).toBe(200) // any file opens; not an image/PDF/text: handed over as a download

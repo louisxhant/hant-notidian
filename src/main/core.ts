@@ -72,10 +72,10 @@ export interface Core {
 
 /**
  * What the desktop app hands to the system's app: documents, images, audio/video, archives, plain text. Anything else
- * (programs, scripts, macro documents, disk images, shortcuts, files without an extension…) is refused: a synced
+ * (programs, scripts, macro-capable documents such as .docm or the old .doc/.xls/.ppt and .rtf, disk images, shortcuts, files without an extension…) is refused: a synced
  * workspace can bring files in from another machine, and they carry no Mark-of-the-Web, so Windows would not warn.
  */
-export const OPENABLE = /\.(png|jpe?g|gif|webp|bmp|ico|heic|avif|tiff?|svg|pdf|epub|txt|csv|tsv|md|json|log|ya?ml|xml|docx|xlsx|pptx|doc|xls|ppt|odt|ods|odp|rtf|mp3|wav|ogg|oga|m4a|flac|aac|opus|mp4|m4v|webm|mov|mkv|avi|zip|7z|rar|gz|tar)$/i
+export const OPENABLE = /\.(png|jpe?g|gif|webp|bmp|ico|heic|avif|tiff?|svg|pdf|epub|txt|csv|tsv|md|json|log|ya?ml|xml|docx|xlsx|pptx|odt|ods|odp|mp3|wav|ogg|oga|m4a|flac|aac|opus|mp4|m4v|webm|mov|mkv|avi|zip|7z|rar|gz|tar)$/i
 
 /** The workspace operations behind the page's `window.api`, shared by the Electron app and the web server. */
 export function createCore(host: Host): Core {

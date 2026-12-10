@@ -84,4 +84,29 @@ describe('text file view', () => {
     await act(async () => ctl!.changed())
     expect(ta.value).toBe('đang gõ')
   })
+  it('a reload begun while a save runs does not replace the text', async () => {
+    const ta = await show()
+    type(ta, 'mới')
+    let finish!: (v: number) => void
+    api.writeText.mockImplementationOnce(() => new Promise<number>((ok) => { finish = ok }))
+    const saving = ctl!.flush()
+    api.readText.mockResolvedValue({ text: 'cũ', mtime: 1 }) // read before the save's rename landed
+    await act(async () => ctl!.changed())
+    expect(api.readText).toHaveBeenCalledTimes(1) // not even started while the save runs
+    await act(async () => { finish(5); await saving })
+    expect(ta.value).toBe('mới')
+    type(ta, 'mới nữa')
+    await act(() => ctl!.flush())
+    expect(api.writeText).toHaveBeenLastCalledWith('a/ghi.txt', 'mới nữa', 5, false) // the base is the version just saved
+  })
+  it('a failed save keeps the text, stops the app from leaving, and is tried again', async () => {
+    const ta = await show()
+    type(ta, 'mới')
+    api.writeText.mockRejectedValueOnce(new Error('EBUSY: resource busy'))
+    await expect(act(() => ctl!.flush())).rejects.toThrow(/EBUSY/)
+    await act(async () => undefined) // let the status line render
+    expect(document.body.textContent).toContain('Lỗi lưu')
+    await act(() => ctl!.flush())
+    expect(api.writeText).toHaveBeenLastCalledWith('a/ghi.txt', 'mới', 1, false)
+  })
 })

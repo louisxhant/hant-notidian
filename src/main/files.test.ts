@@ -3,7 +3,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimes
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { listTree, readText, writeText, createFile, moveEntry, fileKind } from './files'
-import { moveToTrash, listTrash, restore } from './trash'
+import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
+import { renameEntry } from './pageOps'
 import { OPENABLE } from './core'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'files-'))
@@ -88,8 +89,30 @@ describe('sidebar files', () => {
     const [e] = await listTrash(root)
     expect(await restore(root, e.id)).toBe('Dự án/ảnh(khôi phục).png')
   })
+  it('trashes and restores a .json file without taking it for a sidecar', async () => {
+    const root = workspace()
+    writeFileSync(join(root, 'Dự án/data.json'), '{"a":1}')
+    await moveToTrash(root, 'index.md')
+    await moveToTrash(root, 'Dự án/data.json')
+    const list = await listTrash(root)
+    expect(list.map((e) => e.original).sort()).toEqual(['Dự án/data.json', 'index.md'])
+    expect(await purgeExpired(root)).toBe(0) // reading the trash no longer throws
+    const e = list.find((x) => x.original === 'Dự án/data.json')!
+    expect(await restore(root, e.id)).toBe('Dự án/data.json')
+    expect(readFileSync(join(root, 'Dự án/data.json'), 'utf8')).toBe('{"a":1}')
+    await purge(root, list.find((x) => x.original === 'index.md')!.id)
+    expect(await listTrash(root)).toEqual([])
+  })
+  it('renames a file that is not a page to exactly the name typed', async () => {
+    const root = workspace()
+    expect(await renameEntry(root, 'Dự án/ghi chú.txt', 'ghi chú.md')).toBe('Dự án/ghi chú.md') // becomes a page
+    writeFileSync(join(root, 'README.MD'), 'x')
+    expect(await renameEntry(root, 'README.MD', 'README2.MD')).toBe('README2.MD')
+    expect(await renameEntry(root, 'Dự án/ảnh.png', 'logo.png')).toBe('Dự án/logo.png')
+    expect(await renameEntry(root, 'index.md', 'Trang chủ')).toBe('Trang chủ.md') // a page keeps .md
+  })
   it('hands only documents, media and plain text to the system app', () => {
-    const refused = ['a.exe', 'b.BAT', 'c.ps1', 'd.lnk', 'e.html', 'f.msc', 'g.chm', 'h.iso', 'i.vhdx', 'j.settingcontent-ms', 'k.msix',
+    const refused = ['a.exe', 'b.BAT', 'c.ps1', 'd.lnk', 'e.html', 'e2.doc', 'e3.xls', 'e4.ppt', 'e5.rtf', 'f.msc', 'g.chm', 'h.iso', 'i.vhdx', 'j.settingcontent-ms', 'k.msix',
       'l.appinstaller', 'm.xll', 'n.docm', 'o.xlsm', 'p.pptm', 'q.xlam', 'r.wsc', 's.sct', 't.rdp', 'u.jnlp', 'v.diagcab', 'w.mdb', 'README', 'x.js']
     for (const f of refused) expect(OPENABLE.test(f), f).toBe(false)
     for (const f of ['a.pdf', 'b.PNG', 'c.docx', 'd.mp4', 'e.txt', 'f.xlsx', 'g.zip', 'h.mov']) expect(OPENABLE.test(f), f).toBe(true)

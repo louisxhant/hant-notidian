@@ -28,10 +28,13 @@ export async function listTrash(root: string): Promise<TrashEntry[]> {
     return []
   }
   const out: TrashEntry[] = []
-  for (const n of names.filter((x) => x.endsWith('.json'))) {
+  const all = new Set(names)
+  // `X.json` is the sidecar of the trashed `X` only when `X` is there: a trashed `data.json` is an entry, not a sidecar
+  for (const n of names.filter((x) => x.endsWith('.json') && all.has(x.slice(0, -5)))) {
     try {
       const meta = JSON.parse(await fs.readFile(join(dir(root), n), 'utf8'))
-      out.push({ id: n.replace(/\.json$/, ''), original: meta.original, deletedAt: meta.deletedAt })
+      if (typeof meta?.original !== 'string' || typeof meta?.deletedAt !== 'string') continue
+      out.push({ id: n.slice(0, -5), original: meta.original, deletedAt: meta.deletedAt })
     } catch {
       /* ignore a broken sidecar */
     }

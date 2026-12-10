@@ -58,6 +58,13 @@ describe('folder tree', () => {
     drag('drop', row(el, 'a.txt'))
     expect(onMove).not.toHaveBeenCalled()
   })
+  it('a drop on a file row goes to the folder holding it', () => {
+    const onMove = vi.fn()
+    const el = render(onMove)
+    drag('dragstart', row(el, 'index'))
+    drag('drop', row(el, 'a.txt'))
+    expect(onMove).toHaveBeenCalledWith('index.md', 'Dự án/Con')
+  })
   it('moves into the folder it is dropped on', () => {
     const onMove = vi.fn()
     const el = render(onMove)

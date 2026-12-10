@@ -251,7 +251,7 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     }
     if (opts.workspace) {
       // user content on the owner's origin: never let it run script (an .svg opened directly could)
-      headers['Content-Security-Policy'] = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
+      headers['Content-Security-Policy'] = "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox"
       headers['Cache-Control'] = 'private, no-cache'
     } else {
       headers['Cache-Control'] = /\/assets\//.test(abs.split(sep).join('/')) ? 'public, max-age=31536000, immutable' : 'no-cache'

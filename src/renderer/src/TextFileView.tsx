@@ -4,7 +4,7 @@ import { tr } from './i18n'
 /** What the app can ask of the open text file. */
 export interface TextCtl {
   /** Save what is still unsaved (before switching, renaming or moving). Does nothing while paused. */
-  flush(): Promise<void>
+  flush(): Promise<void> // rejects when the save failed: the app then stays on the file
   /** Drop what is unsaved (the file is going to the trash). */
   discard(): void
   /** A rename or move of this file (or a folder above it) starts: typing is blocked and nothing is saved meanwhile. */
@@ -40,39 +40,55 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   const alive = useRef(true)
   const say = (s: string) => { if (alive.current) setStatus(s) }
 
-  const save = async (force = false) => {
+  const writes = useRef(0) // saves in flight
+  const writeSeq = useRef(0) // bumps when a save starts: a reload begun before it must not land
+
+  /** Keep text that can no longer be saved here (the view closed) next to the file, so it is not lost. */
+  const keepCopy = async (t: { path: string; text: string }) => {
+    const dot = t.path.lastIndexOf('.') > t.path.lastIndexOf('/') ? t.path.lastIndexOf('.') : t.path.length
+    try {
+      const copy = await window.api.createFile(`${t.path.slice(0, dot)} (bản chưa lưu ${Date.now().toString(36)})${t.path.slice(dot)}`)
+      await window.api.writeText(copy, t.text)
+    } catch { /* nothing more can be done once the view is gone */ }
+  }
+
+  /** `strict`: a failure is thrown, so the app stays here instead of switching away from unsaved text. */
+  const save = async (force = false, strict = false) => {
     window.clearTimeout(timer.current)
     const t = pending.current
     if (!t || hold.current) return
     pending.current = null
+    writes.current++
+    writeSeq.current++
     try {
       base.current = await window.api.writeText(t.path, t.text, base.current, force)
       if (alive.current) setConflict(false)
       say(tr('Đã lưu vào ổ đĩa'))
     } catch (e) {
       const msg = (e as Error).message
-      if (msg.includes(CHANGED) && !alive.current) {
-        // closed while the file had changed on disk: nobody can choose now, so the text is kept beside it
-        const dot = t.path.lastIndexOf('.') > t.path.lastIndexOf('/') ? t.path.lastIndexOf('.') : t.path.length
-        try {
-          const copy = await window.api.createFile(`${t.path.slice(0, dot)} (bản chưa lưu ${Date.now().toString(36)})${t.path.slice(dot)}`)
-          await window.api.writeText(copy, t.text)
-        } catch { /* nothing more can be done once the view is gone */ }
-      } else if (msg.includes(CHANGED)) {
-        // keep the text unsaved until the user chooses
-        if (!pending.current) pending.current = t
-        if (alive.current) setConflict(true)
+      if (!alive.current) return void (await keepCopy(t)) // closed: nobody can choose or retry now
+      if (!pending.current) pending.current = t // still unsaved: kept for the next try or the user's choice
+      if (msg.includes(CHANGED)) {
+        setConflict(true)
         say(tr('Tệp đã được sửa ở nơi khác. Chọn giữ bản nào.'))
-      } else say(tr('Lỗi lưu: {error}', { error: msg.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') }))
+        return // leaving now keeps the text beside the file (above)
+      }
+      say(tr('Lỗi lưu: {error}', { error: msg.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') }))
+      if (strict) throw e
+    } finally {
+      writes.current--
     }
   }
   const saveRef = useRef(save)
   saveRef.current = save
 
-  const load = async () => {
+  const load = async (initial = false) => {
+    const seq = writeSeq.current
     try {
       const f = await window.api.readText(path)
       if (!alive.current) return
+      // a save started meanwhile, or typing did: what was read is older than the text shown
+      if (!initial && (writes.current > 0 || writeSeq.current !== seq || pending.current)) return
       base.current = f?.mtime
       setText(f ? f.text : null)
       setConflict(false)
@@ -87,9 +103,9 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
 
   useEffect(() => {
     alive.current = true
-    void loadRef.current()
+    void loadRef.current(true)
     const ctl: TextCtl = {
-      flush: () => saveRef.current(),
+      flush: () => saveRef.current(false, true),
       discard: () => { window.clearTimeout(timer.current); pending.current = null },
       pause: () => { hold.current = true; window.clearTimeout(timer.current); if (alive.current) setPaused(true) },
       moved: (from, to) => {
@@ -98,7 +114,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
         hold.current = false
         if (alive.current) setPaused(false)
       },
-      changed: () => { if (!pending.current && !hold.current) void loadRef.current() }
+      changed: () => { if (!pending.current && !hold.current && writes.current === 0) void loadRef.current() }
     }
     register(ctl)
     // coming back to the window: pick up a version another app or machine wrote meanwhile
@@ -132,7 +148,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
         <span className="status" role="status">{status}</span>
         {conflict && <>
           <button onClick={() => void save(true)}>{tr('Giữ bản của tôi')}</button>
-          <button onClick={() => { pending.current = null; void load() }}>{tr('Lấy bản trên đĩa')}</button>
+          <button onClick={() => { pending.current = null; void load(true) }}>{tr('Lấy bản trên đĩa')}</button>
         </>}
         <button onClick={onOpenExternal}>{tr('Mở bằng ứng dụng mặc định')}</button>
       </div>
