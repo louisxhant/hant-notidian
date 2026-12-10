@@ -86,8 +86,10 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
       for (const p of again) await refresh(p)
     }
   }
-  /** What HKB holds now for one document, after a save it refused. */
-  /** `own`: asked by the save HKB just refused, which is still counted in `saving`. */
+  /**
+   * What HKB holds now for one document: after a save HKB refused (`own`: that save, still counted in `saving`), or
+   * for feed news set aside while a save ran. Overtaken by a save, it leaves the document to that save's re-read.
+   */
   const refresh = async (path: string, own = false) => {
     const busy = () => (saving.get(path) ?? 0) > (own ? 1 : 0)
     if (busy()) { recheck.add(path); return }
@@ -111,11 +113,12 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
   const readAgain = (path: string, delay = opts.retryMs ?? 2000) => {
     clearTimeout(retry.get(path))
     retry.delete(path)
+    if (stopped) { recheck.add(path); return } // read at the next start()
     recheck.delete(path)
     void refresh(path).catch((e: Error) => {
+      recheck.add(path) // a save ending first, or the next start(), reads it again (and drops this retry)
       if (stopped) return
       log(`lỗi đọc lại ${path}: ${e.message}`)
-      recheck.add(path) // a save ending first reads it again (and drops this retry)
       clearTimeout(retry.get(path)) // two reads failing together leave one retry, never an untracked one
       const t: ReturnType<typeof setTimeout> = setTimeout(() => {
         if (retry.get(path) === t) retry.delete(path)
@@ -162,6 +165,7 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
       if (!stopped) return
       stopped = false
       void loop(++run)
+      for (const p of [...recheck]) if (!saving.has(p)) readAgain(p) // left over from before a stop()
     },
     stop() {
       stopped = true

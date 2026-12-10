@@ -303,6 +303,53 @@ describe('HKB documents: saves and the feed at the same time', () => {
     expect(reads).toBe(after)
   })
 
+  it('leaves one retry chain when two reads after saves fail together, and reads it again after a restart', async () => {
+    const h = fakeHkb()
+    let release!: () => void
+    let gate: Promise<void> | null = new Promise<void>((ok) => { release = ok })
+    let reads = 0
+    let failing = true
+    const api: DocsApi = {
+      ...h.api,
+      async fetch(paths, ids) {
+        // the re-reads (refresh), not the feed's own fetches
+        if (paths.length === 1 && /refresh/.test(new Error().stack ?? '')) {
+          reads++
+          if (gate) await gate
+          if (failing) throw new Error('502')
+        }
+        return h.api.fetch(paths, ids)
+      },
+      async saveDoc(path, body, expected) {
+        const r = await h.api.saveDoc(path, body, expected)
+        h.put(path, `# MCP sau ${body}`) // news during each save
+        await new Promise((ok) => setTimeout(ok, 120))
+        return r
+      }
+    }
+    store = createDocs(api, { log: () => {}, retryMs: 40 })
+    store.start()
+    await store.ready()
+    await store.save('knowledge/index.md', '# A\n', ver('# Mục lục\n')) // its re-read waits at the gate
+    await store.save('knowledge/index.md', '# B\n', ver('# MCP sau # A\n')) // a second re-read waits too
+    await until(() => reads === 2)
+    gate = null
+    release() // both fail together
+    await new Promise((ok) => setTimeout(ok, 20))
+    reads = 0
+    await new Promise((ok) => setTimeout(ok, 330)) // one chain: retries at ~40, 120, 280 ms
+    expect(reads).toBeLessThanOrEqual(3)
+    expect(reads).toBeGreaterThanOrEqual(2)
+    store.stop()
+    await new Promise((ok) => setTimeout(ok, 200))
+    reads = 0
+    await new Promise((ok) => setTimeout(ok, 200))
+    expect(reads).toBe(0) // nothing after stop()
+    failing = false
+    store.start() // the read left over is done at the restart
+    await until(() => store!.get('knowledge/index.md')?.body === '# MCP sau # B\n')
+  })
+
   it('keeps one loop when started again after a stop', async () => {
     const h = fakeHkb()
     let polls = 0
