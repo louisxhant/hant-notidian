@@ -340,7 +340,7 @@ describe('HKB in the desktop app', () => {
     expect(gone).toBe(0)
   })
 
-  it('a sign-in that cannot be saved ends with an error and is revoked', async () => {
+  it('a sign-in that cannot be saved ends with an error, is revoked, and keeps the sign-in before it', async () => {
     hkb = await fakeHkb()
     const h = hkb
     const host: Host = {
@@ -349,13 +349,29 @@ describe('HKB in the desktop app', () => {
       openPath: async () => '', showItem: () => undefined, openExternal: async () => undefined
     }
     const core = createCore(host)
-    const store = tokenStore(join(host.dataDir, 's.bin'), plainCipher)
-    const broken = { ...store, save: async () => { throw new Error('đĩa đầy') } }
-    const conn = hkbConnection(core, host, broken, { origin: h.origin, login: async () => ({ origin: h.origin, access: 'acc-z', refresh: 'ref-z', expiresAt: Date.now() + 3_600_000 }) })
+    let full = false // the disk fills up after the first sign-in
+    const store = tokenStore(join(host.dataDir, 's.bin'), { ...plainCipher, encrypt: (t) => { if (full) throw new Error('đĩa đầy'); return plainCipher.encrypt(t) } })
+    let n = 0
+    const conn = hkbConnection(core, host, store, { origin: h.origin, login: async () => ({ origin: h.origin, access: `acc-s${++n}`, refresh: `ref-s${n}`, expiresAt: Date.now() + 3_600_000 }) })
+    expect((await conn.login()).state).toBe('on')
+    full = true
     const st = await conn.login()
-    expect(st).toMatchObject({ state: 'off', error: expect.stringContaining('đĩa đầy') })
-    expect(h.revoked).toContain('ref-z')
+    expect(st).toMatchObject({ state: 'on', error: expect.stringContaining('đĩa đầy') })
+    expect(h.revoked).toContain('ref-s2')
+    expect(h.revoked).not.toContain('ref-s1')
+    expect((await store.load())!.refresh).toBe('ref-s1') // the sign-in before it, not the revoked one
     conn.close()
     core.close()
+  })
+
+  it('a refresh saves only over the sign-in it started from', async () => {
+    const s = tokenStore(join(dir(), 'c.bin'), plainCipher)
+    await s.save({ origin: 'o', access: 'a', refresh: 'r', expiresAt: 0 })
+    expect(await s.saveIf('other', { origin: 'o', access: 'x', refresh: 'x', expiresAt: 0 })).toBe(false)
+    expect((await s.load())!.refresh).toBe('r')
+    expect(await s.saveIf('r', { origin: 'o', access: 'b', refresh: 'r2', expiresAt: 0 })).toBe(true)
+    expect(await s.clearIf('r')).toBe(false)
+    expect(await s.clearIf('r2')).toBe(true)
+    expect(await s.load()).toBeNull()
   })
 })

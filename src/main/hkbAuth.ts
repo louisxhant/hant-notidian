@@ -139,20 +139,25 @@ export interface Cipher { available(): boolean; encrypt(text: string): Buffer; d
  */
 export function tokenStore(file: string, cipher: Cipher) {
   let memory: Saved | null = null
-  return {
-    async load(): Promise<Saved | null> {
-      if (memory) return memory
-      if (!cipher.available()) return null
-      const data = await fs.readFile(file).catch(() => null)
-      if (!data) return null
-      try {
-        const s = JSON.parse(cipher.decrypt(data)) as Saved
-        return (memory = typeof s.access === 'string' && typeof s.refresh === 'string' && typeof s.origin === 'string' ? s : null)
-      } catch { return null }
-    },
-    async save(s: Saved): Promise<void> {
-      memory = s
-      if (!cipher.available()) return
+  // writes run one at a time, so a compare-and-set (`saveIf`, `clearIf`) cannot interleave with another write
+  let queue: Promise<unknown> = Promise.resolve()
+  const serial = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = queue.then(run, run)
+    queue = next.catch(() => undefined)
+    return next
+  }
+  async function load(): Promise<Saved | null> {
+    if (memory) return memory
+    if (!cipher.available()) return null
+    const data = await fs.readFile(file).catch(() => null)
+    if (!data) return null
+    try {
+      const s = JSON.parse(cipher.decrypt(data)) as Saved
+      return (memory = typeof s.access === 'string' && typeof s.refresh === 'string' && typeof s.origin === 'string' ? s : null)
+    } catch { return null }
+  }
+  async function write(s: Saved): Promise<void> {
+    if (cipher.available()) {
       await fs.mkdir(dirname(file), { recursive: true })
       // a temporary file of its own: two saves at once must not mix their bytes
       const tmp = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
@@ -163,11 +168,29 @@ export function tokenStore(file: string, cipher: Cipher) {
         await fs.rm(tmp, { force: true })
         throw e
       }
-    },
-    async clear(): Promise<void> {
-      memory = null
-      await fs.rm(file, { force: true })
-    },
+    }
+    memory = s // only once it is on disk: a failed write leaves the sign-in that was there
+  }
+  async function wipe(): Promise<void> {
+    memory = null
+    await fs.rm(file, { force: true })
+  }
+  return {
+    load,
+    save: (s: Saved): Promise<void> => serial(() => write(s)),
+    /** Save only while the stored sign-in is still the one with this refresh token; false when it was replaced. */
+    saveIf: (refresh: string, s: Saved): Promise<boolean> => serial(async () => {
+      if ((await load())?.refresh !== refresh) return false
+      await write(s)
+      return true
+    }),
+    clear: (): Promise<void> => serial(wipe),
+    /** Clear only while the stored sign-in is still the one with this refresh token. */
+    clearIf: (refresh: string): Promise<boolean> => serial(async () => {
+      if ((await load())?.refresh !== refresh) return false
+      await wipe()
+      return true
+    }),
     persistent: () => cipher.available()
   }
 }
@@ -187,18 +210,14 @@ export function tokenSource(store: TokenStore, opts: { now?: () => number; onNee
       if (!s) throw new NeedsLogin('Chưa đăng nhập HKB')
       // a disconnect or another sign-in while the refresh ran replaces what was stored: that one wins, this answer
       // (tokens of a grant HKB has revoked, or its refusal) neither overwrites nor clears it
-      const still = async () => (await store.load())?.refresh === s.refresh
       try {
         const t = await doRefresh(s, now)
-        if (!(await still())) {
-          const cur = await store.load()
-          if (cur) return cur.access
-          throw new NeedsLogin('Chưa đăng nhập HKB')
-        }
-        await store.save({ ...s, ...t })
-        return t.access
+        if (await store.saveIf(s.refresh, { ...s, ...t })) return t.access
+        const cur = await store.load()
+        if (cur) return cur.access
+        throw new NeedsLogin('Chưa đăng nhập HKB')
       } catch (e) {
-        if (e instanceof NeedsLogin && (await still())) { await store.clear(); opts.onNeedsLogin?.() }
+        if (e instanceof NeedsLogin && (await store.clearIf(s.refresh))) opts.onNeedsLogin?.()
         throw e
       }
     })().finally(() => { running = null })
