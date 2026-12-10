@@ -63,8 +63,9 @@ export async function checkHkb(origin: string, signal?: AbortSignal): Promise<vo
     const wait = AbortSignal.timeout(TOKEN_TIMEOUT)
     const r = await fetch(`${origin}/.well-known/oauth-authorization-server`, { signal: signal ? AbortSignal.any([wait, signal]) : wait, headers: { Accept: 'application/json' } })
     if (r.ok) meta = ((await r.json().catch(() => null)) ?? {}) as typeof meta
-  } catch (e) {
     if (signal?.aborted) throw new Error('Đã huỷ đăng nhập HKB')
+  } catch (e) {
+    if (signal?.aborted) throw new Error('Đã huỷ đăng nhập HKB', { cause: e })
     throw new Error(`Không kết nối được HKB ở ${origin}: ${(e as Error).message}`)
   }
   const same = (v: unknown) => typeof v === 'string' && v.replace(/\/+$/, '') === origin

@@ -483,6 +483,7 @@ describe('HKB workspaces (hant-notidian#104)', () => {
 
     const ws = await spaces.add(`${h.origin}/mcp`)
     expect(core.root()).toBe(notes) // signed in; the page opens it once it saved what is open
+    expect(await core.handlers['workspace:recent']()).toEqual([notes, ws]) // in the switcher already
     expect(await names()).not.toContain('HKB')
     await core.handlers['workspace:open'](ws)
     expect(core.root()).toBe(ws)
@@ -586,5 +587,14 @@ describe('HKB workspaces (hant-notidian#104)', () => {
     expect(existsSync(old)).toBe(true)
     expect(remembered).toEqual([])
     spaces.close()
+  })
+
+  it('adding an HKB that already has a sign-in fails when this sign-in is refused or cancelled', async () => {
+    const { h, host, core, spaces } = await setup()
+    await spaces.add(h.origin)
+    host.openExternal = async (url) => { await h.approve(url, { error: 'access_denied' }) }
+    await expect(spaces.add(h.origin)).rejects.toThrow('Đã huỷ')
+    spaces.close()
+    core.close()
   })
 })

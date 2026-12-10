@@ -12,6 +12,7 @@ import { createDocs, type HkbDocs } from '../server/hkbDocs'
 import { createTasks, rowId, tasksHandlers } from '../server/hkbTasks'
 import { hkbHandlers } from '../server/hkbPages'
 import type { Core, Host } from './core'
+import { appendRecent } from './recent'
 import { NeedsLogin, login, revoke, tokenSource, tokenStore, type Cipher, type Saved, type TokenStore } from './hkbAuth'
 
 export type HkbState = 'off' | 'connecting' | 'on' | 'expired'
@@ -275,8 +276,12 @@ export function hkbWorkspaces(core: Core, host: Host, opts: { cipher: Cipher; lo
     async add(url: string): Promise<string> {
       const origin = hkbOrigin(url)
       const st = await connFor(origin).login()
-      if (st.state !== 'on') throw new Error(st.error || 'Chưa đăng nhập HKB')
-      return folder(origin)
+      // a cancel or a refusal ends it even where an earlier sign-in is still saved
+      if (st.state !== 'on' || st.error) throw new Error(st.error || 'Chưa đăng nhập HKB')
+      const dir = await folder(origin)
+      // in the switcher from now on, even if the page does not open it now (the owner went on elsewhere)
+      await appendRecent(join(host.dataDir, 'recent.json'), dir)
+      return dir
     },
     /** Sign the open HKB workspace in again (its session ended). */
     async login(): Promise<HkbStatus> {

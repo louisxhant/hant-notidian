@@ -69,6 +69,8 @@ export function App() {
   const [iconFor, setIconFor] = useState<{ x: number; y: number; target: Target } | null>(null)
   const [dbIconTick, setDbIconTick] = useState(0) // bumps the database view after its icon changed
   const [view, setView] = useState<View>('page')
+  const viewNow = useRef(view)
+  viewNow.current = view
   const [appearance, setAppearance] = useState<Appearance>(loadAppearance)
   const [lang, setLangState] = useState<Lang>(loadLang)
   const changeLang = (l: Lang) => { setLang(l); setLangState(l) }
@@ -274,6 +276,11 @@ export function App() {
   }
   const forget = async (ws: string) => {
     const leaving = !!root && ws.toLowerCase() === root.toLowerCase() && !!here?.hkb
+    // an edit still waiting goes to HKB before the sign-in (and HKB/) goes
+    if (leaving) {
+      if (busy.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
+      try { await flush() } catch (e) { setStatus((e as Error).message); return }
+    }
     await window.api.removeWorkspace(ws)
     await loadPlaces()
     // the open HKB was removed (and signed out): go to another workspace, or to the add screen
@@ -295,7 +302,15 @@ export function App() {
   const addHkb = async (url: string) => {
     // the browser wait (minutes) happens first, with nothing paused; only the switch itself leaves this workspace
     const ws = await window.api.hkbAdd(url)
-    await leaveFor(() => window.api.openWorkspace(ws))
+    await loadPlaces() // it is in the switcher already
+    // the owner went on elsewhere meanwhile: no switch under their hands, they open it from the switcher
+    if (viewNow.current !== 'onboarding') { setStatus(tr('Đã thêm HKB vào danh sách workspace.')); return }
+    try {
+      await leaveFor(() => window.api.openWorkspace(ws))
+    } catch (e) {
+      setStatus((e as Error).message)
+      throw e
+    }
   }
   const hkbChanged = () => { void refresh(); void loadTree().catch(() => undefined) }
   const createWorkspace = async (parent: string, name: string) => {
