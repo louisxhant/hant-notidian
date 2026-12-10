@@ -14,7 +14,8 @@ const PATHS: Record<string, string> = {
   settings: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M4 12h2 M18 12h2 M12 4v2 M12 18v2 M6.3 6.3l1.4 1.4 M16.3 16.3l1.4 1.4 M6.3 17.7l1.4-1.4 M16.3 7.7l1.4-1.4',
   x: 'M6 6l12 12 M18 6L6 18',
   up: 'M12 19V5 M6 11l6-6 6 6',
-  down: 'M12 5v14 M6 13l6 6 6-6'
+  down: 'M12 5v14 M6 13l6 6 6-6',
+  open: 'M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6'
 }
 
 /** 2px stroke on a 24px grid with round caps, like the rest of the design. */
