@@ -9,6 +9,10 @@ export const LANGS: { id: Lang; label: string }[] = [{ id: 'vi', label: 'Tiếng
 type Dict = Record<string, string>
 
 export const EN: Dict = {
+  'Sửa liên kết': 'Edit link',
+  'Chữ hiển thị': 'Text',
+  'Tên trang': 'Page name',
+  'Gỡ liên kết': 'Remove link',
   'Icon của cột {n}': 'Icon of column {n}',
   'Chữ dài xuống dòng trong ô, hoặc giữ một dòng': 'Wrap long text in cells, or keep one line',
   'Thêm thuộc tính': 'Add a property',
@@ -67,6 +71,7 @@ export const EN: Dict = {
   'Lưu trữ & đồng bộ': 'Storage & sync',
   'Mở trong Explorer': 'Show in Explorer',
   'Mở': 'Open',
+  'Mở liên kết {href}': 'Open link {href}',
   'Tên mới': 'New name',
   'Chuyển database “{name}” và mọi dòng của nó vào thùng rác?': 'Move the database “{name}” and all its rows to the trash?',
   '+ Thư mục mới': '+ New folder',
@@ -647,6 +652,10 @@ export const EN: Dict = {
 }
 
 export const JA: Dict = {
+  'Sửa liên kết': 'リンクを編集',
+  'Chữ hiển thị': '表示テキスト',
+  'Tên trang': 'ページ名',
+  'Gỡ liên kết': 'リンクを解除',
   'Icon của cột {n}': '列 {n} のアイコン',
   'Chữ dài xuống dòng trong ô, hoặc giữ một dòng': 'セル内で長い文字列を折り返す／1行に保つ',
   'Thêm thuộc tính': 'プロパティを追加',
@@ -704,6 +713,7 @@ export const JA: Dict = {
   'Lưu trữ & đồng bộ': '保存と同期',
   'Mở trong Explorer': 'エクスプローラーで開く',
   'Mở': '開く',
+  'Mở liên kết {href}': 'リンク {href} を開く',
   'Tên mới': '新しい名前',
   'Chuyển database “{name}” và mọi dòng của nó vào thùng rác?': 'データベース「{name}」とそのすべての行をごみ箱に移動しますか？',
   '+ Thư mục mới': '+ 新しいフォルダー',
