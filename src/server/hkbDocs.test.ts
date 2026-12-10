@@ -257,9 +257,50 @@ describe('HKB documents: saves and the feed at the same time', () => {
     const v = store.get('knowledge/index.md')!.version
     await expect(store.save('knowledge/index.md', '# x\n', v)).rejects.toThrow('Forbidden')
     expect(store.get('knowledge/index.md')?.readonly).toBe(false)
+    err = new Refused(403, 'HKB trả 403', false) // a firewall's page
+    await expect(store.save('knowledge/index.md', '# x\n', v)).rejects.toThrow()
+    expect(store.get('knowledge/index.md')?.readonly).toBe(false)
     err = new Refused(403, 'chỉ ghi bằng log_session')
     await expect(store.save('knowledge/index.md', '# x\n', v)).rejects.toThrow('chỉ đọc')
     expect(store.get('knowledge/index.md')?.readonly).toBe(true)
+  })
+
+  it('stops retrying a failed read after stop(), and reads nothing extra once a read after a save succeeded', async () => {
+    const h = fakeHkb()
+    let failing = 0
+    let reads = 0
+    let late = true
+    const api: DocsApi = {
+      ...h.api,
+      async fetch(paths, ids) { if (paths.length === 1) { reads++; if (failing > 0) { failing--; throw new Error('502') } } return h.api.fetch(paths, ids) },
+      async saveDoc(path, body, expected) {
+        const r = await h.api.saveDoc(path, body, expected)
+        if (late) { h.put(path, '# MCP ghi ngay sau\n'); await new Promise((ok) => setTimeout(ok, 120)) }
+        return r
+      }
+    }
+    store = createDocs(api, { log: () => {}, retryMs: 20 })
+    store.start()
+    await store.ready()
+    // a read after a save succeeds: the next save (with no news meanwhile) reads nothing again
+    await store.save('knowledge/index.md', '# Notes\n', ver('# Mục lục\n'))
+    await until(() => store!.get('knowledge/index.md')?.body === '# MCP ghi ngay sau\n')
+    late = false
+    // a save with no news meanwhile reads as many times as the next one: nothing left over from the read before
+    const count = async (body: string, base: string) => { reads = 0; await store!.save('knowledge/index.md', body, base); await new Promise((ok) => setTimeout(ok, 150)); return reads }
+    const first = await count('# Notes 2\n', ver('# MCP ghi ngay sau\n'))
+    expect(await count('# Notes 2b\n', ver('# Notes 2\n'))).toBe(first)
+    // a read failing for good: after stop() nothing is fetched again
+    late = true
+    failing = 1000
+    reads = 0
+    await store.save('knowledge/index.md', '# Notes 3\n', ver('# Notes 2b\n'))
+    await until(() => reads >= 2)
+    store.stop()
+    await new Promise((ok) => setTimeout(ok, 60))
+    const after = reads
+    await new Promise((ok) => setTimeout(ok, 200))
+    expect(reads).toBe(after)
   })
 
   it('keeps one loop when started again after a stop', async () => {

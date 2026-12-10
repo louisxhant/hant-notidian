@@ -113,9 +113,14 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
     retry.delete(path)
     recheck.delete(path)
     void refresh(path).catch((e: Error) => {
+      if (stopped) return
       log(`lỗi đọc lại ${path}: ${e.message}`)
       recheck.add(path) // a save ending first reads it again (and drops this retry)
-      const t = setTimeout(() => { retry.delete(path); if (!stopped && !saving.has(path)) readAgain(path, Math.min(delay * 2, 30_000)) }, delay)
+      clearTimeout(retry.get(path)) // two reads failing together leave one retry, never an untracked one
+      const t: ReturnType<typeof setTimeout> = setTimeout(() => {
+        if (retry.get(path) === t) retry.delete(path)
+        if (!stopped && !saving.has(path)) readAgain(path, Math.min(delay * 2, 30_000))
+      }, delay)
       t.unref?.()
       retry.set(path, t)
     })
