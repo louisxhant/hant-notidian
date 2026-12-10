@@ -130,9 +130,11 @@ export function App() {
     // a save still running (started by the debounce timer) must land before a rename/move or a switch goes ahead
     await writing.current
     const p = pending.current
-    // while its page (or a folder above it) is being renamed, hold the edit: it is saved under the new path afterwards
+    // while a rename or move runs, hold the edit: it is saved afterwards, under the page's new path if it moved
     const m = moving.current
-    if (p && m && (p.path === m || p.path.startsWith(`${m}/`))) return
+    // (any page: one that links to what is moving gets its links rewritten on disk meanwhile, and this text, saved
+    // now, would bring the old links back; afterwards it gets the same rewrite through relinkPending)
+    if (p && m) return
     pending.current = null
     // an edit queued under a path that was just renamed belongs to the page's new path
     const r = renamed.current

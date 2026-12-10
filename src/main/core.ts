@@ -1,4 +1,5 @@
 import { createHash } from 'crypto'
+import { keepRowCreatedTime } from './rowtimes'
 import { mkdirSync } from 'fs'
 import { promises as fsp } from 'fs'
 import { join, dirname, basename } from 'path'
@@ -129,9 +130,12 @@ export function createCore(host: Host): Core {
     await moveHistory(need(), from, to).catch(() => undefined) // history must not block a rename
     const r = need()
     // temp file then rename, as every other page and row save: a crash or a lock mid-write leaves no cut-off page
+    // a database row keeps the created time its old file's birth time gave it (the rename gives it a new one)
     const write = (rel: string, text: string) => ownWrite(rel, async () => {
-      const tmp = `${join(r, rel)}.${process.pid}.tmp`
-      try { await fsp.writeFile(tmp, text, 'utf8'); await fsp.rename(tmp, join(r, rel)) } catch (e) { await fsp.rm(tmp, { force: true }); throw e }
+      const file = join(r, rel)
+      const tmp = `${file}.${process.pid}.tmp`
+      const out = await keepRowCreatedTime(file, text)
+      try { await fsp.writeFile(tmp, out, 'utf8'); await fsp.rename(tmp, file) } catch (e) { await fsp.rm(tmp, { force: true }); throw e }
     })
     await rewriteLinks(r, from, to, write)
     await relinkProps(r, from, to, write).catch(() => []) // "files" cells and relation targets that name the old path

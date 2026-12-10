@@ -113,6 +113,8 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
       setConflict(false)
     } catch (e) {
       if (!alive.current) return
+      // a look in the background (poll, focus, sync) that fails for a moment (connection, file busy) keeps the editor
+      if (!initial) { setStatus((e as Error).message); return }
       setText(null)
       setStatus((e as Error).message)
     }

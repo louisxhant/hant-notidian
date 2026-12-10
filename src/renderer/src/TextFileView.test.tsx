@@ -50,6 +50,14 @@ describe('text file view', () => {
       expect(ta.value).toBe('đang gõ') // unsaved typing is never replaced
     } finally { vi.useRealTimers() }
   })
+  it('keeps the editor when a look in the background fails for a moment', async () => {
+    const ta = await show()
+    api.readText.mockRejectedValueOnce(new Error('mất kết nối'))
+    await act(async () => { ctl!.changed(); await Promise.resolve() })
+    await act(async () => undefined)
+    expect(document.querySelector('textarea')).toBe(ta)
+    expect(ta.value).toBe('cũ')
+  })
   it('drops unsaved text when the file goes to the trash', async () => {
     const ta = await show()
     type(ta, 'mới')

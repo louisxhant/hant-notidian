@@ -8,6 +8,7 @@ import { renameEntry, rewriteLinks, relinkProps } from './pageOps'
 import matter from 'gray-matter'
 import { setCloudDeps } from './cloudfiles'
 import { createPage } from './workspace'
+import { keepRowCreatedTime } from './rowtimes'
 import { OPENABLE } from './core'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'files-'))
@@ -300,6 +301,17 @@ describe('sidebar files', () => {
       expect(t.find((n) => n.name === 'b.png')!.cloudOnly).toBe(true)
       expect(calls).toEqual([{ dir: join(root, ''), recursive: false }])
     } finally { setCloudDeps(null) }
+  })
+  it('a database row rewritten by a move keeps the created time its file gave it', async () => {
+    const root = workspace()
+    writeFileSync(join(root, 'Sổ/schema.json'), JSON.stringify({ name: 'Sổ', columns: [{ id: 'title', type: 'text' }, { id: 'tao', type: 'created_time' }] }))
+    writeFileSync(join(root, 'Sổ/r1.md'), '---\ntitle: Một\n---\n![](../assets/a.png)\n')
+    const born = statSync(join(root, 'Sổ/r1.md'))
+    const out = await keepRowCreatedTime(join(root, 'Sổ/r1.md'), '---\ntitle: Một\n---\n![](../media/a.png)\n')
+    const data = matter(out, {}).data
+    expect(data['tao']).toBe(new Date(born.birthtimeMs || born.mtimeMs).toISOString())
+    expect(matter(out, {}).content).toBe('![](../media/a.png)\n')
+    expect(await keepRowCreatedTime(join(root, 'index.md'), 'x\n')).toBe('x\n') // not a row: as it is
   })
   it('never touches hidden files or folders', async () => {
     const root = workspace()
