@@ -1,13 +1,13 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { mkdtempSync, writeFileSync, existsSync } from 'fs'
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { createHash } from 'crypto'
 import { createServer, type Server, type ServerResponse } from 'http'
 import type { AddressInfo } from 'net'
-import { CLIENT_ID, NeedsLogin, login, tokenSource, tokenStore, type Cipher, type Saved } from './hkbAuth'
+import { CLIENT_ID, NeedsLogin, checkHkb, login, tokenSource, tokenStore, type Cipher, type Saved } from './hkbAuth'
 import { httpApi } from '../server/hkb'
-import { hkbConnection } from './hkbDesktop'
+import { hkbConnection, hkbOrigin, hkbWorkspaces } from './hkbDesktop'
 import { createCore, type Host } from './core'
 
 const plainCipher: Cipher = { available: () => true, encrypt: (t) => Buffer.from(t, 'utf8').reverse(), decrypt: (d) => Buffer.from(d).reverse().toString('utf8') }
@@ -47,6 +47,10 @@ async function fakeHkb() {
         const r = form.get('refresh_token') ?? ''
         if (refusing || !refresh.delete(r)) return json(res, 400, { error: 'invalid_grant' })
         return json(res, 200, issue())
+      }
+      if (url.pathname === '/.well-known/oauth-authorization-server') {
+        const o = `http://${req.headers.host}`
+        return json(res, 200, { issuer: o, authorization_endpoint: `${o}/oauth/authorize`, token_endpoint: `${o}/oauth/token` })
       }
       if (url.pathname === '/oauth/revoke') { revoked.push(form.get('token') ?? ''); return json(res, 200, {}) }
       const token = (req.headers.authorization ?? '').replace(/^Bearer /, '')
@@ -428,5 +432,132 @@ describe('HKB in the desktop app', () => {
     const reading = s.load()
     await expect(saving).rejects.toThrow('đĩa đầy')
     expect((await reading)!.refresh).toBe('r')
+  })
+})
+
+describe('HKB workspaces (hant-notidian#104)', () => {
+  const setup = async () => {
+    hkb = await fakeHkb()
+    const h = hkb
+    const host: Host = {
+      dataDir: dir(), who: () => 'đại ca', emit: () => undefined,
+      pickFile: async () => null, pickFolder: async () => null, saveFile: async () => null,
+      openPath: async () => '', showItem: () => undefined,
+      openExternal: async (url) => { await h.approve(url) }
+    }
+    const core = createCore(host)
+    const spaces = hkbWorkspaces(core, host, { cipher: plainCipher })
+    host.opened = (ws) => spaces.opened(ws)
+    const names = async () => ((await core.handlers['pages:list']()) as { path: string }[]).map((n) => n.path)
+    return { h, host, core, spaces, names }
+  }
+
+  it('takes the HKB address the owner types: https, or http on this machine only; the path is dropped', () => {
+    expect(hkbOrigin(' kb.example.org/mcp ')).toBe('https://kb.example.org')
+    expect(hkbOrigin('https://kb.example.org/notes?x=1')).toBe('https://kb.example.org')
+    expect(hkbOrigin('http://127.0.0.1:8080')).toBe('http://127.0.0.1:8080')
+    expect(() => hkbOrigin('http://kb.example.org')).toThrow('https://')
+    expect(() => hkbOrigin('ftp://kb.example.org')).toThrow('https://')
+    expect(() => hkbOrigin('https://u:p@kb.example.org')).toThrow()
+    expect(() => hkbOrigin('   ')).toThrow('Nhập địa chỉ HKB')
+  })
+
+  it('opens no browser for an address where no HKB answers', async () => {
+    const srv = createServer((_q, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<html>a blog</html>') })
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok))
+    const origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+    const opened: string[] = []
+    try {
+      await expect(checkHkb(origin)).rejects.toThrow('Không thấy HKB')
+      await expect(login({ origin, openExternal: async (u) => { opened.push(u) } })).rejects.toThrow('Không thấy HKB')
+      expect(opened).toEqual([])
+    } finally { srv.close() }
+  })
+
+  it('an added HKB is a workspace of its own: HKB/ shows only while it is open, and comes back without signing in', async () => {
+    const { h, host, core, spaces, names } = await setup()
+    const notes = dir()
+    writeFileSync(join(notes, 'Riêng.md'), '# Riêng\n')
+    await core.handlers['workspace:open'](notes)
+    expect(await names()).not.toContain('HKB')
+
+    const ws = await spaces.add(`${h.origin}/mcp`)
+    expect(core.root()).toBe(ws)
+    expect(ws.startsWith(join(host.dataDir, 'hkb'))).toBe(true) // the machine's data folder, never OneDrive
+    expect(await spaces.originOf(ws)).toBe(h.origin)
+    expect(spaces.status()).toMatchObject({ workspace: true, state: 'on', origin: h.origin })
+    expect(await core.handlers['workspace:recent']()).toEqual([ws, notes])
+    const locs = (await core.handlers['workspace:locations']()) as { path: string; hkb?: string }[]
+    expect(locs.map((l) => l.path)).toEqual([ws, notes])
+    await new Promise((ok) => setTimeout(ok, 100)) // the first read of HKB's index
+    expect(await names()).toContain('HKB')
+    expect(await names()).not.toContain('Riêng.md')
+
+    await core.handlers['workspace:open'](notes) // back to the folder: no HKB there
+    expect(spaces.status()).toMatchObject({ workspace: false })
+    expect(await names()).not.toContain('HKB')
+    expect(existsSync(join(notes, 'HKB'))).toBe(false)
+
+    const logins = h.seen.filter((x) => x.path === '/oauth/token').length
+    await core.handlers['workspace:open'](ws) // and to HKB again: the saved sign-in, no browser
+    expect(spaces.status()).toMatchObject({ workspace: true, state: 'on' })
+    await new Promise((ok) => setTimeout(ok, 100))
+    expect(await names()).toContain('HKB')
+    expect(h.seen.filter((x) => x.path === '/oauth/token').length).toBe(logins)
+
+    // a restart: the HKB workspace is reopened with its sign-in
+    const core2 = createCore(host)
+    const spaces2 = hkbWorkspaces(core2, host, { cipher: plainCipher })
+    host.opened = (w) => spaces2.opened(w)
+    expect(await core2.openLast()).toBe(ws)
+    expect(spaces2.status()).toMatchObject({ workspace: true, state: 'on' })
+    spaces2.close()
+    core2.close()
+    spaces.close()
+    core.close()
+  })
+
+  it('removing an HKB workspace from the list signs it out on HKB; signing out keeps it, asking to sign in', async () => {
+    const { h, core, spaces, names } = await setup()
+    const ws = await spaces.add(h.origin)
+    expect((await spaces.logout()).state).toBe('off')
+    expect(h.revoked).toHaveLength(1)
+    expect(await core.handlers['workspace:recent']()).toEqual([ws]) // still in the list
+    expect(await names()).not.toContain('HKB')
+    expect((await spaces.login()).state).toBe('on') // signs in again from the workspace
+    await core.handlers['workspace:remove'](ws)
+    expect(h.revoked).toHaveLength(2)
+    await core.handlers['workspace:open'](ws) // opened again after removal: no sign-in left
+    expect(spaces.status()).toMatchObject({ workspace: true, state: 'off' })
+    spaces.close()
+    core.close()
+  })
+
+  it('an ordinary folder named like an HKB workspace, outside the data folder, is not one', async () => {
+    const { h, spaces } = await setup()
+    const fake = dir()
+    mkdirSync(join(fake, '.workspace'), { recursive: true })
+    writeFileSync(join(fake, '.workspace', 'hkb.json'), JSON.stringify({ origin: h.origin }))
+    expect(await spaces.originOf(fake)).toBeNull()
+    spaces.close()
+  })
+
+  it('the one sign-in of the first desktop version becomes an HKB workspace at the end of the list', async () => {
+    const { h, host, core, spaces } = await setup()
+    const notes = dir()
+    await core.handlers['workspace:open'](notes)
+    const saved = await login({ origin: h.origin, openExternal: async (url) => { await h.approve(url) } })
+    const old = join(host.dataDir, 'hkb-signin.bin')
+    await tokenStore(old, plainCipher).save(saved)
+    const { appendRecent } = await import('./recent')
+    await spaces.migrate(old, plainCipher, (ws) => appendRecent(join(host.dataDir, 'recent.json'), ws))
+    expect(existsSync(old)).toBe(false)
+    const list = (await core.handlers['workspace:recent']()) as string[]
+    expect(list[0]).toBe(notes) // the folder still opens first
+    expect(await spaces.originOf(list[1]!)).toBe(h.origin)
+    await core.handlers['workspace:open'](list[1])
+    expect(spaces.status()).toMatchObject({ workspace: true, state: 'on' })
+    spaces.close()
+    core.close()
   })
 })

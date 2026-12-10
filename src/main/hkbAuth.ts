@@ -10,7 +10,6 @@ import { promises as fs } from 'fs'
 import { createServer, type Server } from 'http'
 import { dirname } from 'path'
 
-export const HKB_ORIGIN = 'https://kb.hantsolo.com'
 export const CLIENT_ID = 'notidian-desktop'
 const LOGIN_TIMEOUT = 10 * 60_000
 /** A token this close to expiry is refreshed before use. */
@@ -55,19 +54,36 @@ const page = (title: string, text: string) =>
   `<h1 style="font-size:1.4rem">${title}</h1><p>${text}</p></body>`
 
 /**
+ * Make sure an HKB answers at this address before its login page opens in the browser: its OAuth metadata names this
+ * origin as issuer and HKB's own login page. Another site would otherwise get a browser tab asking for a password.
+ */
+export async function checkHkb(origin: string): Promise<void> {
+  let meta: { issuer?: unknown; authorization_endpoint?: unknown } = {}
+  try {
+    const r = await fetch(`${origin}/.well-known/oauth-authorization-server`, { signal: AbortSignal.timeout(TOKEN_TIMEOUT), headers: { Accept: 'application/json' } })
+    if (r.ok) meta = ((await r.json().catch(() => null)) ?? {}) as typeof meta
+  } catch (e) {
+    throw new Error(`Không kết nối được HKB ở ${origin}: ${(e as Error).message}`)
+  }
+  const same = (v: unknown) => typeof v === 'string' && v.replace(/\/+$/, '') === origin
+  if (!same(meta.issuer) || meta.authorization_endpoint !== `${origin}/oauth/authorize`) throw new Error(`Không thấy HKB ở ${origin}`)
+}
+
+/**
  * Open HKB's login page in the browser and wait for it to send the code back to a listener on 127.0.0.1, then trade
  * the code for tokens. Rejects when the owner cancels on the page, when the answer does not match this attempt
  * (state), or after ten minutes.
  */
 export async function login(opts: {
-  origin?: string
+  origin: string
   openExternal: (url: string) => Promise<unknown>
   timeoutMs?: number
   now?: () => number
   signal?: AbortSignal
 }): Promise<Saved> {
-  const origin = new URL(opts.origin ?? HKB_ORIGIN).origin
+  const origin = new URL(opts.origin).origin
   const now = opts.now ?? Date.now
+  await checkHkb(origin)
   const { verifier, challenge } = pkce()
   const state = b64url(randomBytes(16))
   let server: Server | undefined

@@ -20,7 +20,7 @@ import { NewDatabase } from './NewDatabase'
 import { TrashView } from './TrashView'
 import { CommentsPanel } from './CommentsPanel'
 import type { Thread } from '../../main/comments'
-import { Onboarding, type Location } from './Onboarding'
+import { Onboarding, HkbSignIn, placeLabel, type Location } from './Onboarding'
 import { Logo } from './Logo'
 import { usePanel } from './panels'
 import { describeSync, type Notice } from './syncNotice'
@@ -284,6 +284,11 @@ export function App() {
       setStatus((e as Error).message)
     }
   }
+  /** Sign in to the HKB at this address, then open its workspace (hant-notidian#104); the error goes to the form. */
+  const addHkb = async (url: string) => {
+    await leaveFor(() => window.api.hkbAdd(url))
+  }
+  const hkbChanged = () => { void refresh(); void loadTree().catch(() => undefined) }
   const createWorkspace = async (parent: string, name: string) => {
     try {
       await leaveFor(() => window.api.createWorkspace(parent, name))
@@ -760,7 +765,7 @@ export function App() {
   if (!root)
     return (
       <>
-        <Onboarding mode="first" recent={places} oneDrive={oneDrives} onChoose={choose} onOpen={switchTo} onCreate={createWorkspace} />
+        <Onboarding mode="first" recent={places} oneDrive={oneDrives} onChoose={choose} onOpen={switchTo} onCreate={createWorkspace} onAddHkb={web ? undefined : addHkb} />
         {status && <p role="alert" className="status" style={{ textAlign: 'center' }}>{status}</p>}
       </>
     )
@@ -771,7 +776,8 @@ export function App() {
                   {typeof page.data['icon'] === 'string' && page.data['icon'] ? page.data['icon'] : tr('☺ Thêm icon')}
                 </button>
   )
-  const wsName = root.split(/[\\/]/).filter(Boolean).pop() ?? root
+  const here = places.find((p) => p.path.toLowerCase() === root.toLowerCase())
+  const { name: wsName, detail: wsDetail } = placeLabel(here ?? { path: root, inOneDrive: false })
 
   return (
     <div className="app">
@@ -780,27 +786,29 @@ export function App() {
         <div className="switcher">
           <button className="wsbtn" aria-haspopup="menu" aria-expanded={switcher} onClick={() => setSwitcher(!switcher)}>
             <span aria-hidden="true"><Logo size={28} /></span>
-            <span className="wsname"><strong>{wsName}</strong><span className="ws">{root}</span></span>
+            <span className="wsname"><strong>{wsName}</strong><span className="ws">{wsDetail}</span></span>
             <span aria-hidden="true">⇅</span>
           </button>
           {switcher && (
             <div role="menu" className="menu" aria-label={tr('Chuyển workspace')}>
               {!web && places.map((r, i) => (
                 <div key={r.path} className="wsrow">
-                  <button role="menuitem" onClick={() => switchTo(r.path)} title={r.path}>
-                    {r.path.toLowerCase() === root.toLowerCase() ? '✓ ' : ''}{r.path}
-                    <span className="status"> · {r.inOneDrive ? 'OneDrive' : tr('chỉ trên máy này')}{i < 9 ? ` · Ctrl ${i + 1}` : ''}</span>
+                  <button role="menuitem" onClick={() => switchTo(r.path)} title={r.hkb ?? r.path}>
+                    {r.path.toLowerCase() === root.toLowerCase() ? '✓ ' : ''}{r.hkb ? `HKB · ${placeLabel(r).detail}` : r.path}
+                    <span className="status">{r.hkb ? '' : ` · ${r.inOneDrive ? 'OneDrive' : tr('chỉ trên máy này')}`}{i < 9 ? ` · Ctrl ${i + 1}` : ''}</span>
                   </button>
                   {r.path.toLowerCase() !== root.toLowerCase() && <button role="menuitem" aria-label={tr('Gỡ {path} khỏi danh sách (không xoá file)', { path: r.path })} title={tr('Gỡ khỏi danh sách (không xoá file)')} onClick={() => forget(r.path)}>✕</button>}
                 </div>
               ))}
               {!web && <button role="menuitem" onClick={addWorkspace}>{tr('+ Thêm / mở workspace…')}</button>}
               <button role="menuitem" onClick={() => { setSwitcher(false); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>{tr('Lưu trữ & đồng bộ')}</button>
-              {!web && <button role="menuitem" onClick={() => { setSwitcher(false); void window.api.revealWorkspace() }}>{tr('Mở trong Explorer')}</button>}
-              {!web && <button role="menuitem" onClick={() => forget(root).then(() => setSwitcher(false))}>{tr('Gỡ khỏi danh sách (không xoá file)')}</button>}
+              {!web && !here?.hkb && <button role="menuitem" onClick={() => { setSwitcher(false); void window.api.revealWorkspace() }}>{tr('Mở trong Explorer')}</button>}
+              {!web && here?.hkb && <button role="menuitem" onClick={() => { setSwitcher(false); void window.api.hkbLogout().then(hkbChanged, (e: Error) => setStatus(e.message)) }}>{tr('Ngắt kết nối HKB')}</button>}
+              {!web && <button role="menuitem" onClick={() => forget(root).then(() => setSwitcher(false))}>{here?.hkb ? tr('Gỡ HKB khỏi danh sách (đăng xuất)') : tr('Gỡ khỏi danh sách (không xoá file)')}</button>}
             </div>
           )}
         </div>
+        {!web && here?.hkb && <HkbSignIn key={root} onChanged={hkbChanged} />}
         <button onClick={() => setSearching(true)}>{tr('Tìm kiếm')} <span style={{ float: 'right', color: 'var(--muted)' }}>{keymap.search ? displayKey(keymap.search, isMac) : ''}</span></button>
         <button onClick={() => void newPage()}>{tr('+ Trang mới')}</button>
         <button onClick={() => void act(() => go('newdb'))}>{tr('+ Database mới')}</button>
@@ -820,7 +828,7 @@ export function App() {
         <FileTree nodes={tree} active={page?.path ?? textPath} openDirs={openDirs} onToggle={toggleDir} onOpen={openNode} onMenu={showMenu} onMove={(from, to) => void moveTo(from, to)} onCopy={(from, to) => void copyTo(from, to)} flash={flash} />
         <div className="side-gap" onContextMenu={(e) => showMenu(e, null)} />
         <div style={{ marginTop: 'auto' }} className="side-foot">
-          {!web && inOneDrive !== null && (
+          {!web && !here?.hkb && inOneDrive !== null && (
             <div className="syncline" role="status">{inOneDrive ? tr('✓ Trong thư mục OneDrive') : tr('⚠ Không nằm trong OneDrive')}</div>
           )}
           <button onClick={() => void act(() => go('trash'))}>{tr('Thùng rác')}</button>
@@ -844,7 +852,7 @@ export function App() {
             onOpen={switchTo}
             onCreate={(parent, name) => (onboardMode === 'move' ? void moveWorkspace(parent) : void createWorkspace(parent, name))}
             onCancel={() => setView('page')}
-            onHkbChanged={() => { void refresh(); void loadTree().catch(() => undefined) }}
+            onAddHkb={web || onboardMode === 'move' ? undefined : addHkb}
           />
           </>
         ) : view === 'conflicts' ? (

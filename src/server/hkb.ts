@@ -23,7 +23,7 @@ const CONFLICTS = `${MIRROR}/Xung đột`
 
 export interface HkbConfig {
   url: string // e.g. http://127.0.0.1:8743
-  host?: string // Host header HKB expects (kb.hantsolo.com)
+  host?: string // Host header HKB expects (its public host name)
   /** The web server's shared key (`/internal/notes/*`). */
   key?: string
   /**

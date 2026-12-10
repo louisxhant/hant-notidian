@@ -7,8 +7,8 @@ import { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, safeStorage 
 import { isImage } from './attachments'
 import { safeJoin } from './workspace'
 import { createCore, type Host } from './core'
-import { tokenStore } from './hkbAuth'
-import { hkbConnection } from './hkbDesktop'
+import { appendRecent } from './recent'
+import { hkbWorkspaces } from './hkbDesktop'
 
 // Pasted/attached images are shown through this scheme (the page itself cannot load file:// URLs).
 protocol.registerSchemesAsPrivileged([{ scheme: 'notidian-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
@@ -45,16 +45,20 @@ const host: Host = {
   }
 }
 const core = createCore(host)
-// HKB as a knowledge base (hant-notidian#102): the sign-in is kept encrypted in this machine's data folder
-const hkb = hkbConnection(core, host, tokenStore(join(host.dataDir, 'hkb-signin.bin'), {
+// HKB workspaces (hant-notidian#102, #104): each sign-in is kept encrypted in this machine's data folder
+const cipher = {
   // Linux without a keyring falls back to a fixed key ('basic_text'): no real encryption, so nothing is written
   available: () => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
-  encrypt: (t) => safeStorage.encryptString(t),
-  decrypt: (d) => safeStorage.decryptString(d)
-}), process.env['NOTIDIAN_HKB_ORIGIN'] ? { origin: process.env['NOTIDIAN_HKB_ORIGIN'] } : {})
+  encrypt: (t: string) => safeStorage.encryptString(t),
+  decrypt: (d: Buffer) => safeStorage.decryptString(d)
+}
+const hkb = hkbWorkspaces(core, host, { cipher })
+host.opened = (ws) => hkb.opened(ws)
 core.handlers['hkb:status'] = () => hkb.status()
+core.handlers['hkb:add'] = (url: string) => hkb.add(String(url ?? ''))
 core.handlers['hkb:login'] = () => hkb.login()
 core.handlers['hkb:logout'] = () => hkb.logout()
+core.handlers['hkb:cancel'] = () => hkb.cancel()
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -92,6 +96,8 @@ app.on('second-instance', () => {
 
 app.whenReady().then(async () => {
   if (!single) return
+  // the one HKB sign-in of the first desktop version becomes an HKB workspace
+  await hkb.migrate(join(host.dataDir, 'hkb-signin.bin'), cipher, (ws) => appendRecent(join(host.dataDir, 'recent.json'), ws)).catch(() => undefined)
   // Lets automated runs open a workspace without the native folder dialog.
   const preset = process.env['NOTIDIAN_WORKSPACE']
   if (preset) await core.open(preset, { remember: false })
@@ -106,7 +112,6 @@ app.whenReady().then(async () => {
       return new Response('Not found', { status: 404 })
     }
   })
-  await hkb.resume()
   // looked up on every call: connecting HKB lays its handlers over the workspace ones (and disconnecting takes them off)
   for (const channel of Object.keys(core.handlers)) {
     ipcMain.handle(channel, (_e, ...args) => {

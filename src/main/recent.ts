@@ -39,3 +39,13 @@ export async function removeRecent(file: string, ws: string): Promise<string[]> 
   await fs.writeFile(file, JSON.stringify(next, null, 2), 'utf8')
   return next
 }
+
+/** Put a workspace at the end of the switcher, leaving the one to reopen first as it is. */
+export async function appendRecent(file: string, ws: string): Promise<string[]> {
+  const list = await loadRecent(file)
+  if (list.some((p) => p.toLowerCase() === ws.toLowerCase())) return list
+  const next = [...list, ws].slice(0, MAX)
+  await fs.mkdir(dirname(file), { recursive: true })
+  await fs.writeFile(file, JSON.stringify(next, null, 2), 'utf8')
+  return next
+}

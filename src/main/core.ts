@@ -58,6 +58,8 @@ export interface Host {
    * When set, the workspace is fixed (web server): switching, creating or moving workspaces is refused.
    */
   fixedWorkspace?: boolean
+  /** A workspace was just opened (desktop: an HKB workspace shows its HKB, any other takes it away). */
+  opened?(ws: string): Promise<void>
 }
 
 export type Handler = (...args: any[]) => unknown
@@ -183,6 +185,7 @@ export function createCore(host: Host): Core {
     index = openIndex(ws)
     watchRoot()
     if (opts.remember !== false) await addRecent(recentFile(), ws)
+    await host.opened?.(ws).catch(() => undefined) // HKB unreachable: the workspace opens all the same
   }
 
   const h: Record<string, Handler> = {
@@ -203,10 +206,12 @@ export function createCore(host: Host): Core {
     },
     'files:kind': (rel: string) => entryKind(need(), rel),
     'workspace:current': () => root,
-    // HKB as a knowledge base (hant-notidian#102): the desktop app replaces these; on the web HKB is always there
+    // HKB workspaces (hant-notidian#102, #104): the desktop app replaces these; on the web HKB is always there
     'hkb:status': () => ({ available: false, state: 'off', origin: '', persistent: false }),
+    'hkb:add': () => { throw new Error('Thêm HKB chỉ có trên bản desktop') },
     'hkb:login': () => { throw new Error('Đăng nhập HKB chỉ có trên bản desktop') },
     'hkb:logout': () => ({ available: false, state: 'off', origin: '', persistent: false }),
+    'hkb:cancel': () => ({ available: false, state: 'off', origin: '', persistent: false }),
     'workspace:recent': async () => (host.fixedWorkspace ? (root ? [root] : []) : existingOnly(await loadRecent(recentFile()))),
     'workspace:open': async (ws: string) => {
       fixed()
@@ -436,6 +441,7 @@ export function createCore(host: Host): Core {
       root = last
       index = openIndex(last)
       watchRoot()
+      await host.opened?.(last).catch(() => undefined) // an HKB workspace shows its HKB at start too
       return last
     },
     root: () => root,
