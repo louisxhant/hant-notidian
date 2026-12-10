@@ -592,10 +592,10 @@ export function App() {
       if (pageRef.current?.path === c.path) { shown.current = { path: c.path, body: read.body }; setPage({ ...read, key: `${c.path}@${read.hkb?.version ?? Date.now()}` }) }
       return
     }
-    // HKB changed it again since the bar showed it: overwrite only what the owner has seen
-    if (c.hkb !== null && read.body !== c.hkb) {
+    // HKB changed it again since the bar showed it, or the bar could not show it yet: overwrite only what the owner has seen
+    if (c.hkb === null || read.body !== c.hkb) {
       setClash({ ...c, hkb: read.body })
-      throw new Error(tr('HKB lại vừa đổi trang này: xem lại chỗ khác nhau rồi chọn.'))
+      throw new Error(c.hkb === null ? tr('Đã đọc được bản HKB: xem chỗ khác nhau rồi chọn.') : tr('HKB lại vừa đổi trang này: xem lại chỗ khác nhau rồi chọn.'))
     }
     // over the version HKB holds now: what changed there since is replaced by this text (HKB keeps it in its history)
     if (read.hkb) hkbBase.current.set(c.path, read.hkb.version)
@@ -867,7 +867,7 @@ export function App() {
                   <button onClick={() => void act(() => settleClash('mine'))}>{tr('Ghi đè bằng bản của tôi')}</button>
                   <details>
                     <summary>{tr('Xem chỗ khác nhau')}</summary>
-                    <DiffView a={clash.hkb ?? ''} b={clash.mine} onlyA={tr('chỉ có ở bản HKB')} onlyB={tr('chỉ có ở bản của bạn')} rest={tr('mở trang trên HKB để xem hết')} />
+                    {clash.hkb === null ? <p>{tr('Chưa đọc được bản HKB: bấm “Ghi đè” để đọc lại rồi xem.')}</p> : <DiffView a={clash.hkb} b={clash.mine} onlyA={tr('chỉ có ở bản HKB')} onlyB={tr('chỉ có ở bản của bạn')} rest={tr('mở trang trên HKB để xem hết')} />}
                   </details>
                 </div>
               )}
