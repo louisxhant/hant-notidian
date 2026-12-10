@@ -24,10 +24,12 @@ import { Onboarding, type Location } from './Onboarding'
 import { Logo } from './Logo'
 import { usePanel } from './panels'
 import { describeSync, type Notice } from './syncNotice'
+import { DiffView } from './DiffView'
 import { isWeb } from './webapi'
 import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
-interface Page { path: string; data: Record<string, unknown>; body: string; key?: string } // key: the path it was opened under, kept across a rename
+// key: the path it was opened under, kept across a rename; hkb: an HKB document (web), its version and read-only flag
+interface Page { path: string; data: Record<string, unknown>; body: string; key?: string; hkb?: { version: string; readonly: boolean } }
 
 const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
@@ -126,6 +128,17 @@ export function App() {
   const inFollow = useRef(false)
   const nav = useRef(0) // counts what the user opened (page, file, database, view): a late default must not replace it
   const writing = useRef<Promise<void>>(Promise.resolve())
+  /** HKB documents (web, hant-notidian#86): the version each was last read or saved at, sent with the next save. */
+  const hkbBase = useRef(new Map<string, string>())
+  /** An HKB document HKB changed while it had an edit here: nothing is saved over it until the user chooses. */
+  const [clash, setClash] = useState<{ path: string; hkb: string | null; mine: string } | null>(null) // hkb null: not read yet
+  const clashRef = useRef(clash)
+  /** The text the open page's editor shows, as last read or saved: what a live reload compares HKB's text with. */
+  const shown = useRef<{ path: string; body: string } | null>(null)
+  const saves = useRef(0) // counts saves started: a live reload that a save overtook is dropped
+  clashRef.current = clash
+  // a page opened or reloaded: its editor starts from this text
+  useEffect(() => { shown.current = page ? { path: page.path, body: page.body } : null }, [page?.path, page?.key])
   const flush = useCallback(async () => {
     await textCtl.current?.flush()
     window.clearTimeout(timer.current)
@@ -146,9 +159,23 @@ export function App() {
       p.md = await window.api.relinkPending(r.from, r.to, p.path, p.md).catch(() => p.md)
     }
     if (p) {
-      const w = window.api.writePage(p.path, p.data, p.md)
+      // an HKB document whose clash is not settled: the edit waits for the user's choice
+      if (clashRef.current?.path === p.path) { pending.current = p; throw new Error(tr('HKB vừa có bản mới của trang này: chọn giữ bản nào ở thanh phía trên.')) }
+      saves.current++
+      const w = window.api.writePage(p.path, p.data, p.md, hkbBase.current.get(p.path))
       writing.current = w.then(() => undefined, () => undefined)
-      await w
+      try {
+        const r = await w
+        if (r && r.hkb) hkbBase.current.set(p.path, r.hkb.version)
+        if (pageRef.current?.path === p.path) shown.current = { path: p.path, body: p.md }
+      } catch (e) {
+        if (!String((e as Error).message).includes('HKB_CHANGED')) throw e
+        // HKB holds another version: keep the edit, show both, overwrite nothing
+        if (!pending.current) pending.current = p
+        const now = await window.api.readPage(p.path).catch(() => null)
+        setClash({ path: p.path, hkb: now?.body ?? null, mine: pending.current.md })
+        throw new Error(tr('HKB vừa có bản mới của trang này: chọn giữ bản nào ở thanh phía trên.'))
+      }
     }
   }, [])
 
@@ -212,7 +239,11 @@ export function App() {
     await flush()
     setTextPath(null)
     setOutline([])
-    setPage(await window.api.readPage(p))
+    const read = await window.api.readPage(p)
+    if (read.hkb) hkbBase.current.set(read.path, read.hkb.version)
+    // an HKB document keyed by its version: opened again at a newer one, the editor shows that text, never the older
+    // text under the newer version (a save would then overwrite HKB's change unseen)
+    setPage(read.hkb ? { ...read, key: `${read.path}@${read.hkb.version}` } : read)
     // reopening a row of the same database (version restore, reload after a sync) keeps the row header
     setRowDb((cur) => db ?? (cur && p.startsWith(`${cur}/`) && !p.slice(cur.length + 1).includes('/') ? cur : null))
     setOpenDb(null)
@@ -529,8 +560,56 @@ export function App() {
     ]
   }
 
+  /** An HKB document changed in HKB while open here with nothing unsaved: take HKB's text (hant-notidian#86). */
+  const liveReload = async (path: string) => {
+    const started = saves.current
+    await writing.current
+    if (pending.current || pageRef.current?.path !== path) return
+    const read = await window.api.readPage(path).catch((e: Error) => e)
+    // typing may have started, a save run, or another page been opened, while HKB answered
+    if (pending.current || saves.current !== started || pageRef.current?.path !== path) return
+    if (read instanceof Error) { setStatus(tr('Lỗi đọc: {error}', { error: read.message })); return }
+    if (read.hkb) hkbBase.current.set(path, read.hkb.version)
+    if (shown.current?.path === path && read.body === shown.current.body) return // the editor shows this text already
+    shown.current = { path, body: read.body }
+    setPage({ ...read, key: `${path}@${read.hkb?.version ?? Date.now()}` }) // a new key: the editor shows the new text
+  }
+  /** HKB changed a document again while its clash is open: the bar compares with what HKB holds now. */
+  const refreshClash = async (path: string) => {
+    const read = await window.api.readPage(path).catch(() => null)
+    if (read) setClash((cur) => (cur?.path === path ? { ...cur, hkb: read.body } : cur))
+  }
+  /** The clash on an HKB document settled: take HKB's version, or save this one over it. */
+  const settleClash = async (keep: 'hkb' | 'mine') => {
+    const c = clashRef.current
+    if (!c) return
+    setNotices((l) => l.filter((x) => x.path !== c.path)) // "HKB updated it": answered by this choice
+    const read = await window.api.readPage(c.path)
+    if (keep === 'hkb') {
+      if (pending.current?.path === c.path) { window.clearTimeout(timer.current); pending.current = null }
+      setClash(null)
+      if (read.hkb) hkbBase.current.set(c.path, read.hkb.version)
+      if (pageRef.current?.path === c.path) { shown.current = { path: c.path, body: read.body }; setPage({ ...read, key: `${c.path}@${read.hkb?.version ?? Date.now()}` }) }
+      return
+    }
+    // HKB changed it again since the bar showed it, or the bar could not show it yet: overwrite only what the owner has seen
+    if (c.hkb === null || read.body !== c.hkb) {
+      setClash((cur) => (cur?.path === c.path ? { ...cur, hkb: read.body } : cur)) // typing meanwhile, or a choice made, stays
+      throw new Error(c.hkb === null ? tr('Đã đọc được bản HKB: xem chỗ khác nhau rồi chọn.') : tr('HKB lại vừa đổi trang này: xem lại chỗ khác nhau rồi chọn.'))
+    }
+    // over the version HKB holds now: what changed there since is replaced by this text (HKB keeps it in its history)
+    if (read.hkb) hkbBase.current.set(c.path, read.hkb.version)
+    if (!pending.current) pending.current = { path: c.path, data: {}, md: c.mine }
+    setClash(null)
+    clashRef.current = null
+    await flush()
+    setStatus(tr('Đã lưu vào HKB'))
+  }
+
   /** Load the version another machine wrote; edits typed since the notice must not be saved over it. */
   const reload = (path: string) => {
+    // the page with an open clash stays: its edit is saved nowhere else
+    if (clashRef.current) { setStatus(tr('HKB vừa có bản mới của trang này: chọn giữ bản nào ở thanh phía trên.')); return }
     if (pending.current?.path === path) {
       if (!window.confirm(tr('Bạn có chỗ chưa lưu. Tải lại sẽ bỏ phần đó và lấy bản từ máy khác. Tiếp tục?'))) return
       window.clearTimeout(timer.current)
@@ -562,10 +641,11 @@ export function App() {
 
   const onChange = useCallback(
     (md: string) => {
-      if (!page) return
+      if (!page || page.hkb?.readonly) return
       setStatus(tr('Đang soạn…'))
       window.clearTimeout(timer.current)
       pending.current = { path: page.path, data: page.data, md }
+      if (clashRef.current?.path === page.path) setClash({ ...clashRef.current, mine: md }) // the bar's diff follows the typing
       timer.current = window.setTimeout(async () => {
         try {
           await flush()
@@ -592,6 +672,11 @@ export function App() {
         window.clearTimeout(treeQueued)
         treeQueued = window.setTimeout(() => void loadTree().catch(() => undefined), 500)
         return
+      }
+      // HKB changed the open document and nothing here is unsaved: show HKB's text at once
+      if (e.kind === 'page-changed' && e.live && e.path === pageRef.current?.path) {
+        if (clashRef.current?.path === e.path) void refreshClash(e.path)
+        else if (pending.current === null && !clashRef.current) void liveReload(e.path)
       }
       const n = describeSync(e, pageRef.current?.path ?? null, pending.current !== null)
       window.clearTimeout(queued)
@@ -760,24 +845,39 @@ export function App() {
             <div className={fullWidth ? 'doc full' : 'doc'}>
               <div className="pagebar">
                 <span className="status" role="status">{status}</span>
-                <button aria-pressed={showComments} onClick={() => { const v = !showComments; setShowComments(v); localStorage.setItem('showComments', v ? '1' : '0') }}>
-                  {tr('Bình luận ({open} mở · {done} xong)', { open: threads.filter((t) => !t.resolved).length, done: threads.filter((t) => t.resolved).length })}
-                </button>
-                <button onClick={() => setShowHistory(true)}>{tr('Lịch sử phiên bản')}</button>
-                {!web && <button onClick={() => window.api.reveal(page.path)}>{tr('Mở trong Explorer')}</button>}
-                <button onClick={deletePage}>{tr('Xoá trang')}</button>
+                {/* an HKB document has no comments, versions or icon here, and is not deleted from Notes (hant-notidian#86) */}
+                {!page.hkb && <>
+                  <button aria-pressed={showComments} onClick={() => { const v = !showComments; setShowComments(v); localStorage.setItem('showComments', v ? '1' : '0') }}>
+                    {tr('Bình luận ({open} mở · {done} xong)', { open: threads.filter((t) => !t.resolved).length, done: threads.filter((t) => t.resolved).length })}
+                  </button>
+                  <button onClick={() => setShowHistory(true)}>{tr('Lịch sử phiên bản')}</button>
+                  {!web && <button onClick={() => window.api.reveal(page.path)}>{tr('Mở trong Explorer')}</button>}
+                  <button onClick={deletePage}>{tr('Xoá trang')}</button>
+                </>}
                 <button aria-pressed={fullWidth} title={tr('Toàn chiều rộng')} onClick={() => { setFullWidth(!fullWidth); localStorage.setItem('fullWidth', fullWidth ? '0' : '1') }}>{fullWidth ? '⇥⇤' : '⇤⇥'}</button>
                 <button aria-pressed={right.open} title={right.open ? tr('Ẩn panel bên phải') : tr('Hiện panel bên phải')} aria-label={right.open ? tr('Ẩn panel bên phải') : tr('Hiện panel bên phải')} onClick={() => right.setOpen(!right.open)}>{right.open ? '⇥' : '⇤'}</button>
               </div>
-              {!rowDb && pageIcon}
+              {!rowDb && !page.hkb && pageIcon}
               {rowDb && <RowProps key={rowDb} db={rowDb} icon={pageIcon} id={page.path.split('/').pop()!.replace(/\.md$/, '')} beforeChange={flush} onBack={() => void openDatabase(rowDb)} onRenamed={(id) => { const to = `${rowDb}/${id}.md`; if (pending.current?.path === page.path) pending.current = { ...pending.current, path: to }; void open(to, rowDb) }} />}
-              <Editor key={page.key ?? page.path} initial={page.body} pagePath={page.path} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
+              {page.hkb?.readonly && <p className="notice-bar">{tr('Chỉ đọc: HKB tự ghi tài liệu này (log_session).')}</p>}
+              {clash?.path === page.path && (
+                <div className="notice-bar warn hkb-clash" role="alert">
+                  <p>{tr('HKB vừa có bản mới của trang này trong khi bạn đang sửa. Chưa có gì bị ghi đè.')}</p>
+                  <button onClick={() => void act(() => settleClash('hkb'))}>{tr('Lấy bản HKB (bỏ chỗ sửa)')}</button>
+                  <button onClick={() => void act(() => settleClash('mine'))}>{tr('Ghi đè bằng bản của tôi')}</button>
+                  <details>
+                    <summary>{tr('Xem chỗ khác nhau')}</summary>
+                    {clash.hkb === null ? <p>{tr('Chưa đọc được bản HKB: bấm “Ghi đè” để đọc lại rồi xem.')}</p> : <DiffView a={clash.hkb} b={clash.mine} onlyA={tr('chỉ có ở bản HKB')} onlyB={tr('chỉ có ở bản của bạn')} rest={tr('mở trang trên HKB để xem hết')} />}
+                  </details>
+                </div>
+              )}
+              <Editor key={page.key ?? page.path} initial={page.body} pagePath={page.path} readOnly={!!page.hkb?.readonly} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             {right.open && <div className="resizer" role="separator" aria-orientation="vertical" aria-label={tr('Kéo để đổi độ rộng')} title={tr('Kéo để đổi độ rộng, bấm đúp để về mặc định')} aria-valuenow={right.width} aria-valuemin={right.min} aria-valuemax={right.max} tabIndex={0} onPointerDown={right.startDrag} onKeyDown={right.onKey} onDoubleClick={right.reset} />}
             {right.open && <div className="rightcol" style={{ width: right.width }}>
               <TocPanel items={outline} onJump={(pos) => tiptap?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run()} />
               <BacklinksPanel key={'b' + page.path} page={page.path} onOpen={open} />
-              {showComments && <CommentsPanel key={page.path} page={page.path} selection={selection} threads={threads} onThreads={(t) => { if (pageRef.current?.path === page.path) setThreads(t) }} me={me} focusId={focusThread} composeSignal={compose} />}
+              {showComments && !page.hkb && <CommentsPanel key={page.path} page={page.path} selection={selection} threads={threads} onThreads={(t) => { if (pageRef.current?.path === page.path) setThreads(t) }} me={me} focusId={focusThread} composeSignal={compose} />}
             </div>}
           </div>
         ) : (

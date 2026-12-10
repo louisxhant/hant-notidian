@@ -13,6 +13,8 @@ import { createCore, type Core, type Host } from '../main/core'
 import { safeJoin } from '../main/workspace'
 import { realInside, appDataRefused } from '../main/files'
 import { createMirror, httpApi, MIRROR, type Mirror } from './hkb'
+import { createDocs, docPath, type HkbDocs } from './hkbDocs'
+import { hkbHandlers, moveOldCopies } from './hkbPages'
 
 export interface ServerConfig {
   workspace: string
@@ -102,6 +104,8 @@ export interface WebServer {
   server: Server
   core: Core
   mirror: Mirror | null
+  /** HKB documents, read and written in HKB (hant-notidian#86); null without HKB. */
+  docs: HkbDocs | null
   /** Address the server listens on, once started. */
   url(): string
   close(): Promise<void>
@@ -140,6 +144,11 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     showItem: notOnWeb('Mở trong Explorer'),
     openExternal: notOnWeb('Mở liên kết từ server') as Host['openExternal']
   }
+  // documents copied under HKB/ before hant-notidian#86 leave the workspace (kept in the data folder) before it opens
+  if (cfg.hkb) {
+    const moved = await moveOldCopies(cfg.workspace, cfg.dataDir, httpApi(cfg.hkb)).catch((e) => { console.error(`[hkb] không chuyển được bản sao cũ: ${(e as Error).message}`); return null })
+    if (moved) console.log(`[hkb] bản sao tài liệu HKB cũ đã chuyển vào ${moved.to}; đã gửi về HKB: ${moved.pushed.length}; để lại trong HKB/Xung đột: ${moved.kept.join(', ') || 'không có'}`)
+  }
   const core = createCore(host)
   await core.open(cfg.workspace, { remember: false })
   // a download nobody fetched must not stay in memory
@@ -150,9 +159,15 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
   sweep.unref()
 
   let mirror: Mirror | null = null
+  let docs: HkbDocs | null = null
   let soon: NodeJS.Timeout | null = null
   if (cfg.hkb) {
-    mirror = createMirror(cfg.workspace, join(cfg.dataDir, 'hkb-state.json'), httpApi(cfg.hkb))
+    const hkbApi = httpApi(cfg.hkb)
+    // a document HKB changed: open pages showing it reload (or warn, with an edit not saved yet)
+    docs = createDocs(hkbApi, { onChange: (p) => host.emit('sync:event', { kind: 'page-changed', path: `${MIRROR}/${p}`, live: true }) })
+    docs.start()
+    Object.assign(core.handlers, hkbHandlers({ ...core.handlers }, docs))
+    mirror = createMirror(cfg.workspace, join(cfg.dataDir, 'hkb-state.json'), hkbApi)
     mirror.start(cfg.hkb.pollMs)
   }
   /** An edit of an HKB page or task goes to HKB within a second, not at the next round. */
@@ -167,7 +182,8 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
    * (not the one that wrote) so they refresh and warn before overwriting.
    */
   const tellOthers = (from: string, path: string) => {
-    const msg = `event: sync:event\ndata: ${JSON.stringify({ kind: 'page-changed', path })}\n\n`
+    // an HKB document saved from one page: the others reload it as they do for a change made in HKB
+    const msg = `event: sync:event\ndata: ${JSON.stringify({ kind: 'page-changed', path, ...(docs && docPath(path) !== null ? { live: true } : {}) })}\n\n`
     for (const [res, client] of listeners) if (!from || client !== from) res.write(msg)
   }
 
@@ -346,6 +362,7 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     server,
     core,
     mirror,
+    docs,
     url() {
       const a = server.address()
       return typeof a === 'object' && a ? `http://${cfg.host}:${a.port}` : ''
@@ -353,6 +370,7 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     async close() {
       clearInterval(sweep)
       mirror?.stop()
+      docs?.stop()
       if (soon) clearTimeout(soon)
       for (const r of listeners.keys()) r.end()
       core.close()

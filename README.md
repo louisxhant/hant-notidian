@@ -28,12 +28,12 @@ NOTIDIAN_WORKSPACE=/đường/dẫn/workspace npm run serve   # http://127.0.0.1
 - Không có trên web: chuyển/tạo/di chuyển workspace (workspace cố định), mở trong Explorer, xuất/nhập thư mục, nhập Obsidian vault, khôi phục snapshot.
 - Server chỉ nghe `127.0.0.1` và không tự đăng nhập: phải đứng sau proxy có đăng nhập (HKB). `POST` chỉ nhận `application/json` hoặc `application/octet-stream` nên form từ trang khác không gửi được.
 - Biến môi trường: `NOTIDIAN_WORKSPACE` (bắt buộc), `NOTIDIAN_DATA` (chỉ mục tìm kiếm, snapshot; mặc định `~/.local/share/notidian`), `NOTIDIAN_WEB` (thư mục trang, mặc định `../web` cạnh server), `NOTIDIAN_HOST`, `NOTIDIAN_PORT` (8744), `NOTIDIAN_USER` (tên ghi trên bình luận), `NOTIDIAN_KEY` (nếu đặt, mọi request phải có header `X-Notidian-Key` bằng giá trị này), `NOTIDIAN_MAX_BODY_MB` (200).
-- Dữ liệu HKB (`NOTIDIAN_HKB_URL`, ví dụ `http://127.0.0.1:8743`; `NOTIDIAN_HKB_HOST`, ví dụ `kb.hantsolo.com`; khoá là `NOTIDIAN_HKB_KEY` hoặc `NOTIDIAN_KEY`; `NOTIDIAN_HKB_POLL_S`, mặc định 15): server chép tài liệu HKB thành trang trong `HKB/` và bảng tasks thành database `HKB/Tasks` (`src/server/hkb.ts`). Sửa ở đó thì sau khoảng một giây được ghi về HKB qua API nội bộ, HKB ghi revision như mọi lần ghi. HKB vẫn là bản gốc:
-  - Tài liệu bị sửa cả hai bên: trang giữ bản HKB, bản sửa trên Notidian nằm cạnh tên `<tên>-NOTIDIAN.md` (lần xung đột sau khi bản cũ chưa xử lý: `-NOTIDIAN-2.md`…) và hiện trong mục xung đột.
-  - `knowledge/journal.md` chỉ đọc.
-  - Task: chỉ gửi ô đã đổi. Nội dung trang bị sửa cả hai bên thì bản Notidian vào `HKB/Xung đột/`.
-  - Task nhạy cảm không hiện.
-  - Xoá hoặc đổi tên trang/dòng HKB trong Notidian không xoá gì ở HKB; vòng sau chép lại.
+- Dữ liệu HKB (`NOTIDIAN_HKB_URL`, ví dụ `http://127.0.0.1:8743`; `NOTIDIAN_HKB_HOST`, ví dụ `kb.hantsolo.com`; khoá là `NOTIDIAN_HKB_KEY` hoặc `NOTIDIAN_KEY`; `NOTIDIAN_HKB_POLL_S`, mặc định 15). HKB (SQLite) là nơi lưu duy nhất của tài liệu (#86):
+  - Tài liệu HKB hiện thành trang trong `HKB/` nhưng không có tệp nào trên đĩa: mở là đọc từ HKB, lưu là ghi thẳng vào HKB qua API nội bộ (HKB ghi revision như mọi lần ghi). Server giữ một bản trong RAM để đọc nhanh, bám theo luồng thay đổi `/internal/notes/changes` của HKB (`src/server/hkbDocs.ts`, `src/server/hkbPages.ts`).
+  - HKB sửa một trang đang mở (MCP, `log_session`, web HKB): trang tự tải lại trong một hai giây. Nếu đang có chỗ chưa lưu, Notes không ghi đè: thanh phía trên trang cho xem chỗ khác nhau và chọn lấy bản HKB hay ghi đè bằng bản của mình.
+  - `knowledge/journal.md` chỉ đọc. Đổi tên, xoá, icon, bình luận, lịch sử phiên bản của tài liệu HKB làm trên HKB.
+  - Lần khởi động đầu tiên của bản này chuyển các bản sao tài liệu bản cũ chép vào `HKB/` sang `<NOTIDIAN_DATA>/hkb-old-<thời điểm>/`. Bản sao có chỗ sửa mà mirror cũ chưa gửi thì được gửi về HKB, nếu HKB vẫn giữ đúng bản nó dựa vào. Chỗ sửa không gửi được (HKB cũng đã đổi, hoặc HKB từ chối) và các bản `-NOTIDIAN.md` cũ được chép vào `HKB/Xung đột/` để đại ca xử lý. Không hỏi được HKB thì chưa chuyển gì, lần khởi động sau thử lại.
+  - Bảng tasks vẫn là database `HKB/Tasks` chép từ HKB mỗi `NOTIDIAN_HKB_POLL_S` giây (`src/server/hkb.ts`); sửa ở đó thì khoảng một giây sau được ghi về HKB, chỉ gửi ô đã đổi. Nội dung trang task bị sửa cả hai bên thì bản Notidian vào `HKB/Xung đột/`. Task nhạy cảm không hiện. Xoá dòng trong Notidian không xoá task ở HKB; vòng sau chép lại.
 - Cần Node 24 (dùng `node:sqlite`). CI tạo release `web-<sha7>` mỗi lần merge vào `main`, gồm `notidian-web-<sha7>.tar.gz` (thư mục `server/` và `web/`) và tệp `.sha256`.
 
 ## Trạng thái
