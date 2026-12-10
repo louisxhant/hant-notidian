@@ -33,7 +33,10 @@ export async function renameEntry(root: string, rel: string, name: string): Prom
   const isPage = !isDir && rel.endsWith('.md')
   // a page keeps .md whatever is typed; a folder never ends in .md (it would pass for a page); any other file takes the
   // name exactly as typed, extension included
-  const next = isPage ? checkName(name.replace(/\.md$/i, '')) + '.md' : isDir ? checkName(name.replace(/\.md$/i, '')) : checkName(name)
+  // (typed without one, a file keeps its extension: "ảnh mới" for ảnh.png is ảnh mới.png, still an image)
+  const ext = /\.[^./]+$/.exec(basename(rel))?.[0] ?? ''
+  const typed = isPage || isDir || /\.[^./]+$/.test(name) ? name : name + ext
+  const next = isPage ? checkName(name.replace(/\.md$/i, '')) + '.md' : isDir ? checkName(name.replace(/\.md$/i, '')) : checkName(typed)
   const parent = dirname(rel) === '.' ? '' : dirname(rel).replace(/\\/g, '/')
   const to = parent ? `${parent}/${next}` : next
   if (to === rel) return rel

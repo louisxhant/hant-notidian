@@ -122,6 +122,8 @@ export function App() {
   }, [])
 
   /** Write a not-yet-saved edit right now (used before switching page or workspace). */
+  const busy = useRef(false) // a rename or move runs: one at a time, and navigation waits
+  const inFollow = useRef(false)
   const nav = useRef(0) // counts what the user opened (page, file, database, view): a late default must not replace it
   const writing = useRef<Promise<void>>(Promise.resolve())
   const flush = useCallback(async () => {
@@ -203,6 +205,7 @@ export function App() {
     if (home) await open(home).catch(() => undefined)
   }
   const open = async (p: string, db: string | null = null) => {
+    if (busy.current && !inFollow.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
     nav.current++
     await flush()
     setTextPath(null)
@@ -215,6 +218,7 @@ export function App() {
     setStatus('')
   }
   const openDatabase = async (path: string) => {
+    if (busy.current && !inFollow.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
     nav.current++
     await flush()
     setPage(null)
@@ -253,6 +257,7 @@ export function App() {
     }
   }
   const go = async (v: View) => {
+    if (busy.current && !inFollow.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
     nav.current++
     await flush()
     setPage(null)
@@ -280,6 +285,7 @@ export function App() {
   }
   /** Open a file of the "Thư mục" section: pages in the editor, other text in the text editor, the rest with the system/browser viewer. */
   const openText = async (p: string) => {
+    if (busy.current && !inFollow.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
     nav.current++
     await flush()
     setPage(null)
@@ -340,38 +346,53 @@ export function App() {
     const under = (p: string) => p === from || p.startsWith(`${from}/`)
     setOpenDirs(new Set([...openRef.current].map((d) => (under(d) ? to + d.slice(from.length) : d))))
     await refresh()
-    if (openDb && under(openDb)) await openDatabase(to + openDb.slice(from.length))
-    else if (page && under(page.path)) await open(to + page.path.slice(from.length), rowDb && rowDb.startsWith(from) ? to + rowDb.slice(from.length) : rowDb)
-    else if (textPath && under(textPath)) {
-      // renamed to .md: it is a page now, edited in the page editor
-      const next = to + textPath.slice(from.length)
-      if (next.endsWith('.md')) await open(next)
-      else setTextPath(next)
+    inFollow.current = true // these opens are the move's own, not the user's: let them through while it runs
+    try {
+      if (openDb && under(openDb)) await openDatabase(to + openDb.slice(from.length))
+      else if (page && under(page.path)) await open(to + page.path.slice(from.length), rowDb && rowDb.startsWith(from) ? to + rowDb.slice(from.length) : rowDb)
+      else if (textPath && under(textPath)) {
+        // renamed to .md: it is a page now, edited in the page editor
+        const next = to + textPath.slice(from.length)
+        if (next.endsWith('.md')) await open(next)
+        else setTextPath(next)
+      }
+      else if (page && shown !== null && (await window.api.readPage(page.path)).body !== shown) { setPage(null); await open(page.path, rowDb) } // its links were rewritten
+    } finally { inFollow.current = false }
+  }
+  /**
+   * One rename or move at a time, start to end: what is open stays put while it runs (navigation waits for it), a
+   * held edit follows the new path even when refreshing afterwards fails.
+   */
+  const relocate = async (from: string, run: () => Promise<string>, after?: (to: string) => void) => {
+    if (busy.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
+    busy.current = true
+    try {
+      await flush()
+      const shown = page ? (await window.api.readPage(page.path)).body : null
+      moving.current = from
+      textCtl.current?.pause()
+      let to: string | null = null
+      try {
+        to = await run()
+        renamed.current = { from, to } // edits typed during or just after it follow the page
+      } finally {
+        moving.current = null
+        textCtl.current?.moved(from, to)
+      }
+      after?.(to)
+      try {
+        await follow(from, to, shown)
+      } finally {
+        // even when refreshing failed: the held edit is saved under the new path, links rewritten; then a new page at
+        // the old name keeps its own path
+        try { await flush() } finally { renamed.current = null }
+      }
+    } finally {
+      busy.current = false
     }
-    else if (page && shown !== null && (await window.api.readPage(page.path)).body !== shown) { setPage(null); await open(page.path, rowDb) } // its links were rewritten
   }
   /** Drag and drop in the "Thư mục" section. */
-  const moveTo = (from: string, toDir: string) => act(async () => {
-    await flush()
-    const shown = page ? (await window.api.readPage(page.path)).body : null
-    moving.current = from
-    textCtl.current?.pause()
-    let to: string | null = null
-    try {
-      to = await window.api.moveEntry(from, toDir)
-      renamed.current = { from, to }
-    } finally {
-      moving.current = null
-      textCtl.current?.moved(from, to)
-    }
-    if (toDir) reveal(toDir)
-    try {
-      await follow(from, to, shown)
-      await flush()
-    } finally {
-      renamed.current = null // even when refreshing fails: a later page at the old name must keep its own path
-    }
-  })
+  const moveTo = (from: string, toDir: string) => act(() => relocate(from, () => window.api.moveEntry(from, toDir), () => { if (toDir) reveal(toDir) }))
   const copyPath = (rel: string, full: boolean) => act(async () => {
     const text = full && !web ? `${root}${root?.includes('\\') ? '\\' : '/'}${rel.split('/').join(root?.includes('\\') ? '\\' : '/')}` : rel
     await navigator.clipboard.writeText(text)
@@ -397,26 +418,10 @@ export function App() {
   })
   /** Rename keeps the open page/database open under its new path. */
   const renameTarget = (t: Target) => act(async () => {
+    if (busy.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
     const name = (await askText(tr('Tên mới'), t.name))?.trim()
     if (!name || name === t.name) return
-    await flush()
-    const shown = page ? (await window.api.readPage(page.path)).body : null
-    moving.current = t.path
-    textCtl.current?.pause()
-    let to: string | null = null
-    try {
-      to = t.kind === 'db' ? await window.api.renameDatabase(t.path, name) : await window.api.renameEntry(t.path, name)
-      renamed.current = { from: t.path, to } // edits typed during or just after the rename follow the page
-    } finally {
-      moving.current = null
-      textCtl.current?.moved(t.path, to)
-    }
-    try {
-      await follow(t.path, to, shown)
-      await flush()
-    } finally {
-      renamed.current = null // the editor now uses the new path; a new page at the old name must keep its own
-    }
+    await relocate(t.path, () => (t.kind === 'db' ? window.api.renameDatabase(t.path, name) : window.api.renameEntry(t.path, name)))
   })
   const setIcon = (t: Target, icon: string) => act(async () => {
     await flush()
@@ -427,9 +432,11 @@ export function App() {
     if (t.kind === 'db' && openDb === t.path) setDbIconTick((n) => n + 1)
   })
   const trashTarget = (t: Target) => act(async () => {
+    if (busy.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
     if (t.kind === 'db') {
       if (!window.confirm(tr('Chuyển database “{name}” và mọi dòng của nó vào thùng rác?', { name: t.name }))) return
       if (page && page.path.startsWith(`${t.path}/`)) { window.clearTimeout(timer.current); pending.current = null; setPage(null); setRowDb(null) }
+      await writing.current
       await window.api.deleteDatabase(t.path)
       if (openDb === t.path) { setOpenDb(null); setView('page') }
     } else {
@@ -441,6 +448,7 @@ export function App() {
         await textCtl.current?.flush() // nothing left to save: waits for a write still running, so the file is not brought back
         setTextPath(null); setView('page')
       }
+      await writing.current // a page save still running must not bring the page back after it went to the trash
       await window.api.deletePage(t.path)
     }
     await refresh()

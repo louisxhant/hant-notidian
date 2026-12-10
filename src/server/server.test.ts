@@ -189,6 +189,17 @@ describe('web server', () => {
     expect(await ok('pages:rename', ['assets', 'tệp'])).toBe('tệp')
     expect(readFileSync(join(ws, '.workspace', 'config.json'), 'utf8')).toBe('{"linkStyle": "markdown",')
   })
+  it('runs two moves started together one after the other, so both rewrite every link (desktop calls handlers directly)', async () => {
+    mkdirSync(join(ws, 'A'))
+    mkdirSync(join(ws, 'C'))
+    mkdirSync(join(ws, 'X'))
+    mkdirSync(join(ws, 'Y'))
+    writeFileSync(join(ws, 'A', 'a.md'), '# A\n')
+    writeFileSync(join(ws, 'C', 'p.md'), '[a](../A/a.md)\n')
+    const h = srv.core.handlers
+    await Promise.all([h['files:move']('A', 'X'), h['files:move']('C', 'Y')])
+    expect(readFileSync(join(ws, 'Y', 'C', 'p.md'), 'utf8')).toBe('[a](../../X/A/a.md)\n')
+  })
   it('runs saves from several pages one at a time', async () => {
     const saves = await Promise.all(Array.from({ length: 12 }, (_, i) => call('pages:write', ['Chao.md', {}, `bản ${i}\n`])))
     expect(saves.map((r) => r.status)).toEqual(Array(12).fill(200))

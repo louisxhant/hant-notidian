@@ -313,6 +313,11 @@ describe('sidebar files', () => {
     expect(matter(out, {}).content).toBe('![](../media/a.png)\n')
     expect(await keepRowCreatedTime(join(root, 'index.md'), 'x\n')).toBe('x\n') // not a row: as it is
   })
+  it('renaming a file without typing an extension keeps the one it had', async () => {
+    const root = workspace()
+    expect(await renameEntry(root, 'Dự án/ảnh.png', 'ảnh mới')).toBe('Dự án/ảnh mới.png')
+    expect(await renameEntry(root, 'Dự án/ghi chú.txt', 'ghi chú.csv')).toBe('Dự án/ghi chú.csv')
+  })
   it('never touches hidden files or folders', async () => {
     const root = workspace()
     writeFileSync(join(root, '.workspace/config.json'), '{}')

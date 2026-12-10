@@ -124,6 +124,17 @@ export function createCore(host: Host): Core {
     await Promise.all(all.map((r) => w.ownWrite(r, async () => undefined)))
   }
 
+  /**
+   * Renames, moves and trashing run one at a time (the web server queues them too): a second move must not walk the
+   * pages while the first one is rewriting their links, or read a page the first one is moving.
+   */
+  let queue: Promise<unknown> = Promise.resolve()
+  const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = queue.then(fn, fn)
+    queue = run.catch(() => undefined)
+    return run
+  }
+
   /** Point links at a renamed page/folder/database to its new path; these writes are the app's own. */
   async function relink(from: string, to: string): Promise<void> {
     if (from === to) return
@@ -220,7 +231,7 @@ export function createCore(host: Host): Core {
       return dir
     },
     'shell:reveal': (rel: string) => host.showItem(safeJoin(need(), rel)),
-    'pages:delete': (rel: string) => ownWrite(rel, () => moveToTrash(need(), rel)),
+    'pages:delete': (rel: string) => exclusive(() => ownWrite(rel, () => moveToTrash(need(), rel))),
     'trash:list': () => listTrash(need()),
     'trash:restore': (id: string) => restore(need(), id),
     'trash:purge': (id: string) => purge(need(), id),
@@ -243,12 +254,12 @@ export function createCore(host: Host): Core {
       return ownWrite(rel, () => writeText(r, rel, text, base, force, format))
     },
     'files:create': (rel: string) => ownWrite(rel, () => createFile(need(), rel)),
-    'files:move': async (rel: string, toDir: string) => {
+    'files:move': (rel: string, toDir: string) => exclusive(async () => {
       const to = await moveEntry(need(), rel, toDir)
       await markOwn([rel, to])
       await relink(rel, to).catch(() => undefined) // the move already happened: the page must follow it, links or not
       return to
-    },
+    }),
     'pages:read': (rel: string) => readPage(need(), rel),
     'pages:write': async (rel: string, data: Record<string, unknown>, body: string) => {
       await snapshotBefore(need(), rel).catch(() => false) // history must never block saving
@@ -273,11 +284,11 @@ export function createCore(host: Host): Core {
       if (r.renamed) { await markOwn([rel, r.path]); await relink(rel, r.path) }
       return r
     },
-    'pages:rename': async (rel: string, name: string) => { const to = await renameEntry(need(), rel, name); await markOwn([rel, to]); await relink(rel, to).catch(() => undefined); return to },
+    'pages:rename': (rel: string, name: string) => exclusive(async () => { const to = await renameEntry(need(), rel, name); await markOwn([rel, to]); await relink(rel, to).catch(() => undefined); return to }),
     'pages:duplicate': async (rel: string) => { const to = await duplicatePage(need(), rel); await markOwn([to]); return to },
     'pages:setIcon': (rel: string, icon: string) => ownWrite(rel, () => setPageIcon(need(), rel, icon)),
     'db:setIcon': (rel: string, icon: string) => setDatabaseIcon(need(), rel, icon),
-    'db:rename': async (rel: string, name: string) => { const to = await renameDatabase(need(), rel, name); await markOwn([rel, to]); await relink(rel, to); return to },
+    'db:rename': (rel: string, name: string) => exclusive(async () => { const to = await renameDatabase(need(), rel, name); await markOwn([rel, to]); await relink(rel, to); return to }),
     'folders:create': (rel: string) => createFolder(need(), rel),
     'db:create': (schema: Schema) => createDatabase(need(), schema),
     'db:read': (rel: string) => readDatabase(need(), rel),
@@ -285,7 +296,7 @@ export function createCore(host: Host): Core {
     'db:addRow': (rel: string, template?: string, extra?: Record<string, unknown>) => addRow(need(), rel, template, extra ?? {}),
     'db:settings': (rel: string, patch: Parameters<typeof updateSettings>[2]) => updateSettings(need(), rel, patch),
     'db:renameKey': (rel: string, from: string, to: string) => renameColumnKey(need(), rel, from, to),
-    'db:delete': (rel: string) => deleteDatabase(need(), rel),
+    'db:delete': (rel: string) => exclusive(() => deleteDatabase(need(), rel)),
     'db:validate': async (rel: string) => validateRows(await readDatabase(need(), rel)),
     'db:reveal': (rel: string) => host.openPath(safeJoin(need(), rel)),
     'db:templates': (rel: string) => listRowTemplates(need(), rel),
