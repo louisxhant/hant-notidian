@@ -171,7 +171,8 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     docs = createDocs(hkbApi, { onChange: (p) => live(`${MIRROR}/${p}`), tasks: tasks.feed })
     docs.start()
     Object.assign(core.handlers, hkbHandlers({ ...core.handlers }, docs))
-    Object.assign(core.handlers, tasksHandlers({ ...core.handlers }, tasks, host))
+    const hkbDocs = docs
+    Object.assign(core.handlers, tasksHandlers({ ...core.handlers }, tasks, host, () => hkbDocs.list().map((p) => ({ path: `${MIRROR}/${p}`, body: hkbDocs.get(p)?.body ?? '' }))))
   }
 
   /**

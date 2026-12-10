@@ -20,3 +20,13 @@ export function useLiveDb(db: string, reload: () => unknown, delayMs = 300): voi
     return () => { window.clearTimeout(t); off() }
   }, [db, delayMs])
 }
+
+/**
+ * Extra values for a new row. A task of HKB is created in HKB at once and cannot be deleted from Notes, so it needs a
+ * name first: null when the owner gave none (nothing is created).
+ */
+export async function newRowValues(db: string, extra: Record<string, unknown> | undefined, ask: () => Promise<string | null>): Promise<Record<string, unknown> | undefined | null> {
+  if (db !== 'HKB/Tasks' || String(extra?.['title'] ?? '').trim()) return extra
+  const title = (await ask())?.trim()
+  return title ? { ...extra, title } : null
+}

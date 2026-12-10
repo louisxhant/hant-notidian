@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useLiveDb } from './liveDb'
+import { newRowValues, useLiveDb } from './liveDb'
+import { askText } from './AskText'
 import type { Column, Database, DbView } from '../../main/databases'
 import { sortRows, filterRows, searchRows, groupRows, nextSort, isActive, isGroupable, type Filter, type Sort } from '../../main/dbquery'
 import { PropValue } from './PropValue'
@@ -116,7 +117,10 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   const total = db.rows.length
   const hasQuery = !!q || activeFilters.length > 0
   const pick = (m: Menu) => setMenu(menu === m ? null : m)
-  const addRow = (tpl?: string, extra?: Record<string, unknown>) => run(() => window.api.addRow(path, tpl, extra))
+  const addRow = async (tpl?: string, extra?: Record<string, unknown>) => {
+    const values = await newRowValues(path, extra, () => askText(tr('Tên task mới')))
+    if (values !== null) await run(() => window.api.addRow(path, tpl, values))
+  }
 
   const addOption = (c: Column, o: string) => addOptionTo(path, columns, c, o)
 

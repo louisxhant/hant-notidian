@@ -212,7 +212,8 @@ export function hkbHandlers(orig: Record<string, Handler>, docs: HkbDocs): Recor
  * and nothing is lost:
  * - a document copy edited here that the old mirror had not sent yet goes to HKB, over the version it was based on,
  *   when HKB still holds that version;
- * - a task row edited here goes to HKB through one last round of the old task mirror;
+ * - a task row edited here goes to HKB through one last round of the old task mirror; the rows as they were before
+ *   that round are kept in `hkb-old-<time>/Tasks-truoc-vong-cuoi/` (a row HKB refuses gets HKB's values back);
  * - what HKB cannot take that way (HKB changed too, or refused it) and the old conflict copies are only in
  *   `hkb-old-<time>/`: nothing stays in view (the owner did not ask for those copies);
  * - when HKB cannot be reached nothing moves; the next start tries again.
@@ -270,6 +271,7 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
     edited.push({ path, body: bodyOf(text), base: st?.version ?? '' })
   }
   let tasks: Moved['tasks'] = null
+  const to = join(dataDir, `hkb-old-${now.toISOString().replace(/[-:]/g, '').slice(0, 15)}`)
   try {
     const hkb = new Map<string, { body: string; version: string }>()
     const refused = new Set<string>()
@@ -288,16 +290,21 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
       if (r.conflict) kept.push(x.path)
       else pushed.push(x.path)
     }
-    // task rows edited here and not sent yet: the old mirror's own last round sends them (it knows their base)
+    // task rows edited here and not sent yet: the old mirror's own last round sends them (it knows their base).
+    // The rows as they are now are kept aside first: a row HKB refuses gets HKB's values back in that round.
+    // Only HKB saying no to a row lets the move go on; any other error stops it (the next start tries again).
     if (moving.some((e) => e.name === 'Tasks' && e.isDirectory())) {
-      const n = await createMirror(workspace, stateFile, api, { log: (m) => console.log(`[hkb] lần đồng bộ task cuối: ${m}`) }).sync()
+      await fs.cp(join(from, 'Tasks'), join(to, 'Tasks-truoc-vong-cuoi'), { recursive: true, force: true })
+      const n = await createMirror(workspace, stateFile, api, {
+        log: (m) => console.log(`[hkb] lần đồng bộ task cuối: ${m}`),
+        fatal: (e) => !saidNo(e, true)
+      }).sync()
       tasks = { pushed: n.pushed, conflicts: n.conflicts }
     }
   } catch (e) {
     console.error(`[hkb] chưa chuyển bản sao HKB cũ: không hỏi được HKB (${(e as Error).message}); lần khởi động sau thử lại`)
     return null
   }
-  const to = join(dataDir, `hkb-old-${now.toISOString().replace(/[-:]/g, '').slice(0, 15)}`)
   await fs.mkdir(to, { recursive: true })
   // the last round may have added conflict copies: move what is there now
   for (const e of await fs.readdir(from, { withFileTypes: true })) {

@@ -229,6 +229,25 @@ describe('moveOldCopies', () => {
     expect(existsSync(join(ws, 'HKB'))).toBe(false)
   })
 
+  it('keeps a task row HKB refuses aside, and moves nothing when HKB fails instead of refusing', async () => {
+    const run = async (err: Refused) => {
+      const { ws, data } = setup()
+      const task: HkbTask = { id: 7, key: 'k7', title: 'Gọi', type: 'other', status: 'todo', priority: 'low', project: '', due: null, next_action: '', summary: '', source_url: '', categories: [], body: 'thân\n', version: 3 }
+      const values = rowValues(task)
+      writeFileSync(join(ws, 'HKB/Tasks/task-7.md'), matter.stringify('NỘI DUNG ĐẠI CA SỬA\n', { ...values, status: 'done' }))
+      writeFileSync(join(data, 'hkb-state.json'), JSON.stringify({ docs: {}, tasks: { 7: { version: 3, hash: sha(matter.stringify('thân\n', values)), file: 'HKB/Tasks/task-7.md', values, body: 'thân\n' } } }))
+      const h = { ...api({}, [task]), saveTask: async () => { throw err } }
+      return { r: await moveOldCopies(ws, data, h), ws }
+    }
+    const refused = await run(new Refused(400, 'trạng thái sai'))
+    expect(readFileSync(join(refused.r!.to, 'Tasks-truoc-vong-cuoi/task-7.md'), 'utf8')).toContain('NỘI DUNG ĐẠI CA SỬA')
+    for (const err of [new Refused(500, 'database is locked'), new Refused(502, 'HKB trả 502', false), new Refused(403, 'Forbidden')]) {
+      const failed = await run(err)
+      expect(failed.r).toBeNull()
+      expect(readFileSync(join(failed.ws, 'HKB/Tasks/task-7.md'), 'utf8')).toContain('NỘI DUNG ĐẠI CA SỬA')
+    }
+  })
+
   it('moves nothing when the last task round cannot reach HKB', async () => {
     const { ws, data } = setup()
     const h = { ...api({}), index: async () => { throw new Error('mạng lỗi') } }

@@ -105,6 +105,14 @@ describe('HKB tasks in place', () => {
     expect(api.tasks[0].body).toBe('mới\n')
   })
 
+  it('never creates a task without a name', async () => {
+    const api = fakeHkb([])
+    const store = await started(api)
+    await expect(store.create({})).rejects.toThrow('cần có tên')
+    await expect(store.create({ title: '  ', due: '2026-12-11' })).rejects.toThrow('cần có tên')
+    expect(api.saves).toEqual([])
+  })
+
   it('creates a task from a new row', async () => {
     const api = fakeHkb([])
     const store = await started(api)
@@ -169,7 +177,7 @@ describe('HKB/Tasks handlers', () => {
         calls.push(`${ch} ${String(a[0] ?? '')}`)
         if (ch === 'db:list') return [{ path: 'Notes/Việc', name: 'Việc' }, { path: 'HKB/Tasks', name: 'Tasks' }]
         if (ch === 'links:pages') return ['Notes/a.md', 'HKB/Tasks/task-1.md']
-        if (ch === 'search:query') return []
+        if (ch === 'search:query' || ch === 'links:backlinks') return []
         return 'disk'
       }
     })
@@ -214,6 +222,14 @@ describe('HKB/Tasks handlers', () => {
     expect(() => h['files:move']('Notes/a.md', 'HKB/Tasks')).toThrow('làm trên HKB')
     h['db:deleteRow']('Notes/Việc', 'r1')
     expect(calls).toEqual(['db:deleteRow Notes/Việc'])
+  })
+
+  it('shows links between HKB documents and task pages as backlinks', async () => {
+    const store = await started(fakeHkb([task(1, { body: 'Xem [[index]] và [[task-2]]\n' }), task(2)]))
+    const { orig } = disk()
+    const h = tasksHandlers(orig, store, host, () => [{ path: 'HKB/knowledge/index.md', body: '# Mục lục\n\n[[task-1]]\n' }])
+    expect(await h['links:backlinks']('HKB/Tasks/task-1.md')).toEqual([{ path: 'HKB/knowledge/index.md', title: 'HKB/knowledge/index' }])
+    expect(await h['links:backlinks']('HKB/Tasks/task-2.md')).toEqual([{ path: 'HKB/Tasks/task-1.md', title: 'Task 1' }])
   })
 
   it('names task pages by number only', () => {

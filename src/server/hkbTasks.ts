@@ -12,6 +12,7 @@ import type { Column, Database, Row, Schema } from '../main/databases'
 import type { TypedHit } from '../main/search'
 import { foldD } from '../main/search'
 import { toCsv, validateRows } from '../main/dbtools'
+import { extractLinks, findPage, resolveFromPage } from '../main/linkpaths'
 import { Refused, TASKS, rowChanges, rowValues, sha, tasksSchema, type HkbApi, type HkbTask, type Index } from './hkb'
 import { createCache } from './hkbCache'
 import { HKB_CHANGED, type FeedPart, type TaskChange } from './hkbDocs'
@@ -144,6 +145,8 @@ export function createTasks(api: TasksApi, opts: { onChange?: (id: number) => vo
     async create(values) {
       const changes = rowChanges(values, {})
       for (const k of Object.keys(changes)) if (!EDITABLE.has(k)) delete changes[k]
+      // a task cannot be deleted from Notes: a click must not leave an empty one in HKB
+      if (!String(changes['title'] ?? '').trim()) throw new Error('Task HKB mới cần có tên')
       const r = await api.saveTask(null, changes, null).catch((e) => { throw why(e, null) })
       if (!r.task) throw new Error('HKB không tạo task')
       cache.set(r.task.id, r.task)
@@ -175,7 +178,10 @@ const isTasks = (rel: unknown) => rel === TASKS
 const inTasks = (rel: unknown) => typeof rel === 'string' && (rel === TASKS || rel.startsWith(`${TASKS}/`))
 
 /** Handlers for `HKB/Tasks` and its row pages, laid over the others; every other path passes through. */
-export function tasksHandlers(orig: Record<string, Handler>, tasks: HkbTasks, host: { saveFile(name: string, data: string, filters?: { name: string; extensions: string[] }[]): Promise<string | null> }): Record<string, Handler> {
+/** `docs`: the HKB documents' pages and texts, so links between them and task pages show as backlinks. */
+export function tasksHandlers(orig: Record<string, Handler>, tasks: HkbTasks, host: { saveFile(name: string, data: string, filters?: { name: string; extensions: string[] }[]): Promise<string | null> }, docs: () => { path: string; body: string }[] = () => []): Record<string, Handler> {
+  const taskPages = () => tasks.list().map((t) => `${TASKS}/${rowId(t.id)}.md`)
+  const allPages = async () => [...((await orig['links:pages']()) as string[]).filter((p) => !inTasks(p)), ...taskPages()]
   const refuse = (channel: string, what: string) => (rel: unknown, ...rest: unknown[]) => {
     if (inTasks(rel)) throw NOT_HERE(what)
     return orig[channel](rel, ...rest)
@@ -273,9 +279,23 @@ export function tasksHandlers(orig: Record<string, Handler>, tasks: HkbTasks, ho
     },
     'folders:create': refuse('folders:create', 'tạo thư mục'),
     'links:pages': async () => {
-      const others = ((await orig['links:pages']()) as string[]).filter((p) => !inTasks(p))
       await tasks.ready()
-      return [...others, ...tasks.list().map((t) => `${TASKS}/${rowId(t.id)}.md`)]
+      return allPages()
+    },
+    // the others know no task page: links from HKB documents and task bodies are resolved here, with them
+    'links:backlinks': async (page: string) => {
+      const out = new Map(((await orig['links:backlinks'](page)) as { path: string; title: string }[]).map((b) => [b.path, b]))
+      await tasks.ready()
+      const all = await allPages()
+      const sources = [
+        ...docs().map((d) => ({ ...d, title: d.path.replace(/\.md$/, '') })),
+        ...tasks.list().map((t) => ({ path: `${TASKS}/${rowId(t.id)}.md`, body: t.body, title: t.title || rowId(t.id) }))
+      ]
+      for (const s of sources) {
+        if (s.path === page || out.has(s.path)) continue
+        if (extractLinks(s.body).some((l) => (l.kind === 'wiki' ? findPage(l.target, all, s.path) : resolveFromPage(s.path, l.target)) === page)) out.set(s.path, { path: s.path, title: s.title })
+      }
+      return [...out.values()].sort((a, b) => a.path.localeCompare(b.path, 'vi'))
     },
     'search:query': async (q: string) => {
       const hits = ((await orig['search:query'](q)) as TypedHit[]).filter((h) => !inTasks(h.path))

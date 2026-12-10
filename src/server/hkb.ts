@@ -176,7 +176,8 @@ export interface Mirror {
   sync(): Promise<{ pulled: number; pushed: number; conflicts: number }>
 }
 
-export function createMirror(root: string, stateFile: string, api: HkbApi, opts: { onChange?: (path: string) => void; log?: (msg: string) => void } = {}): Mirror {
+/** `fatal`: a refusal that ends the round (the caller tries again later) instead of being logged and passed over. */
+export function createMirror(root: string, stateFile: string, api: HkbApi, opts: { onChange?: (path: string) => void; log?: (msg: string) => void; fatal?: (e: Refused) => boolean } = {}): Mirror {
   const log = opts.log ?? ((m: string) => console.log(`[hkb] ${m}`))
   const changed = (p: string) => opts.onChange?.(p)
   let running: Promise<{ pulled: number; pushed: number; conflicts: number }> | null = null
@@ -325,7 +326,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
         if (r.task) await write(r.task, row.file, row.text)
         n.pushed++
       } catch (e) {
-        if (!(e instanceof Refused)) throw e
+        if (!(e instanceof Refused) || opts.fatal?.(e)) throw e
         log(`không ghi được task ${id}: ${e.message}`)
         pull.add(id) // HKB refused (bad value…): show HKB's values again
       }
@@ -343,7 +344,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
           n.pushed++
         }
       } catch (e) {
-        if (!(e instanceof Refused)) throw e
+        if (!(e instanceof Refused) || opts.fatal?.(e)) throw e
         log(`không tạo được task từ ${row.file}: ${e.message}`)
       }
     }
