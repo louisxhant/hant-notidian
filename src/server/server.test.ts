@@ -182,6 +182,13 @@ describe('web server', () => {
     await ok('pages:rename', ['Kho', 'Lưu trữ'])
     expect((await ok('config:read')).attachments).toBe('Lưu trữ/assets/')
   })
+  it('an unreadable workspace config is never overwritten with defaults when the attachments folder moves', async () => {
+    mkdirSync(join(ws, 'assets'))
+    mkdirSync(join(ws, '.workspace'), { recursive: true })
+    writeFileSync(join(ws, '.workspace', 'config.json'), '{"linkStyle": "markdown",') // half-synced
+    expect(await ok('pages:rename', ['assets', 'tệp'])).toBe('tệp')
+    expect(readFileSync(join(ws, '.workspace', 'config.json'), 'utf8')).toBe('{"linkStyle": "markdown",')
+  })
   it('runs saves from several pages one at a time', async () => {
     const saves = await Promise.all(Array.from({ length: 12 }, (_, i) => call('pages:write', ['Chao.md', {}, `bản ${i}\n`])))
     expect(saves.map((r) => r.status)).toEqual(Array(12).fill(200))

@@ -159,9 +159,12 @@ export async function rewriteLinks(root: string, from: string, to: string, write
     // a page that was itself moved is read even when cloud-only: the user moved it, and its own relative links
     // would otherwise point at the wrong place from its new folder
     if (!inside(p) && await cloud.isCloudOnly(safeJoin(root, p))) { skipped.push(p); continue }
-    const text = await fs.readFile(safeJoin(root, p), 'utf8')
-    const next = relinkText(text, p, back(p), from, to, pagesNow)
-    if (next !== text) { await write(p, next); changed.push(p) }
+    // one file that cannot be read or written (read-only, busy) must not fail the rename/move, which already happened
+    try {
+      const text = await fs.readFile(safeJoin(root, p), 'utf8')
+      const next = relinkText(text, p, back(p), from, to, pagesNow)
+      if (next !== text) { await write(p, next); changed.push(p) }
+    } catch { skipped.push(p) }
   }
   return changed
 }
@@ -212,12 +215,12 @@ export function relinkText(text: string, p: string, old: string, from: string, t
       // images too: they move with a renamed folder
       // an optional link title ("…", '…' or (…)) is kept as written
       // the destination may hold backslash-escaped characters such as a\(1\).png
-      .replace(/(!?\[[^\]\n]*\]\()(<[^<>\n]+>|(?:\\.|[^)\s\\<])(?:\\.|[^)\s\\])*)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)\)/g, (all, head: string, raw: string, title: string) => {
+      .replace(/(!?\[[^\]\n]*\]\()(<[^<>\n]+>|(?:\\.|[^()\s\\<]|\((?:\\.|[^()\s\\])*\))(?:\\.|[^()\s\\]|\((?:\\.|[^()\s\\])*\))*)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)\)/g, (all, head: string, raw: string, title: string) => {
         const dest = fix(raw)
         return dest === null ? all : `${head}${dest}${title})`
       })
-      // reference definitions: [id]: dest "title"
-      .replace(/^( {0,3}\[[^\]\n]+\]:[ \t]*)(<[^<>\n]+>|\S+)/gm, (all, head: string, raw: string) => {
+      // reference definitions: [id]: dest "title", the whole line; never a footnote [^1]: … or prose such as [x]: a b
+      .replace(/^( {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*)(<[^<>\n]+>|\S+)(?=(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$)/gm, (all, head: string, raw: string) => {
         const dest = fix(raw)
         return dest === null ? all : `${head}${dest}`
       }))
@@ -229,7 +232,7 @@ export function relinkText(text: string, p: string, old: string, from: string, t
     const href = angle ? raw.slice(1, -1) : raw.replace(/\\(.)/g, '$1')
     const target = resolveFromPage(old, href)
     if (target === null) return null
-    const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
+    const hash = /[?#]/.test(href) ? href.slice(href.search(/[?#]/)) : '' // ?query and #heading kept as written
     // this file itself moved to another folder (drag and drop): a link to something that stayed put is
     // written from its new place; one that still reaches the same file is left exactly as written
     if (!moved(target) && (p === old || resolveFromPage(p, href) === target)) return null

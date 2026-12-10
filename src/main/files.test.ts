@@ -155,6 +155,33 @@ describe('sidebar files', () => {
     await rewriteLinks(root, 'Dự án/Con/a.md', to)
     expect(readFileSync(join(root, 'a.md'), 'utf8')).toBe('![x](<assets/a%20b.png>) [r][1]\n\n[1]: assets/a%20b.png "tiêu đề"\n[w]: https://x.vn\n')
   })
+  it('moving a page leaves footnotes and prose lines alone, and keeps ( ) in destinations and ?query', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'A'))
+    writeFileSync(join(root, 'p.md'), '![](assets/anh%20(1).png) [q](b.txt?raw=1#x)\n\n[^1]: Theo sách giáo khoa.\n[Ghi chú]: nhớ làm\n')
+    const to = await moveEntry(root, 'p.md', 'A')
+    await rewriteLinks(root, 'p.md', to)
+    expect(readFileSync(join(root, 'A/p.md'), 'utf8')).toBe('![](../assets/anh%20\\(1\\).png) [q](../b.txt?raw=1#x)\n\n[^1]: Theo sách giáo khoa.\n[Ghi chú]: nhớ làm\n')
+  })
+  it('renaming a folder leaves footnotes in its pages alone', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'Kho'))
+    writeFileSync(join(root, 'Kho/x.md'), 'xem[^1]\n\n[^1]: Đây là nguồn.\n')
+    const to = await renameEntry(root, 'Kho', 'Lưu trữ')
+    await rewriteLinks(root, 'Kho', to)
+    expect(readFileSync(join(root, 'Lưu trữ/x.md'), 'utf8')).toBe('xem[^1]\n\n[^1]: Đây là nguồn.\n')
+  })
+  it('a page that cannot be written does not fail the move: it is reported, the others are rewritten', async () => {
+    const root = workspace()
+    writeFileSync(join(root, 'b.md'), '[a](D%E1%BB%B1%20%C3%A1n/Con/a.md)\n')
+    writeFileSync(join(root, 'c.md'), '[a](D%E1%BB%B1%20%C3%A1n/Con/a.md)\n')
+    const to = await moveEntry(root, 'Dự án/Con/a.md', '')
+    const skipped: string[] = []
+    const write = async (rel: string, text: string) => { if (rel === 'b.md') throw new Error('EBUSY'); writeFileSync(join(root, rel), text) }
+    expect(await rewriteLinks(root, 'Dự án/Con/a.md', to, write, skipped)).toEqual(['c.md'])
+    expect(skipped).toEqual(['b.md'])
+    expect(readFileSync(join(root, 'c.md'), 'utf8')).toBe('[a](a.md)\n')
+  })
   it('moving a file keeps database "files" cells and relation targets that name it', async () => {
     const root = workspace()
     mkdirSync(join(root, 'docs'))

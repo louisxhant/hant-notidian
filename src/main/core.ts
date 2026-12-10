@@ -3,7 +3,7 @@ import { mkdirSync } from 'fs'
 import { promises as fsp } from 'fs'
 import { join, dirname, basename } from 'path'
 import { readKeymap, writeKeymap } from './keymapStore'
-import { readConfig, writeConfig, exportWorkspace, importFolder, type WorkspaceConfig } from './config'
+import { readConfig, writeConfig, normalizeConfig, exportWorkspace, importFolder, type WorkspaceConfig } from './config'
 import { listThreads, addThread, reply, setResolved } from './comments'
 import { SearchIndex, typeHits } from './search'
 import { snapshotBefore, listVersions, readVersion, restoreVersion, moveHistory } from './history'
@@ -131,9 +131,11 @@ export function createCore(host: Host): Core {
     await rewriteLinks(r, from, to, write)
     await relinkProps(r, from, to, write).catch(() => []) // "files" cells and relation targets that name the old path
     // the attachments folder (or a folder holding it) moved: new attachments go where the old ones now are
-    const c = await readConfig(r)
-    const att = c.attachments.replace(/\/+$/, '')
-    if (att === from || att.startsWith(`${from}/`)) await ownWrite('.workspace/config.json', () => writeConfig(r, { ...c, attachments: `${to}${att.slice(from.length)}/` })).catch(() => undefined)
+    // only a config read whole (or none yet: the defaults): an unreadable file must never be overwritten with defaults
+    const cfg = join(r, '.workspace', 'config.json')
+    const c = await fsp.readFile(cfg, 'utf8').then((t) => normalizeConfig(JSON.parse(t)), (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? normalizeConfig({}) : null)).catch(() => null)
+    const att = c?.attachments.replace(/\/+$/, '')
+    if (c && att && (att === from || att.startsWith(`${from}/`))) await ownWrite('.workspace/config.json', () => writeConfig(r, { ...c, attachments: `${to}${att.slice(from.length)}/` })).catch(() => undefined)
   }
 
   /** Snapshots live in the local data folder, never inside the synced workspace. */
@@ -235,7 +237,7 @@ export function createCore(host: Host): Core {
     'files:move': async (rel: string, toDir: string) => {
       const to = await moveEntry(need(), rel, toDir)
       await markOwn([rel, to])
-      await relink(rel, to)
+      await relink(rel, to).catch(() => undefined) // the move already happened: the page must follow it, links or not
       return to
     },
     'pages:read': (rel: string) => readPage(need(), rel),
@@ -262,7 +264,7 @@ export function createCore(host: Host): Core {
       if (r.renamed) { await markOwn([rel, r.path]); await relink(rel, r.path) }
       return r
     },
-    'pages:rename': async (rel: string, name: string) => { const to = await renameEntry(need(), rel, name); await markOwn([rel, to]); await relink(rel, to); return to },
+    'pages:rename': async (rel: string, name: string) => { const to = await renameEntry(need(), rel, name); await markOwn([rel, to]); await relink(rel, to).catch(() => undefined); return to },
     'pages:duplicate': async (rel: string) => { const to = await duplicatePage(need(), rel); await markOwn([to]); return to },
     'pages:setIcon': (rel: string, icon: string) => ownWrite(rel, () => setPageIcon(need(), rel, icon)),
     'db:setIcon': (rel: string, icon: string) => setDatabaseIcon(need(), rel, icon),
