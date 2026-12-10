@@ -229,6 +229,28 @@ const saidNo = (e: unknown, save: boolean) =>
 /** Document names HKB accepts (kb_notes_api.py): the old mirror sent nothing else. */
 const HKB_NAME = /^(?:[A-Za-z0-9][A-Za-z0-9_-]*\/){0,3}[A-Za-z0-9][A-Za-z0-9._-]*\.md$/
 
+const exists = (p: string) => fs.access(p).then(() => true, () => false)
+/** Both folders hold the same files with the same bytes (false when either is missing). */
+async function sameTree(a: string, b: string): Promise<boolean> {
+  const list = async (dir: string, rel = ''): Promise<string[]> => {
+    const out: string[] = []
+    for (const e of await fs.readdir(join(dir, rel), { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory()) out.push(...(await list(dir, r)))
+      else out.push(r)
+    }
+    return out.sort()
+  }
+  try {
+    const [x, y] = [await list(a), await list(b)]
+    if (x.join('\n') !== y.join('\n')) return false
+    for (const f of x) if (!(await fs.readFile(join(a, f))).equals(await fs.readFile(join(b, f)))) return false
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function moveOldCopies(workspace: string, dataDir: string, api: MoveApi, now = new Date()): Promise<Moved | null> {
   const from = join(workspace, 'HKB')
   const moving = await fs.readdir(from, { withFileTypes: true }).catch(() => [])
@@ -272,6 +294,7 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
   }
   let tasks: Moved['tasks'] = null
   const to = join(dataDir, `hkb-old-${now.toISOString().replace(/[-:]/g, '').slice(0, 15)}`)
+  const aside2 = join(to, 'Tasks-truoc-vong-cuoi')
   try {
     const hkb = new Map<string, { body: string; version: string }>()
     const refused = new Set<string>()
@@ -294,7 +317,9 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
     // The rows as they are now are kept aside first: a row HKB refuses gets HKB's values back in that round.
     // Only HKB saying no to a row lets the move go on; any other error stops it (the next start tries again).
     if (moving.some((e) => e.name === 'Tasks' && e.isDirectory())) {
-      await fs.cp(join(from, 'Tasks'), join(to, 'Tasks-truoc-vong-cuoi'), { recursive: true, force: true })
+      await fs.cp(join(from, 'Tasks'), aside2, { recursive: true, force: true }).catch((e: Error) => {
+        throw Object.assign(new Error(`không chép được các dòng task ra ${aside2}: ${e.message}`), { local: true })
+      })
       const n = await createMirror(workspace, stateFile, api, {
         log: (m) => console.log(`[hkb] lần đồng bộ task cuối: ${m}`),
         fatal: (e) => !saidNo(e, true)
@@ -302,7 +327,12 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
       tasks = { pushed: n.pushed, conflicts: n.conflicts }
     }
   } catch (e) {
-    console.error(`[hkb] chưa chuyển bản sao HKB cũ: không hỏi được HKB (${(e as Error).message}); lần khởi động sau thử lại`)
+    const why = (e as { local?: boolean }).local ? (e as Error).message : `không hỏi được HKB (${(e as Error).message})`
+    // the rows kept aside are dropped only when the workspace still holds them as they were: nothing is lost, and
+    // failed starts do not pile up copies; otherwise they stay, and the log says where
+    if (await sameTree(aside2, join(from, 'Tasks'))) await fs.rm(to, { recursive: true, force: true })
+    else if (await exists(aside2)) console.error(`[hkb] các dòng task trước vòng đồng bộ cuối được giữ ở ${aside2}`)
+    console.error(`[hkb] chưa chuyển bản sao HKB cũ: ${why}; lần khởi động sau thử lại`)
     return null
   }
   await fs.mkdir(to, { recursive: true })

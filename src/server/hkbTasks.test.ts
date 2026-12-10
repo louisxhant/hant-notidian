@@ -178,6 +178,7 @@ describe('HKB/Tasks handlers', () => {
         if (ch === 'db:list') return [{ path: 'Notes/Việc', name: 'Việc' }, { path: 'HKB/Tasks', name: 'Tasks' }]
         if (ch === 'links:pages') return ['Notes/a.md', 'HKB/Tasks/task-1.md']
         if (ch === 'search:query' || ch === 'links:backlinks') return []
+        if (ch === 'pages:readRaw') return a[0] === 'Notes/a.md' ? 'xem [[task-2]]' : ''
         return 'disk'
       }
     })
@@ -229,7 +230,8 @@ describe('HKB/Tasks handlers', () => {
     const { orig } = disk()
     const h = tasksHandlers(orig, store, host, () => [{ path: 'HKB/knowledge/index.md', body: '# Mục lục\n\n[[task-1]]\n' }])
     expect(await h['links:backlinks']('HKB/Tasks/task-1.md')).toEqual([{ path: 'HKB/knowledge/index.md', title: 'HKB/knowledge/index' }])
-    expect(await h['links:backlinks']('HKB/Tasks/task-2.md')).toEqual([{ path: 'HKB/Tasks/task-1.md', title: 'Task 1' }])
+    // a workspace page linking to a task: the index on disk cannot resolve it, the tasks' handler does
+    expect(await h['links:backlinks']('HKB/Tasks/task-2.md')).toEqual([{ path: 'HKB/Tasks/task-1.md', title: 'Task 1' }, { path: 'Notes/a.md', title: 'Notes/a' }])
   })
 
   it('names task pages by number only', () => {

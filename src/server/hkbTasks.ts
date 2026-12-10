@@ -287,7 +287,11 @@ export function tasksHandlers(orig: Record<string, Handler>, tasks: HkbTasks, ho
       const out = new Map(((await orig['links:backlinks'](page)) as { path: string; title: string }[]).map((b) => [b.path, b]))
       await tasks.ready()
       const all = await allPages()
+      // workspace pages too: the index on disk does not know task pages, so a [[task-1]] there resolves only here
+      const disk = page.startsWith(`${TASKS}/`) ? all.filter((p) => !p.startsWith('HKB/')) : []
+      const texts = await Promise.all(disk.map((p) => Promise.resolve(orig['pages:readRaw'](p)).then((t) => String(t), () => '')))
       const sources = [
+        ...disk.map((p, i) => ({ path: p, body: texts[i], title: p.replace(/\.md$/, '') })),
         ...docs().map((d) => ({ ...d, title: d.path.replace(/\.md$/, '') })),
         ...tasks.list().map((t) => ({ path: `${TASKS}/${rowId(t.id)}.md`, body: t.body, title: t.title || rowId(t.id) }))
       ]

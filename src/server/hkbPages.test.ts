@@ -237,7 +237,7 @@ describe('moveOldCopies', () => {
       writeFileSync(join(ws, 'HKB/Tasks/task-7.md'), matter.stringify('NỘI DUNG ĐẠI CA SỬA\n', { ...values, status: 'done' }))
       writeFileSync(join(data, 'hkb-state.json'), JSON.stringify({ docs: {}, tasks: { 7: { version: 3, hash: sha(matter.stringify('thân\n', values)), file: 'HKB/Tasks/task-7.md', values, body: 'thân\n' } } }))
       const h = { ...api({}, [task]), saveTask: async () => { throw err } }
-      return { r: await moveOldCopies(ws, data, h), ws }
+      return { r: await moveOldCopies(ws, data, h), ws, data }
     }
     const refused = await run(new Refused(400, 'trạng thái sai'))
     expect(readFileSync(join(refused.r!.to, 'Tasks-truoc-vong-cuoi/task-7.md'), 'utf8')).toContain('NỘI DUNG ĐẠI CA SỬA')
@@ -245,6 +245,8 @@ describe('moveOldCopies', () => {
       const failed = await run(err)
       expect(failed.r).toBeNull()
       expect(readFileSync(join(failed.ws, 'HKB/Tasks/task-7.md'), 'utf8')).toContain('NỘI DUNG ĐẠI CA SỬA')
+      // the rows are still in the workspace as they were: no copy is left behind for each failed start
+      expect(readdirSync(failed.data).filter((n) => n.startsWith('hkb-old-'))).toEqual([])
     }
   })
 
