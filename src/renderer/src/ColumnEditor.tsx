@@ -52,12 +52,47 @@ export function ColumnEditor({ initial, onSave, onCancel, saveLabel, focus }: {
   const [dbs, setDbs] = useState<{ path: string; name: string }[]>([])
   const [targetCols, setTargetCols] = useState<Record<string, Column[]>>({})
   const set = (i: number, patch: Partial<Column>) => setCols(cols.map((c, j) => (j === i ? { ...c, ...patch } : c)))
-  const move = (i: number, d: number) => {
-    const j = i + d
-    if (j < 0 || j >= cols.length) return
+  /** Put column `from` at position `to` (an index in the list before the move). */
+  const moveTo = (from: number, to: number) => {
+    if (from === to || to < 0 || to > cols.length - 1) return
     const n = [...cols]
-    ;[n[i], n[j]] = [n[j], n[i]]
+    const [c] = n.splice(from, 1)
+    n.splice(to, 0, c)
     setCols(n)
+  }
+  // drag to reorder: the card being dragged, and where it would land (before index `drop`).
+  // Pointer events rather than HTML5 drag and drop, which a button does not start reliably in Electron.
+  const [drag, setDrag] = useState<number | null>(null)
+  const [drop, setDrop] = useState<number | null>(null)
+  const startDrag = (e: React.PointerEvent<HTMLButtonElement>, i: number) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const grip = e.currentTarget
+    const list = grip.closest('ul')
+    grip.setPointerCapture(e.pointerId)
+    setDrag(i)
+    let at: number | null = null
+    const where = (y: number) => {
+      const cards = [...(list?.querySelectorAll<HTMLLIElement>(':scope > li.col') ?? [])]
+      for (let k = 0; k < cards.length; k++) {
+        const r = cards[k].getBoundingClientRect()
+        if (y < r.top + r.height / 2) return k
+      }
+      return cards.length
+    }
+    const move = (m: PointerEvent) => { at = where(m.clientY); setDrop(at) }
+    const up = () => {
+      grip.removeEventListener('pointermove', move)
+      grip.removeEventListener('pointerup', up)
+      grip.removeEventListener('pointercancel', cancel)
+      if (at !== null) moveTo(i, at > i ? at - 1 : at)
+      setDrag(null)
+      setDrop(null)
+    }
+    const cancel = () => { at = null; up() }
+    grip.addEventListener('pointermove', move)
+    grip.addEventListener('pointerup', up)
+    grip.addEventListener('pointercancel', cancel)
   }
   const add = () => {
     const name = `Cột ${cols.length + 1}`
@@ -188,7 +223,21 @@ export function ColumnEditor({ initial, onSave, onCancel, saveLabel, focus }: {
     <div className="coleditor">
       <ul>
         {cols.map((c, i) => (focus && c.id !== focus ? null :
-          <li key={c.id} className="col">
+          <li key={c.id} className={'col' + (drag === i ? ' dragging' : '') + (drop === i && drag !== null && drag !== i && drag !== i - 1 ? ' dropbefore' : '') + (drop === i + 1 && i === cols.length - 1 && drag !== null && drag !== i ? ' dropafter' : '')}
+>
+            {!focus && (
+              <button type="button" className="colgrip" title={tr('Kéo để đổi thứ tự (hoặc dùng phím ↑ ↓)')}
+                aria-label={tr('Đổi thứ tự cột {n}: kéo, hoặc phím mũi tên lên xuống', { n: i + 1 })}
+                onPointerDown={(e) => startDrag(e, i)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+                  e.preventDefault()
+                  const to = i + (e.key === 'ArrowUp' ? -1 : 1)
+                  moveTo(i, to)
+                  // keep the keyboard on the moved column's handle
+                  requestAnimationFrame(() => (document.querySelectorAll<HTMLButtonElement>('.coleditor .colgrip')[Math.max(0, Math.min(to, cols.length - 1))])?.focus())
+                }}>⋮⋮</button>
+            )}
             <div className="colmain">
               <button className="colicon" title={tr('Đổi icon')} aria-label={tr('Icon của cột {n}', { n: i + 1 })} onClick={(e) => setIconFor({ i, x: e.clientX, y: e.clientY + 12 })}>{c.icon || TYPE_GLYPHS[c.type]}</button>
               <input className="colname" aria-label={tr('Tên cột {n}', { n: i + 1 })} value={c.name} onChange={(e) => set(i, { name: e.target.value })} />
@@ -204,8 +253,6 @@ export function ColumnEditor({ initial, onSave, onCancel, saveLabel, focus }: {
               <div className="colbtns">
                 <label className="colhide"><input type="checkbox" aria-label={tr('Ẩn cột {n}', { n: i + 1 })} checked={!!c.hidden} onChange={(e) => set(i, { hidden: e.target.checked || undefined })} /> {tr('Ẩn')}</label>
                 {!focus && <>
-                <button aria-label={tr('Đưa cột {n} lên', { n: i + 1 })} onClick={() => move(i, -1)} disabled={i === 0}>↑</button>
-                <button aria-label={tr('Đưa cột {n} xuống', { n: i + 1 })} onClick={() => move(i, 1)} disabled={i === cols.length - 1}>↓</button>
                 <button className="danger" aria-label={tr('Xoá cột {n}', { n: i + 1 })} onClick={() => setCols(cols.filter((_, j) => j !== i))}>{tr('Xoá')}</button>
                 </>}
               </div>

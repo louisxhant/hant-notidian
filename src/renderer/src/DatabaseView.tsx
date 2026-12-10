@@ -165,7 +165,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   ))
 
   const groupCol = columns.find((c) => c.id === groupBy)
-  const widthOf = (c: Column) => widths[c.id] ?? defaultWidth(c, c.id === columns[0]?.id)
+  const widthOf = (c: Column) => widths[c.id] ?? defaultWidth(c, c.id === titleId)
   const tableW = `calc(${visible.reduce((s, c) => s + widthOf(c), 0)}px + ${ROWBTNS_W})`
   const table = (
     <div className="tablescroll">

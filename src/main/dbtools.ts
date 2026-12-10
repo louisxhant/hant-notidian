@@ -10,11 +10,15 @@ import { AUTO_TYPES, asList, coerceLoose, isComputed, isEmail, isPhone, isReadOn
 
 export interface DbTemplate { id: string; label: string; columns: Column[] }
 
+// every template starts with a numbered ID column (rows get 1, 2, 3… and the ID opens the row)
+const ID: Column = { id: 'id', name: 'ID', type: 'id' }
+
 export const DB_TEMPLATES: DbTemplate[] = [
-  { id: 'blank', label: 'Trống', columns: [{ id: 'title', name: 'Tên', type: 'text' }] },
+  { id: 'blank', label: 'Trống', columns: [ID, { id: 'title', name: 'Tên', type: 'text' }] },
   {
     id: 'tasks', label: 'Công việc',
     columns: [
+      ID,
       { id: 'title', name: 'Tên', type: 'text' },
       { id: 'status', name: 'Trạng thái', type: 'select', options: ['Chưa bắt đầu', 'Đang làm', 'Xong'], default: 'Chưa bắt đầu' },
       { id: 'priority', name: 'Ưu tiên', type: 'select', options: ['Thấp', 'Vừa', 'Cao'], default: 'Vừa' },
@@ -25,6 +29,7 @@ export const DB_TEMPLATES: DbTemplate[] = [
   {
     id: 'meeting', label: 'Biên bản họp',
     columns: [
+      ID,
       { id: 'title', name: 'Chủ đề', type: 'text' },
       { id: 'date', name: 'Ngày họp', type: 'date' },
       { id: 'attendees', name: 'Người tham dự', type: 'text' },
@@ -34,6 +39,7 @@ export const DB_TEMPLATES: DbTemplate[] = [
   {
     id: 'books', label: 'Đọc sách',
     columns: [
+      ID,
       { id: 'title', name: 'Tên sách', type: 'text' },
       { id: 'author', name: 'Tác giả', type: 'text' },
       { id: 'status', name: 'Trạng thái', type: 'select', options: ['Muốn đọc', 'Đang đọc', 'Đã đọc'], default: 'Muốn đọc' },
