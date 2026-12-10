@@ -74,7 +74,6 @@ function HkbSection({ hasWorkspace, onChanged }: { hasWorkspace: boolean; onChan
     return () => { live = false; window.clearInterval(t) }
   }, [])
   if (!st?.available) return null
-  const host = st.origin.replace(/^https?:\/\//, '')
   const run = async (fn: () => Promise<HkbStatus>, connecting: boolean) => {
     setFailure('')
     setBusy(true)
@@ -95,7 +94,7 @@ function HkbSection({ hasWorkspace, onChanged }: { hasWorkspace: boolean; onChan
       <h2>{tr('Knowledge base')}</h2>
       {st.state === 'on' ? (
         <>
-          <p className="status">{tr('Đã kết nối HKB ({host}). Tài liệu và Tasks nằm trong thư mục HKB ở thanh bên, đọc và ghi thẳng trên HKB.', { host })}</p>
+          <p className="status">{tr('Đã kết nối HKB. Tài liệu và Tasks nằm trong thư mục HKB ở thanh bên, đọc và ghi thẳng trên HKB.')}</p>
           {!hasWorkspace && <p className="status">{tr('Chọn hoặc tạo workspace ở trên để thấy thư mục HKB.')}</p>}
           <button className="link" disabled={busy} onClick={() => void run(window.api.hkbLogout, false)}>{tr('Ngắt kết nối HKB')}</button>
         </>
@@ -108,7 +107,7 @@ function HkbSection({ hasWorkspace, onChanged }: { hasWorkspace: boolean; onChan
         <>
           <p className="dropzone-note">{tr('Thêm HKB để mở tài liệu và Tasks của HKB ngay trong Notidian. Bạn đăng nhập trên trang web của HKB; app chỉ giữ token đã mã hoá trên máy này, không lưu mật khẩu và không chép dữ liệu HKB vào workspace.')}</p>
           {st.state === 'expired' && !error && <p className="status">{tr('Phiên HKB đã hết, hãy đăng nhập lại.')}</p>}
-          <button disabled={busy} onClick={() => void run(window.api.hkbLogin, true)}>{tr('Đăng nhập HKB ({host}) trên web…', { host })}</button>
+          <button disabled={busy} onClick={() => void run(window.api.hkbLogin, true)}>{tr('Đăng nhập HKB trên web…')}</button>
         </>
       )}
       {!st.persistent && st.state === 'on' && <p className="status">{tr('Máy này không mã hoá được token: lần mở app sau cần đăng nhập lại.')}</p>}
