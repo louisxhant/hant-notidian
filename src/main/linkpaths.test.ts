@@ -10,6 +10,11 @@ describe('normalizeRel / resolveFromPage', () => {
   it('resolves relative hrefs against the page folder', () => {
     expect(resolveFromPage('Dự án/Trang.md', '../assets/a%20b.png')).toBe('assets/a b.png')
     expect(resolveFromPage('Trang.md', 'assets/x.png#frag')).toBe('assets/x.png')
+    // + # & written encoded in a name are part of it
+    expect(resolveFromPage('Dự án/Trang.md', '../60_%E6%8F%90%E6%A1%88%EF%BC%8FProposal/202610-%E3%83%AA%2B%E8%BF%BD/customer%20submit'))
+      .toBe('60_提案／Proposal/202610-リ+追/customer submit')
+    expect(resolveFromPage('Trang.md', 'a%23b%26c.xlsx')).toBe('a#b&c.xlsx')
+    expect(resolveFromPage('Trang.md', '100%.txt')).toBe('100%.txt') // not an escape: kept as written
   })
   it('ignores urls, absolute paths and escapes', () => {
     expect(resolveFromPage('a.md', 'https://x.com/a.md')).toBeNull()

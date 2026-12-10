@@ -23,7 +23,7 @@ import { DEFAULT_KEYMAP, type Keymap } from '../../main/keymap'
 import { TableExtensions, MdHardBreak, alignColumn, tableAt } from './table'
 import { Syntax, TextColor, TEXT_COLORS, QuoteRule, FoldHeadingRule, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
 import { isWeb } from './webapi'
-import { ContextMenu } from './ContextMenu'
+import { ContextMenu, type MenuItem } from './ContextMenu'
 import { MIME as TREE_PATH } from './FileTree'
 
 interface Ctx { pickFile: (kind: 'image' | 'file') => void; pickPage: () => void; newDatabase: () => void }
@@ -188,7 +188,7 @@ function blockAt(e: TipTapEditor, x: number, y: number, wrap: HTMLElement | null
   return { top: r.top - w.top, left: -44, pos } // = width of the two buttons: no gap to cross
 }
 
-export interface LinkHover { top: number; left: number; height: number; href: string | null; wiki: string | null }
+export interface LinkHover { top: number; left: number; height: number; href: string | null; wiki: string | null; pos?: number }
 
 /** A link found in the document: where it is, what it shows and where it goes. */
 export interface DocLink { kind: 'mark' | 'url' | 'wiki'; from: number; to: number; label: string; href: string }
@@ -238,13 +238,15 @@ export function writeLink(e: TipTapEditor, l: DocLink, label: string, href: stri
 export function linkAt(e: TipTapEditor, target: EventTarget | null, x: number, y: number, wrap: HTMLElement | null): LinkHover | null {
   if (!wrap || !(target instanceof Element) || !e.view.dom.contains(target)) return null
   const w = wrap.getBoundingClientRect()
-  const place = (r: { right: number; top: number; bottom: number }, href: string | null, wiki: string | null): LinkHover =>
-    ({ top: r.top - w.top, left: r.right - w.left, height: r.bottom - r.top, href, wiki })
+  const place = (r: { right: number; top: number; bottom: number }, href: string | null, wiki: string | null, pos?: number): LinkHover =>
+    ({ top: r.top - w.top, left: r.right - w.left, height: r.bottom - r.top, href, wiki, pos })
   const a = target.closest('a')
   if (a && a.getAttribute('href')) {
     const rects = a.getClientRects()
     const r = rects.length ? rects[rects.length - 1] : a.getBoundingClientRect()
-    return place(r, a.getAttribute('href'), null)
+    let pos: number | undefined
+    try { pos = e.view.posAtDOM(a, 0) } catch { /* not in the document */ }
+    return place(r, a.getAttribute('href'), null, pos)
   }
   // the event can name the paragraph rather than the <a> under the pointer: find the link by position too
   const hit = e.view.posAtCoords({ left: x, top: y })
@@ -257,7 +259,7 @@ export function linkAt(e: TipTapEditor, target: EventTarget | null, x: number, y
   if (y >= from.top && y <= from.bottom && x < from.left - 1) return null
   if (x > to.right + 1 && y >= to.top && y <= to.bottom) return null
   if (y < from.top - 1 || y > to.bottom + 1) return null
-  return place({ right: to.right, top: to.top, bottom: to.bottom }, found.kind === 'wiki' ? null : found.href, found.kind === 'wiki' ? found.href : null)
+  return place({ right: to.right, top: to.top, bottom: to.bottom }, found.kind === 'wiki' ? null : found.href, found.kind === 'wiki' ? found.href : null, found.from)
 }
 
 /**
@@ -377,7 +379,7 @@ export interface EditorOpts { markdownShortcuts: boolean; autoClose: boolean; li
 export const DEFAULT_OPTS: EditorOpts = { markdownShortcuts: true, autoClose: true, linkPreview: true, spellcheck: true }
 const PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}', '"': '"' }
 
-export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap, opts = DEFAULT_OPTS, threads, onThread, onComment, onNewDatabase, onOpenDatabase, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
+export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap, opts = DEFAULT_OPTS, threads, onThread, onComment, onNewDatabase, onOpenDatabase, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage, onReveal }: {
   initial: string
   pagePath: string
   /** Shown, not edited: an HKB document HKB writes itself (journal). */
@@ -390,6 +392,8 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
   onComment?: () => void
   onNewDatabase?: (insert: (dbPath: string, name: string) => void) => void
   onOpenDatabase?: (path: string) => void
+  /** Show a workspace file or folder in the sidebar (from a link to it). */
+  onReveal?: (path: string) => void
   onChange: (md: string) => void
   onSelect?: (text: string) => void
   onOutline?: (items: OutlineItem[]) => void
@@ -413,8 +417,8 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
   menuRef.current = menu
   selRef.current = sel
   const editorRef = useRef<TipTapEditor | null>(null)
-  const props = useRef({ opts, pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment, onNewDatabase, onOpenDatabase })
-  props.current = { opts, pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment, onNewDatabase, onOpenDatabase }
+  const props = useRef({ opts, pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment, onNewDatabase, onOpenDatabase, onReveal })
+  props.current = { opts, pagePath, linkStyle, keymap, onNavigate, onPickPage, onMessage, onThread, onComment, onNewDatabase, onOpenDatabase, onReveal }
   const fileInput = useRef<HTMLInputElement>(null)
   const [accept, setAccept] = useState('image/*')
 
@@ -463,15 +467,53 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
     setMenu(null)
   }
 
+  /** The workspace path a link points at; null for a web link or one that leads nowhere. */
+  const targetOf = async (href: string | null, wiki: string | null): Promise<string | null> => {
+    const p = props.current
+    if (wiki !== null) return findPage(wiki, await window.api.allPages(), p.pagePath)
+    if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href)) return null
+    return resolveFromPage(p.pagePath, href)
+  }
+  const say = (e: unknown) => props.current.onMessage?.((e as Error).message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''))
+  /**
+   * What a link does when opened (Ctrl+click, the Open button): a web address in the browser, a page or database here,
+   * a folder in the file manager (in the sidebar on the web), any other file with the system's app.
+   */
   const open = async (href: string | null, wiki: string | null) => {
     const p = props.current
     if (href && /^https?:\/\//i.test(href)) return window.api.openExternal(href)
-    const pages = await window.api.allPages()
-    const target = wiki !== null ? findPage(wiki, pages, p.pagePath) : href ? resolveFromPage(p.pagePath, href) : null
+    const target = await targetOf(href, wiki)
     if (!target) return p.onMessage?.(wiki !== null ? tr('Không tìm thấy trang “{name}”', { name: wiki }) : tr('Liên kết không hợp lệ'))
-    if (target.endsWith('.md')) p.onNavigate?.(target)
-    else if ((await window.api.listDatabases()).some((d) => d.path === target)) p.onOpenDatabase?.(target)
-    else await window.api.openFile(target).catch((e) => p.onMessage?.((e as Error).message))
+    if (target.endsWith('.md')) return p.onNavigate?.(target)
+    if ((await window.api.listDatabases()).some((d) => d.path === target)) return p.onOpenDatabase?.(target)
+    const kind = await window.api.fileKind(target).catch(() => null)
+    if (!kind) return p.onMessage?.(tr('Không tìm thấy “{path}” trong workspace', { path: target }))
+    if (kind === 'dir' && isWeb()) return p.onReveal?.(target)
+    await window.api.openFile(target).catch(say)
+  }
+  /** The ways to open a link (right-click on it, or ▾ beside its Open button), and changing it. */
+  const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  const showLinkMenu = async (x: number, y: number, href: string | null, wiki: string | null, link: DocLink | null) => {
+    const e = editorRef.current
+    const p = props.current
+    const web = !!href && /^[a-z][a-z0-9+.-]*:/i.test(href)
+    const target = web ? null : await targetOf(href, wiki)
+    const kind = target ? await window.api.fileKind(target).catch(() => null) : null
+    const db = target && kind === 'dir' ? (await window.api.listDatabases()).some((d) => d.path === target) : false
+    const items: MenuItem[] = []
+    if (web) items.push({ label: tr('Mở liên kết'), onClick: () => void open(href, wiki) })
+    else if (target && kind) {
+      const page = target.endsWith('.md')
+      items.push({
+        label: page ? tr('Mở trang') : db ? tr('Mở database') : kind === 'dir' ? (isWeb() ? tr('Hiện ở thanh bên') : tr('Mở thư mục trong Explorer')) : tr('Mở bằng ứng dụng mặc định'),
+        onClick: () => void open(href, wiki)
+      })
+      if (!(kind === 'dir' && isWeb() && !db)) items.push({ label: tr('Hiện ở thanh bên'), onClick: () => p.onReveal?.(target) })
+      if (!isWeb()) items.push({ label: tr('Hiện trong Explorer'), onClick: () => void window.api.reveal(target).catch(say) })
+    } else items.push({ label: target ? tr('Không tìm thấy “{path}” trong workspace', { path: target }) : tr('Liên kết không hợp lệ'), onClick: () => undefined })
+    if (href) items.push({ label: tr('Sao chép địa chỉ'), separator: true, onClick: () => void navigator.clipboard.writeText(target ?? href).catch(say) })
+    if (link && e?.isEditable) items.push({ label: tr('Sửa liên kết…'), separator: !href, onClick: () => setLinkEdit({ x, y: y + 8, link }) })
+    setLinkMenu({ x, y, items })
   }
 
   const editor = useEditor({
@@ -520,7 +562,7 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
           const l = e && at !== undefined ? docLinkAt(e, at) : null
           ev.preventDefault()
           setLinkHover(null)
-          if (l) setLinkEdit({ x: ev.clientX, y: ev.clientY + 8, link: l })
+          if (l) void showLinkMenu(ev.clientX, ev.clientY, l.kind === 'wiki' ? null : l.href, l.kind === 'wiki' ? l.href : null, l)
           else setPasteMenu({ x: ev.clientX, y: ev.clientY })
           return true
         },
@@ -651,14 +693,25 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
           </div>
         )}
         {editor && linkHover && (
-          <button
-            className="linkopen"
-            style={{ top: linkHover.top + Math.max(0, (linkHover.height - 20) / 2), left: linkHover.left }}
-            title={linkHover.href ?? `[[${linkHover.wiki}]]`}
-            aria-label={tr('Mở liên kết {href}', { href: linkHover.href ?? linkHover.wiki ?? '' })}
-            onMouseDown={(ev) => ev.preventDefault()}
-            onClick={() => { const l = linkHover; setLinkHover(null); void open(l.href, l.wiki) }}
-          >{tr('Mở')} ↗</button>
+          <span className="linkopen" style={{ top: linkHover.top + Math.max(0, (linkHover.height - 20) / 2), left: linkHover.left }}>
+            <button
+              title={linkHover.href ?? `[[${linkHover.wiki}]]`}
+              aria-label={tr('Mở liên kết {href}', { href: linkHover.href ?? linkHover.wiki ?? '' })}
+              onMouseDown={(ev) => ev.preventDefault()}
+              onClick={() => { const l = linkHover; setLinkHover(null); void open(l.href, l.wiki) }}
+            >{tr('Mở')} ↗</button>
+            <button
+              title={tr('Cách mở khác')}
+              aria-label={tr('Cách mở khác')}
+              onMouseDown={(ev) => ev.preventDefault()}
+              onClick={(ev) => {
+                const l = linkHover
+                const r = ev.currentTarget.getBoundingClientRect()
+                setLinkHover(null)
+                void showLinkMenu(r.left, r.bottom + 2, l.href, l.wiki, l.pos !== undefined ? docLinkAt(editor, l.pos) : null)
+              }}
+            >▾</button>
+          </span>
         )}
       </div>
       <input
@@ -728,6 +781,7 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
           onClose={closeBlockMenu}
         />
       )}
+      {linkMenu && <ContextMenu x={linkMenu.x} y={linkMenu.y} items={linkMenu.items} onClose={() => setLinkMenu(null)} />}
       {editor && linkEdit && (
         <LinkEdit x={linkEdit.x} y={linkEdit.y} label={linkEdit.link.label} href={linkEdit.link.href} wiki={linkEdit.link.kind === 'wiki'}
           onSave={(label, href) => { if (!editor.isDestroyed) writeLink(editor, linkEdit.link, label, href) }}

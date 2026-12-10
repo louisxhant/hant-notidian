@@ -67,7 +67,7 @@ const DOWNLOAD_TTL = 10 * 60_000
 /** Channels that only read: every other channel may change the workspace, and other open pages are told. */
 const READS = new Set([
   'workspace:current', 'workspace:recent', 'workspace:locations', 'workspace:oneDriveFolders', 'links:pages', 'links:backlinks',
-  'pages:list', 'files:list', 'files:readText', 'pages:read', 'pages:readRaw', 'trash:list', 'history:list', 'history:read', 'sync:onedrive', 'sync:status',
+  'pages:list', 'files:list', 'files:kind', 'files:readText', 'pages:read', 'pages:readRaw', 'trash:list', 'history:list', 'history:read', 'sync:onedrive', 'sync:status',
   'conflicts:list', 'db:list', 'db:read', 'db:validate', 'db:templates', 'db:exportCsv', 'search:query', 'keymap:read',
   'config:read', 'snapshot:list', 'export:run', 'comments:who', 'comments:list', 'shell:openExternal', 'shell:openFile',
   'shell:reveal', 'workspace:reveal', 'db:reveal', 'snapshot:reveal'

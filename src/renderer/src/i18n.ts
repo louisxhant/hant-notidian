@@ -9,6 +9,16 @@ export const LANGS: { id: Lang; label: string }[] = [{ id: 'vi', label: 'Tiếng
 type Dict = Record<string, string>
 
 export const EN: Dict = {
+  'Không tìm thấy “{path}” trong workspace': '“{path}” was not found in the workspace',
+  'Mở liên kết': 'Open link',
+  'Mở trang': 'Open page',
+  'Mở database': 'Open database',
+  'Hiện ở thanh bên': 'Show in sidebar',
+  'Mở thư mục trong Explorer': 'Open folder in Explorer',
+  'Hiện trong Explorer': 'Show in Explorer',
+  'Sao chép địa chỉ': 'Copy address',
+  'Sửa liên kết…': 'Edit link…',
+  'Cách mở khác': 'More ways to open',
   'Cắt': 'Cut',
   'Dán': 'Paste',
   'Dán không định dạng': 'Paste as plain text',
@@ -681,6 +691,16 @@ export const EN: Dict = {
 }
 
 export const JA: Dict = {
+  'Không tìm thấy “{path}” trong workspace': 'ワークスペースに「{path}」が見つかりません',
+  'Mở liên kết': 'リンクを開く',
+  'Mở trang': 'ページを開く',
+  'Mở database': 'データベースを開く',
+  'Hiện ở thanh bên': 'サイドバーに表示',
+  'Mở thư mục trong Explorer': 'エクスプローラーでフォルダーを開く',
+  'Hiện trong Explorer': 'エクスプローラーで表示',
+  'Sao chép địa chỉ': 'アドレスをコピー',
+  'Sửa liên kết…': 'リンクを編集…',
+  'Cách mở khác': 'その他の開き方',
   'Cắt': '切り取り',
   'Dán': '貼り付け',
   'Dán không định dạng': '書式なしで貼り付け',
