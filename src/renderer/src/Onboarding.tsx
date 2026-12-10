@@ -93,7 +93,7 @@ function HkbSection({ onAdd }: { onAdd: (url: string) => Promise<void> }) {
       <p className="dropzone-note">{tr('Thêm HKB thành một workspace riêng để mở tài liệu và Tasks của HKB ngay trong Notidian. Bạn đăng nhập trên trang web của HKB; app chỉ giữ token đã mã hoá trên máy này, không lưu mật khẩu.')}</p>
       <form onSubmit={(e) => { e.preventDefault(); if (!busy) void add() }}>
         <label>{tr('Địa chỉ HKB')}{' '}
-          <input type="url" value={url} placeholder="https://" disabled={busy} onChange={(e) => setUrl(e.target.value)} aria-label={tr('Địa chỉ HKB')} />
+          <input type="text" inputMode="url" autoComplete="url" spellCheck={false} value={url} placeholder="https://" disabled={busy} onChange={(e) => setUrl(e.target.value)} aria-label={tr('Địa chỉ HKB')} />
         </label>
         {busy ? (
           <>

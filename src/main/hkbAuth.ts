@@ -57,12 +57,14 @@ const page = (title: string, text: string) =>
  * Make sure an HKB answers at this address before its login page opens in the browser: its OAuth metadata names this
  * origin as issuer and HKB's own login page. Another site would otherwise get a browser tab asking for a password.
  */
-export async function checkHkb(origin: string): Promise<void> {
+export async function checkHkb(origin: string, signal?: AbortSignal): Promise<void> {
   let meta: { issuer?: unknown; authorization_endpoint?: unknown } = {}
   try {
-    const r = await fetch(`${origin}/.well-known/oauth-authorization-server`, { signal: AbortSignal.timeout(TOKEN_TIMEOUT), headers: { Accept: 'application/json' } })
+    const wait = AbortSignal.timeout(TOKEN_TIMEOUT)
+    const r = await fetch(`${origin}/.well-known/oauth-authorization-server`, { signal: signal ? AbortSignal.any([wait, signal]) : wait, headers: { Accept: 'application/json' } })
     if (r.ok) meta = ((await r.json().catch(() => null)) ?? {}) as typeof meta
   } catch (e) {
+    if (signal?.aborted) throw new Error('Đã huỷ đăng nhập HKB')
     throw new Error(`Không kết nối được HKB ở ${origin}: ${(e as Error).message}`)
   }
   const same = (v: unknown) => typeof v === 'string' && v.replace(/\/+$/, '') === origin
@@ -83,7 +85,9 @@ export async function login(opts: {
 }): Promise<Saved> {
   const origin = new URL(opts.origin).origin
   const now = opts.now ?? Date.now
-  await checkHkb(origin)
+  await checkHkb(origin, opts.signal)
+  // cancelled while HKB was being checked: no login page opens (an abort that already happened is not sent again)
+  if (opts.signal?.aborted) throw new Error('Đã huỷ đăng nhập HKB')
   const { verifier, challenge } = pkce()
   const state = b64url(randomBytes(16))
   let server: Server | undefined

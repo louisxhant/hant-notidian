@@ -482,6 +482,9 @@ describe('HKB workspaces (hant-notidian#104)', () => {
     expect(await names()).not.toContain('HKB')
 
     const ws = await spaces.add(`${h.origin}/mcp`)
+    expect(core.root()).toBe(notes) // signed in; the page opens it once it saved what is open
+    expect(await names()).not.toContain('HKB')
+    await core.handlers['workspace:open'](ws)
     expect(core.root()).toBe(ws)
     expect(ws.startsWith(join(host.dataDir, 'hkb'))).toBe(true) // the machine's data folder, never OneDrive
     expect(await spaces.originOf(ws)).toBe(h.origin)
@@ -520,6 +523,7 @@ describe('HKB workspaces (hant-notidian#104)', () => {
   it('removing an HKB workspace from the list signs it out on HKB; signing out keeps it, asking to sign in', async () => {
     const { h, core, spaces, names } = await setup()
     const ws = await spaces.add(h.origin)
+    await core.handlers['workspace:open'](ws)
     expect((await spaces.logout()).state).toBe('off')
     expect(h.revoked).toHaveLength(1)
     expect(await core.handlers['workspace:recent']()).toEqual([ws]) // still in the list
@@ -559,5 +563,28 @@ describe('HKB workspaces (hant-notidian#104)', () => {
     expect(spaces.status()).toMatchObject({ workspace: true, state: 'on' })
     spaces.close()
     core.close()
+  })
+
+  it('a cancel pressed while HKB is being checked opens no login page', async () => {
+    hkb = await fakeHkb()
+    const h = hkb
+    const opened: string[] = []
+    const ctl = new AbortController()
+    const p = login({ origin: h.origin, openExternal: async (u) => { opened.push(u) }, signal: ctl.signal })
+    ctl.abort() // before the metadata answer arrives
+    await expect(p).rejects.toThrow('Đã huỷ')
+    await new Promise((ok) => setTimeout(ok, 50))
+    expect(opened).toEqual([])
+  })
+
+  it('an old sign-in this start cannot read (no keyring yet) is kept for a later start', async () => {
+    const { host, spaces } = await setup()
+    const old = join(host.dataDir, 'hkb-signin.bin')
+    await tokenStore(old, plainCipher).save({ origin: 'https://kb.example.org', access: 'a', refresh: 'r', expiresAt: 0 })
+    const remembered: string[] = []
+    await spaces.migrate(old, { ...plainCipher, available: () => false }, async (ws) => { remembered.push(ws) })
+    expect(existsSync(old)).toBe(true)
+    expect(remembered).toEqual([])
+    spaces.close()
   })
 })

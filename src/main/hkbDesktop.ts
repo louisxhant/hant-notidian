@@ -144,9 +144,10 @@ export function hkbConnection(core: Core, host: Host, store: TokenStore, opts: {
         // the browser part runs outside the queue, so Cancel (logout) can stop it
         saved = await doLogin({ origin, openExternal: (u) => host.openExternal(u), signal: ctl.signal })
       } catch (e) {
-        if (pending === ctl) {
+        const held = !!docs || !!(await store.load().catch(() => null))
+        if (pending === ctl) { // still this attempt after the read: a newer one keeps its 'connecting'
           pending = null
-          state = docs || (await store.load().catch(() => null)) ? 'on' : 'off'
+          state = held ? 'on' : 'off'
           error = e instanceof NeedsLogin ? 'HKB không nhận mã đăng nhập, hãy thử lại' : (e as Error).message
         }
         return status()
@@ -268,16 +269,14 @@ export function hkbWorkspaces(core: Core, host: Host, opts: { cipher: Cipher; lo
     },
     status: (): HkbStatus => current?.status() ?? none(),
     /**
-     * Add the HKB at this address: sign in on its web page, then open its workspace (made the first time). Returns
-     * the workspace folder.
+     * Add the HKB at this address: sign in on its web page and make its workspace the first time. Returns the
+     * workspace folder; the page opens it (`workspace:open`) once it has saved what is open in the current one.
      */
     async add(url: string): Promise<string> {
       const origin = hkbOrigin(url)
       const st = await connFor(origin).login()
       if (st.state !== 'on') throw new Error(st.error || 'Chưa đăng nhập HKB')
-      const dir = await folder(origin)
-      await core.handlers['workspace:open']!(dir)
-      return dir
+      return folder(origin)
     },
     /** Sign the open HKB workspace in again (its session ended). */
     async login(): Promise<HkbStatus> {
@@ -299,13 +298,15 @@ export function hkbWorkspaces(core: Core, host: Host, opts: { cipher: Cipher; lo
      */
     async migrate(file: string, cipher: Cipher, remember: (ws: string) => Promise<unknown>): Promise<void> {
       const old = tokenStore(file, cipher)
+      // not readable at this start (no keyring yet): left for a later start, never deleted unread
+      if (!cipher.available()) return
       const saved = await old.load().catch(() => null)
       if (saved) {
         const origin = hkbOrigin(saved.origin)
         await tokenStore(join(base, `${id(origin)}.signin.bin`), cipher).save({ ...saved, origin })
         await remember(await folder(origin))
       }
-      await old.clear().catch(() => undefined)
+      await old.clear().catch(() => undefined) // moved, or not a sign-in this machine can read
     },
     close(): void { for (const c of conns.values()) c.close() }
   }

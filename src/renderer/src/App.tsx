@@ -273,8 +273,15 @@ export function App() {
     setView('onboarding')
   }
   const forget = async (ws: string) => {
+    const leaving = !!root && ws.toLowerCase() === root.toLowerCase() && !!here?.hkb
     await window.api.removeWorkspace(ws)
     await loadPlaces()
+    // the open HKB was removed (and signed out): go to another workspace, or to the add screen
+    if (leaving) {
+      const next = (await window.api.workspaceLocations()).find((p) => p.path.toLowerCase() !== ws.toLowerCase())
+      if (next) await switchTo(next.path)
+      else await addWorkspace()
+    }
   }
   const moveWorkspace = async (parent?: string) => {
     try {
@@ -286,7 +293,9 @@ export function App() {
   }
   /** Sign in to the HKB at this address, then open its workspace (hant-notidian#104); the error goes to the form. */
   const addHkb = async (url: string) => {
-    await leaveFor(() => window.api.hkbAdd(url))
+    // the browser wait (minutes) happens first, with nothing paused; only the switch itself leaves this workspace
+    const ws = await window.api.hkbAdd(url)
+    await leaveFor(() => window.api.openWorkspace(ws))
   }
   const hkbChanged = () => { void refresh(); void loadTree().catch(() => undefined) }
   const createWorkspace = async (parent: string, name: string) => {
