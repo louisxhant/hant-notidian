@@ -182,7 +182,7 @@ export function createCore(host: Host): Core {
   const h: Record<string, Handler> = {
     'attach:save': (page: string, name: string, bytes: ArrayBuffer | Uint8Array) => saveAttachment(need(), page, name, new Uint8Array(bytes)),
     'links:pages': () => allPages(need()),
-    'links:backlinks': (page: string) => backlinks(need(), page),
+    'links:backlinks': (page: string, extra?: unknown) => backlinks(need(), page, Array.isArray(extra) ? extra.filter((x): x is string => typeof x === 'string') : []),
     'shell:openExternal': (url: string) => {
       if (!/^https?:\/\//i.test(url)) throw new Error('Chỉ mở được liên kết http/https')
       return host.openExternal(url)

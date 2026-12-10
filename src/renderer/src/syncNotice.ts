@@ -23,6 +23,8 @@ export function describeSync(e: SyncEvent, openPage: string | null, unsaved: boo
       return null // the tree is refreshed; nothing to tell
     case 'page-changed':
       if (e.path !== openPage) return null
+      // HKB changed it (hant-notidian#86): reloaded at once when nothing is unsaved; a save never overwrites it
+      if (e.live) return unsaved ? { text: tr('HKB vừa cập nhật “{path}” trong khi bạn có chỗ chưa lưu. Khi lưu, Notes sẽ cho bạn chọn giữ bản nào.', { path: e.path }), path: e.path, warn: true } : null
       return unsaved
         ? { text: tr('“{path}” vừa được máy khác sửa, trong khi bạn có chỗ chưa lưu. Lưu sẽ ghi đè bản kia (bản cũ vẫn nằm trong lịch sử phiên bản).', { path: e.path }), warn: true }
         : { text: tr('“{path}” vừa được cập nhật từ máy khác.', { path: e.path }), action: 'reload', path: e.path }

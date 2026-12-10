@@ -23,6 +23,17 @@ body { margin:0; font:var(--fs)/1.5 'Inter Variable', Inter, system-ui, sans-ser
 .conflict button { padding:8px 12px; border:1px solid var(--line); background:var(--bg); border-radius:8px; font:inherit; cursor:pointer; min-height:36px; margin-top:8px }
 .conflict .cols { display:grid; grid-template-columns:1fr 1fr; gap:16px }
 .conflict pre { background:var(--side); padding:12px; border-radius:8px; white-space:pre-wrap; max-height:260px; overflow:auto }
+.conflict .diff { margin-bottom:16px }
+.diff .hunk { border:1px solid var(--line); border-radius:8px; overflow:hidden; margin:8px 0; font-family:'JetBrains Mono', ui-monospace, monospace; font-size:12.5px; max-height:420px; overflow-y:auto }
+.diff .hunk-head { background:var(--side); padding:4px 10px; font-family:inherit; color:var(--muted); border-bottom:1px solid var(--line) }
+.diff .dl { display:grid; grid-template-columns:3.5em 3.5em 1.5em 1fr; line-height:1.55 }
+.diff .dl .ln { text-align:right; padding-right:8px; color:var(--muted); user-select:none }
+.diff .dl .sg { text-align:center; user-select:none }
+.diff .dl .tx { white-space:pre-wrap; word-break:break-word; padding-right:8px }
+.diff .dl.del { background:var(--danger-bg) }
+.diff .dl.add { background:var(--ok-bg) }
+.diff .sg.del, .diff .dl.del .sg { color:var(--danger); font-weight:700 }
+.diff .sg.add, .diff .dl.add .sg { color:var(--ok); font-weight:700 }
 .dbview table { width:100%; border-collapse:collapse; margin-bottom:12px }
 .dbview th { text-align:left; font-size:12px; color:var(--muted); font-weight:600; border-bottom:1px solid var(--line); padding:6px }
 .dbview td { border-bottom:1px solid var(--line); padding:2px 4px }
@@ -134,8 +145,20 @@ kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side
 .ProseMirror ul[data-type=taskList] li[data-checked=true] > div { color:var(--muted); text-decoration:line-through }
 .ProseMirror pre { background:var(--side); padding:12px 14px; border-radius:10px; overflow-x:auto }
 .ProseMirror pre code { background:transparent; padding:0 }
-.ProseMirror a { color:var(--accent) }
+.ProseMirror a { color:var(--accent); cursor:pointer }
 .ProseMirror a:hover { color:var(--accent-strong) }
+.ProseMirror .bareurl { color:var(--accent); text-decoration:underline; text-underline-offset:2px; cursor:pointer }
+.ProseMirror .bareurl:hover { color:var(--accent-strong) }
+.ProseMirror .wikiref { cursor:pointer }
+.linkedit { position:fixed; z-index:30; width:min(360px, 92vw); background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px var(--shadow); padding:12px; display:flex; flex-direction:column; gap:10px }
+.linkedit label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted) }
+.linkedit input { font:inherit; font-size:14px; color:var(--text); padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg) }
+.linkedit input:focus { outline:none; border-color:var(--accent) }
+.linkeditbtns { display:flex; gap:6px; align-items:center }
+.linkeditbtns span { flex:1 }
+.linkeditbtns button { padding:5px 12px; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; font:inherit; cursor:pointer; min-height:32px }
+.linkeditbtns button.primary { background:var(--accent); color:var(--on-accent); border-color:var(--accent) }
+.linkeditbtns button.danger { color:var(--danger) }
 .ProseMirror img { max-width:100%; height:auto; border-radius:8px }
 .ProseMirror img.ProseMirror-selectednode { outline:2px solid var(--accent) }
 /* Markdown tables (GFM): a wide table scrolls sideways inside the page instead of widening it */
@@ -222,6 +245,8 @@ kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side
 .handle button { width:22px; height:24px; border:0; background:transparent; color:var(--muted); cursor:pointer; border-radius:4px; font-size:13px; padding:0 }
 .handle button:hover { background:var(--hover); color:var(--text) }
 .handle button[draggable=true] { cursor:grab }
+.linkopen { position:absolute; z-index:6; height:20px; padding:0 6px; border:1px solid var(--line); border-radius:4px; background:var(--bg); color:var(--text); font-family:inherit; font-size:12px; line-height:18px; cursor:pointer; box-shadow:0 2px 6px var(--shadow); white-space:nowrap }
+.linkopen:hover { background:var(--hover) }
 .ProseMirror [data-color=red] { color:var(--c-red) }
 .ProseMirror [data-color=orange] { color:var(--c-orange) }
 .ProseMirror [data-color=green] { color:var(--c-green) }
@@ -637,3 +662,9 @@ textarea.wraptext:hover, textarea.wraptext:focus { border-color:var(--line); bac
 .textfile .textfile-name { font:12px 'JetBrains Mono', ui-monospace, monospace; color:var(--muted); margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .textfile textarea { flex:1; min-height:60vh; width:100%; resize:none; border:1px solid var(--line); border-radius:8px; padding:12px; font:13px/1.55 'JetBrains Mono', ui-monospace, monospace; background:transparent; color:var(--text); tab-size:4 }
 .textfile textarea:focus { outline:2px solid var(--accent); outline-offset:-1px }
+/* HKB pages (hant-notidian#86): read-only notice and "HKB changed it while you edited" bar */
+.notice-bar { margin:0 0 12px; padding:8px 12px; border:1px solid var(--line); border-radius:8px; background:var(--side); color:var(--muted); font-size:13px }
+.notice-bar.warn { border-color:var(--warn); background:var(--warn-bg); color:var(--text) }
+.notice-bar p { margin:0 0 4px }
+.notice-bar button { padding:6px 10px; margin:4px 8px 4px 0; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; font:inherit; cursor:pointer; min-height:32px }
+.notice-bar summary { cursor:pointer; margin-top:4px }

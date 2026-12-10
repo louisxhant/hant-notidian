@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { tr } from './i18n'
+import { DiffView } from './DiffView'
 
 export interface Conflict { original: string; copy: string; machine: string }
 
@@ -9,13 +10,15 @@ export function ConflictPanel({ conflicts, onDone }: { conflicts: Conflict[]; on
   const [b, setB] = useState('')
   const [merged, setMerged] = useState('')
   const [err, setErr] = useState('')
+  const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
     if (!sel) return
     let live = true
+    setLoaded(false)
     Promise.all([window.api.readRaw(sel.original), window.api.readRaw(sel.copy)]).then(([x, y]) => {
       if (!live) return
-      setA(x); setB(y); setMerged(x); setErr('')
+      setA(x); setB(y); setMerged(x); setErr(''); setLoaded(true)
     })
     return () => { live = false }
   }, [sel])
@@ -45,6 +48,7 @@ export function ConflictPanel({ conflicts, onDone }: { conflicts: Conflict[]; on
           {conflicts.map((c) => <option key={c.copy} value={c.copy}>{c.original} ← {c.machine}</option>)}
         </select>
       </label>
+      {loaded && <DiffView a={a} b={b} onlyA={tr('chỉ có ở bản hiện tại')} onlyB={tr('chỉ có ở bản từ {machine}', { machine: sel.machine })} />}
       <div className="cols">
         <section>
           <h2>{tr('Bản hiện tại')}</h2>

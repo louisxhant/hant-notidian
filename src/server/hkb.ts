@@ -1,14 +1,12 @@
 /**
- * HKB mirror (louisxhant/hant-copy#97): HKB documents become pages under `HKB/` and HKB tasks the database
- * `HKB/Tasks`, so every Notidian feature (search, links, views) works on them. What the owner edits there is sent
- * back to HKB through its internal API, which records revisions as for any HKB write; HKB stays the source of truth.
+ * HKB client (louisxhant/hant-copy#97), and the old mirror of HKB tasks into the workspace folder `HKB/Tasks`.
  *
- * - A document edited on both sides: HKB's text stays in the page and the Notidian edit is kept next to it as
- *   `<name>-NOTIDIAN.md`, which the conflict panel shows. `knowledge/journal.md` is read-only (HKB writes it with
- *   log_session): an edit there is kept the same way.
+ * HKB documents and tasks are now read and written in place (`hkbDocs.ts`, hant-notidian#86; `hkbTasks.ts`, #95).
+ * The mirror only runs once more, when a workspace that still holds its copies starts (`moveOldCopies`): its last
+ * round sends the task rows edited there and not sent yet, then the copies leave the workspace.
+ *
  * - A task row: only the properties changed in Notidian are sent, so HKB's other changes stay. When the page body
- *   was changed on both sides, HKB's body stays and the Notidian body is kept in `HKB/Xung đột/`.
- * - Deleting or renaming an HKB page or row in Notidian does not delete anything in HKB: the next round writes it back.
+ *   was changed on both sides, HKB's body stays and the Notidian body is kept in `HKB/Xung đột/` (moved away too).
  */
 import { createHash } from 'crypto'
 import { promises as fs } from 'fs'
@@ -17,13 +15,11 @@ import { request as httpsRequest } from 'https'
 import { dirname, join } from 'path'
 import matter from 'gray-matter'
 import { safeJoin } from '../main/workspace'
+import type { ChangesApi } from './hkbDocs'
 
 export const MIRROR = 'HKB'
 export const TASKS = `${MIRROR}/Tasks`
 const CONFLICTS = `${MIRROR}/Xung đột`
-/** `<name>-NOTIDIAN.md`, then `-NOTIDIAN-2.md`…: the conflict panel reads `-<MACHINE>.md` copies. */
-export const COPY = /-NOTIDIAN(?:-\d+)?\.md$/
-const DOC_PATH = /^(?:[A-Za-z0-9][A-Za-z0-9_-]*\/){0,3}[A-Za-z0-9][A-Za-z0-9._-]*\.md$/
 
 export interface HkbConfig {
   url: string // e.g. http://127.0.0.1:8743
@@ -53,11 +49,14 @@ export interface HkbApi {
 
 /** Thrown for an answer HKB refused (bad path, read-only document…), as opposed to a network error. */
 export class Refused extends Error {
-  constructor(public status: number, message: string) { super(message) }
+  /** `byHkb`: HKB's own answer (JSON with `error`), not a proxy's or firewall's page. */
+  constructor(public status: number, message: string, public byHkb = true) { super(message) }
 }
+/** HKB refused because of the key, not of the document. */
+export const wrongKey = (e: Refused) => e.status === 403 && e.message === 'Forbidden'
 
-export function httpApi(cfg: HkbConfig): HkbApi {
-  const call = (method: 'GET' | 'POST', path: string, body?: unknown): Promise<any> => new Promise((ok, fail) => {
+export function httpApi(cfg: HkbConfig): HkbApi & ChangesApi {
+  const call = (method: 'GET' | 'POST', path: string, body?: unknown, timeout = 30_000): Promise<any> => new Promise((ok, fail) => {
     const url = new URL(path, cfg.url)
     const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body))
     const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
@@ -67,7 +66,7 @@ export function httpApi(cfg: HkbConfig): HkbApi {
         ...(cfg.host ? { Host: cfg.host } : {}),
         ...(data ? { 'Content-Type': 'application/json', 'Content-Length': String(data.length) } : {})
       },
-      timeout: 30_000
+      timeout
     }, (res) => {
       const parts: Buffer[] = []
       res.on('data', (c: Buffer) => parts.push(c))
@@ -77,7 +76,7 @@ export function httpApi(cfg: HkbConfig): HkbApi {
       res.on('end', () => {
         let json: any = {}
         try { json = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}') } catch { /* not JSON */ }
-        if ((res.statusCode ?? 500) >= 400) fail(new Refused(res.statusCode ?? 500, json.error || `HKB trả ${res.statusCode}`))
+        if ((res.statusCode ?? 500) >= 400) fail(new Refused(res.statusCode ?? 500, json.error || `HKB trả ${res.statusCode}`, typeof json.error === 'string'))
         else ok(json)
       })
     })
@@ -89,7 +88,9 @@ export function httpApi(cfg: HkbConfig): HkbApi {
     index: () => call('GET', '/internal/notes/index'),
     fetch: (docs, tasks) => call('POST', '/internal/notes/fetch', { docs, tasks }),
     saveDoc: (path, body, expected) => call('POST', '/internal/notes/doc', { path, body, expected_version: expected }),
-    saveTask: (id, changes, expected) => call('POST', '/internal/notes/task', { id, changes, expected_version: expected })
+    saveTask: (id, changes, expected) => call('POST', '/internal/notes/task', { id, changes, expected_version: expected }),
+    // a long poll: HKB answers as soon as a document changes, or after `waitS` seconds
+    changes: (after, waitS) => call('GET', `/internal/notes/changes?wait=${waitS}${after ? `&after=${encodeURIComponent(after)}` : ''}`, undefined, (waitS + 20) * 1000)
   }
 }
 
@@ -121,7 +122,7 @@ export function tasksSchema(ix: Index, categories: string[]): Record<string, unk
   }
 }
 
-const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+export const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 
 /** A frontmatter value as HKB stores it (gray-matter reads `2026-12-09` as a Date). */
 function plain(v: unknown): unknown {
@@ -156,7 +157,7 @@ interface TaskState { version: number; hash: string; file: string; values: Recor
 interface State { docs: Record<string, DocState>; tasks: Record<string, TaskState> }
 
 /** Text of a page without frontmatter (Notidian may add an icon). */
-const bodyOf = (text: string) => (text.startsWith('---') ? matter(text).content : text)
+export const bodyOf = (text: string) => (text.startsWith('---') ? matter(text).content : text)
 const rowText = (values: Record<string, unknown>, body: string) => matter.stringify(body, values)
 
 async function readText(abs: string): Promise<string | null> {
@@ -168,121 +169,25 @@ async function writeAtomic(abs: string, text: string): Promise<void> {
   await fs.writeFile(tmp, text, 'utf8')
   await fs.rename(tmp, abs)
 }
-async function walk(root: string, dir: string, out: string[]): Promise<void> {
-  const entries = await fs.readdir(join(root, dir), { withFileTypes: true }).catch(() => [])
-  for (const e of entries) {
-    if (e.name.startsWith('.') || e.name.startsWith('_')) continue
-    const rel = `${dir}/${e.name}`
-    if (e.isDirectory()) await walk(root, rel, out)
-    else if (e.isFile() && e.name.endsWith('.md')) out.push(rel)
-  }
-}
 const stamp = () => new Date().toISOString().replace(/[-:]/g, '').slice(0, 13)
 
 export interface Mirror {
   /** One round: pull HKB changes, push Notidian edits. */
   sync(): Promise<{ pulled: number; pushed: number; conflicts: number }>
-  start(pollMs: number): void
-  stop(): void
 }
 
-export function createMirror(root: string, stateFile: string, api: HkbApi, opts: { onChange?: (path: string) => void; log?: (msg: string) => void } = {}): Mirror {
+/** `fatal`: a refusal that ends the round (the caller tries again later) instead of being logged and passed over. */
+export function createMirror(root: string, stateFile: string, api: HkbApi, opts: { onChange?: (path: string) => void; log?: (msg: string) => void; fatal?: (e: Refused) => boolean } = {}): Mirror {
   const log = opts.log ?? ((m: string) => console.log(`[hkb] ${m}`))
   const changed = (p: string) => opts.onChange?.(p)
-  let timer: NodeJS.Timeout | null = null
   let running: Promise<{ pulled: number; pushed: number; conflicts: number }> | null = null
   const loadState = async (): Promise<State> => {
     const t = await readText(stateFile)
-    try { return t ? (JSON.parse(t) as State) : { docs: {}, tasks: {} } } catch { return { docs: {}, tasks: {} } }
+    // `docs` was the record of copied documents (before hant-notidian#86): dropped
+    try { return t ? { ...(JSON.parse(t) as State), docs: {} } : { docs: {}, tasks: {} } } catch { return { docs: {}, tasks: {} } }
   }
   const saveState = (s: State) => writeAtomic(stateFile, JSON.stringify(s))
   const abs = (rel: string) => safeJoin(root, rel)
-
-  async function syncDocs(ix: Index, state: State, n: { pulled: number; pushed: number; conflicts: number }) {
-    const remote = new Map(ix.docs.map((d) => [d.path, d.version]))
-    const pull: string[] = []
-    const conflicted = new Map<string, string>() // page → hash of the text kept as a copy: HKB's text goes back
-    const keepCopy = async (path: string, text: string) => {
-      conflicted.set(path, sha(text))
-      // a copy not resolved yet stays: the next conflict gets the next free name
-      const base = `${MIRROR}/${path}`.replace(/\.md$/, '')
-      for (let i = 1; ; i++) {
-        const rel = `${base}-NOTIDIAN${i === 1 ? '' : `-${i}`}.md`
-        const old = await readText(abs(rel))
-        if (old === text) return
-        if (old !== null) continue
-        await writeAtomic(abs(rel), text)
-        changed(rel)
-        n.conflicts++
-        return
-      }
-    }
-    for (const [path, version] of remote) {
-      const rel = `${MIRROR}/${path}`
-      const st = state.docs[path]
-      const text = await readText(abs(rel))
-      if (!st || text === null) { pull.push(path); continue }
-      if (sha(text) === st.hash) { if (st.version !== version) pull.push(path); continue }
-      // edited in Notidian
-      const body = bodyOf(text)
-      try {
-        if (ix.readonly.includes(path)) throw new Refused(403, 'chỉ đọc')
-        const r = await api.saveDoc(path, body, st.version)
-        if (r.conflict) { await keepCopy(path, text); pull.push(path); continue }
-        state.docs[path] = { version: r.version!, hash: sha(text) }
-        n.pushed++
-      } catch (e) {
-        if (!(e instanceof Refused)) throw e
-        log(`không ghi được ${path}: ${e.message}`)
-        await keepCopy(path, text)
-        pull.push(path)
-      }
-    }
-    // pages added in Notidian under HKB/ become new documents
-    const files: string[] = []
-    await walk(root, MIRROR, files)
-    for (const rel of files) {
-      if (rel.startsWith(`${TASKS}/`) || rel.startsWith(`${CONFLICTS}/`) || COPY.test(rel)) continue
-      const path = rel.slice(MIRROR.length + 1)
-      if (remote.has(path) || !DOC_PATH.test(path)) continue
-      const text = (await readText(abs(rel))) ?? ''
-      if (state.docs[path] && state.docs[path].hash === sha(text)) continue // refused before and not edited since
-      try {
-        const r = await api.saveDoc(path, bodyOf(text), null)
-        if (r.version) { state.docs[path] = { version: r.version, hash: sha(text) }; remote.set(path, r.version); n.pushed++ }
-      } catch (e) {
-        if (!(e instanceof Refused)) throw e
-        log(`không tạo được ${path}: ${e.message}`)
-        state.docs[path] = { version: '', hash: sha(text) } // do not retry every round; an edit retries
-      }
-    }
-    // documents gone from HKB: drop the page unless it was edited here
-    for (const path of Object.keys(state.docs)) {
-      if (remote.has(path)) continue
-      const rel = `${MIRROR}/${path}`
-      const text = await readText(abs(rel))
-      if (text !== null && sha(text) === state.docs[path].hash && state.docs[path].version) { await fs.rm(abs(rel), { force: true }); changed(rel) }
-      if (text === null || state.docs[path].version) delete state.docs[path]
-    }
-    if (pull.length) {
-      const got = await api.fetch(pull, [])
-      for (const d of got.docs) {
-        const rel = `${MIRROR}/${d.path}`
-        // the page may have been saved while HKB answered: never write over an edit not sent yet
-        const now = await readText(abs(rel))
-        const st = state.docs[d.path]
-        const expected = conflicted.get(d.path) ?? st?.hash
-        if (now !== null && st && sha(now) !== expected) continue
-        // Notidian's own frontmatter (icon, page id of comments) stays; HKB owns the text
-        const local = now !== null && now.startsWith('---') ? (matter(now).data as Record<string, unknown>) : {}
-        const text = Object.keys(local).length ? matter.stringify(d.body, local) : d.body
-        await writeAtomic(abs(rel), text)
-        state.docs[d.path] = { version: d.version, hash: sha(text) }
-        changed(rel)
-        n.pulled++
-      }
-    }
-  }
 
   async function syncTasks(ix: Index, state: State, n: { pulled: number; pushed: number; conflicts: number }) {
     const remote = new Map(ix.tasks.map((t) => [String(t.id), t.version]))
@@ -421,7 +326,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
         if (r.task) await write(r.task, row.file, row.text)
         n.pushed++
       } catch (e) {
-        if (!(e instanceof Refused)) throw e
+        if (!(e instanceof Refused) || opts.fatal?.(e)) throw e
         log(`không ghi được task ${id}: ${e.message}`)
         pull.add(id) // HKB refused (bad value…): show HKB's values again
       }
@@ -439,7 +344,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
           n.pushed++
         }
       } catch (e) {
-        if (!(e instanceof Refused)) throw e
+        if (!(e instanceof Refused) || opts.fatal?.(e)) throw e
         log(`không tạo được task từ ${row.file}: ${e.message}`)
       }
     }
@@ -487,7 +392,6 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
     const ix = await api.index()
     const state = await loadState()
     try {
-      await syncDocs(ix, state, n)
       await syncTasks(ix, state, n)
     } finally {
       await saveState(state)
@@ -501,18 +405,6 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       // one round at a time; a call while one runs waits for it
       if (!running) running = round().finally(() => { running = null })
       return running
-    },
-    start(pollMs) {
-      const tick = () => {
-        this.sync().catch((e) => log(`lỗi đồng bộ: ${(e as Error).message}`)).finally(() => {
-          if (timer !== null) timer = setTimeout(tick, pollMs)
-        })
-      }
-      timer = setTimeout(tick, 0)
-    },
-    stop() {
-      if (timer) clearTimeout(timer)
-      timer = null
     }
   }
 }

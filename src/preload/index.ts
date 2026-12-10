@@ -14,6 +14,9 @@ import type { Snapshot } from '../main/snapshot'
 import type { Scope, ExportFormat } from '../main/exporter'
 import type { ImportResult } from '../main/importer'
 import type { SyncEvent } from '../main/syncwatch'
+
+/** An HKB document opened on the web (hant-notidian#86): its version, and whether HKB lets it be edited. */
+export interface HkbInfo { version: string; readonly: boolean }
 import type { FileNode, TextFile, TextFormat, Unchanged } from '../main/files'
 
 const api = {
@@ -26,8 +29,9 @@ const api = {
   writeText: (rel: string, text: string, base?: number, force?: boolean, format?: TextFormat): Promise<number> => ipcRenderer.invoke('files:writeText', rel, text, base, force, format),
   createFile: (rel: string): Promise<string> => ipcRenderer.invoke('files:create', rel),
   moveEntry: (rel: string, toDir: string): Promise<string> => ipcRenderer.invoke('files:move', rel, toDir),
-  readPage: (rel: string) => ipcRenderer.invoke('pages:read', rel),
-  writePage: (rel: string, data: Record<string, unknown>, body: string): Promise<void> => ipcRenderer.invoke('pages:write', rel, data, body),
+  readPage: (rel: string): Promise<{ path: string; data: Record<string, unknown>; body: string; hkb?: HkbInfo }> => ipcRenderer.invoke('pages:read', rel),
+  /** `base`: the HKB version the page was opened at (HKB documents on the web only); the answer has the new one. */
+  writePage: (rel: string, data: Record<string, unknown>, body: string, base?: string | null): Promise<{ hkb?: { version: string } } | null | void> => ipcRenderer.invoke('pages:write', rel, data, body, base),
   readRaw: (rel: string): Promise<string> => ipcRenderer.invoke('pages:readRaw', rel),
   listConflicts: (): Promise<Conflict[]> => ipcRenderer.invoke('conflicts:list'),
   resolveConflict: (c: Conflict, how: Resolution, merged?: string): Promise<void> => ipcRenderer.invoke('conflicts:resolve', c, how, merged),

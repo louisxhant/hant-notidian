@@ -1,14 +1,17 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import type { Editor as TipTapEditor } from '@tiptap/react'
-import { mergeAttributes } from '@tiptap/core'
-import { NodeSelection, TextSelection } from '@tiptap/pm/state'
+import { Extension, getMarkRange, mergeAttributes } from '@tiptap/core'
+import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import type { Node as PMNode } from '@tiptap/pm/model'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Markdown } from 'tiptap-markdown'
 import { InlineDatabases } from './InlineDb'
-import { resolveFromPage, relFromPage, findPage, wikiLinkAt } from '../../main/linkpaths'
+import { resolveFromPage, relFromPage, findPage, wikiLinkRangeAt, findUrls, urlRangeAt } from '../../main/linkpaths'
+import { LinkEdit } from './LinkEdit'
 import { CommentMarks, commentsKey } from './commentMarks'
 import type { Thread } from '../../main/comments'
 import { Keys } from './keys'
@@ -72,6 +75,45 @@ export function assetUrl(pagePath: string, src: string): string {
   return isWeb() ? new URL(`files/${enc}`, document.baseURI).toString() : `notidian-asset://f/${enc}`
 }
 
+/** Text of a text block where every inline node takes one character, so offsets match document positions. */
+const blockText = (node: PMNode): string => node.textBetween(0, node.content.size, undefined, '\ufffc')
+
+/**
+ * Web addresses typed as plain text look and work like links (hover "Open", Ctrl+click, right-click to edit),
+ * without changing the Markdown: the file keeps the address as it was written.
+ */
+export const BareUrls = Extension.create({
+  name: 'bareUrls',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: new PluginKey('bareUrls'),
+      props: {
+        decorations: (state) => {
+          const decos: Decoration[] = []
+          const link = state.schema.marks['link']
+          const code = state.schema.marks['code']
+          state.doc.descendants((node, pos) => {
+            if (!node.isTextblock) return true
+            if (node.type.spec.code) return false
+            for (const u of findUrls(blockText(node))) {
+              const from = pos + 1 + u.start
+              const to = pos + 1 + u.end
+              if ((link && state.doc.rangeHasMark(from, to, link)) || (code && state.doc.rangeHasMark(from, to, code))) continue
+              decos.push(Decoration.inline(from, to, { class: 'bareurl', 'data-url': u.url }))
+            }
+            // [[wiki links]] stay as typed, with the hand pointer of a link
+            for (const m of blockText(node).matchAll(/\[\[[^\]\n|]+(?:\|[^\]\n]*)?\]\]/g)) {
+              decos.push(Decoration.inline(pos + 1 + (m.index ?? 0), pos + 1 + (m.index ?? 0) + m[0].length, { class: 'wikiref' }))
+            }
+            return false
+          })
+          return DecorationSet.create(state.doc, decos)
+        }
+      }
+    })]
+  }
+})
+
 /**
  * Extensions shared by the editor and its tests. Underline is written as <u>…</u>,
  * toggles as <details>, callouts as `> [!NOTE]`, formulas as $…$ / $$…$$; raw HTML
@@ -101,7 +143,8 @@ export function makeExtensions(pagePath = '', onThread: (id: string) => void = (
     }
   })
   return [
-    StarterKit.configure({ underline: false, codeBlock: false, hardBreak: false }), MdHardBreak, CodeBlock, UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
+    // a plain click on a link edits its text; Ctrl+click and the hover "Open" button follow it (handled in the editor)
+    StarterKit.configure({ underline: false, codeBlock: false, hardBreak: false, link: { openOnClick: false } }), BareUrls, MdHardBreak, CodeBlock, UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),
     Syntax, TextColor, QuoteRule, FoldHeadingRule, Summary, Details, Callout, MathBlock, MathInline, Fold(pagePath), CommentMarks(onThread), Keys(getKeymap),
     ...TableExtensions,
     Markdown.configure({ tightLists: true, html: false }),
@@ -141,6 +184,78 @@ function blockAt(e: TipTapEditor, x: number, y: number, wrap: HTMLElement | null
   const r = dom.getBoundingClientRect()
   const w = wrap.getBoundingClientRect()
   return { top: r.top - w.top, left: -44, pos } // = width of the two buttons: no gap to cross
+}
+
+export interface LinkHover { top: number; left: number; height: number; href: string | null; wiki: string | null }
+
+/** A link found in the document: where it is, what it shows and where it goes. */
+export interface DocLink { kind: 'mark' | 'url' | 'wiki'; from: number; to: number; label: string; href: string }
+
+/** The link at a document position: a link mark, a [[wiki link]] or a web address written as plain text. */
+export function docLinkAt(e: TipTapEditor, pos: number): DocLink | null {
+  const { state } = e
+  const $p = state.doc.resolve(Math.max(0, Math.min(pos, state.doc.content.size)))
+  const linkType = state.schema.marks['link']
+  if (linkType) {
+    const r = getMarkRange($p, linkType) ?? (pos > 0 ? getMarkRange(state.doc.resolve(pos - 1), linkType) : undefined)
+    if (r) {
+      const mark = state.doc.nodeAt(r.from)?.marks.find((m) => m.type === linkType)
+      if (mark) return { kind: 'mark', from: r.from, to: r.to, label: state.doc.textBetween(r.from, r.to), href: String(mark.attrs['href'] ?? '') }
+    }
+  }
+  if (!$p.parent.isTextblock || $p.parent.type.spec.code) return null
+  const text = blockText($p.parent)
+  const start = $p.start()
+  const w = wikiLinkRangeAt(text, $p.parentOffset)
+  if (w) {
+    const m = /^\[\[([^\]\n|]+)(?:\|([^\]\n]*))?\]\]$/.exec(text.slice(w.start, w.end))
+    return { kind: 'wiki', from: start + w.start, to: start + w.end, label: (m?.[2] ?? '').trim(), href: w.name }
+  }
+  const u = urlRangeAt(text, $p.parentOffset)
+  if (u) return { kind: 'url', from: start + u.start, to: start + u.end, label: u.url, href: u.url }
+  return null
+}
+
+/** Put a changed link back: new text and address; an empty address leaves the text as plain text. */
+export function writeLink(e: TipTapEditor, l: DocLink, label: string, href: string): void {
+  const h = href.trim()
+  const text = label.trim() || h || l.label || l.href
+  if (l.kind === 'wiki') {
+    const out = !h ? text : label.trim() && label.trim() !== h ? `[[${h}|${label.trim()}]]` : `[[${h}]]`
+    e.chain().focus().insertContentAt({ from: l.from, to: l.to }, { type: 'text', text: out }).run()
+    return
+  }
+  const node = h ? { type: 'text', text, marks: [{ type: 'link', attrs: { href: h } }] } : { type: 'text', text }
+  e.chain().focus().insertContentAt({ from: l.from, to: l.to }, node).run()
+}
+
+/**
+ * Link under the pointer (an <a> or a [[wiki link]]) and where its "Open" button goes: just after the link's
+ * last line, in the wrapper's coordinates. Null when the pointer is not on a link.
+ */
+export function linkAt(e: TipTapEditor, target: EventTarget | null, x: number, y: number, wrap: HTMLElement | null): LinkHover | null {
+  if (!wrap || !(target instanceof Element) || !e.view.dom.contains(target)) return null
+  const w = wrap.getBoundingClientRect()
+  const place = (r: { right: number; top: number; bottom: number }, href: string | null, wiki: string | null): LinkHover =>
+    ({ top: r.top - w.top, left: r.right - w.left, height: r.bottom - r.top, href, wiki })
+  const a = target.closest('a')
+  if (a && a.getAttribute('href')) {
+    const rects = a.getClientRects()
+    const r = rects.length ? rects[rects.length - 1] : a.getBoundingClientRect()
+    return place(r, a.getAttribute('href'), null)
+  }
+  // the event can name the paragraph rather than the <a> under the pointer: find the link by position too
+  const hit = e.view.posAtCoords({ left: x, top: y })
+  if (!hit) return null
+  const found = docLinkAt(e, hit.pos)
+  if (!found) return null
+  const from = e.view.coordsAtPos(found.from)
+  const to = e.view.coordsAtPos(found.to, -1)
+  // the pointer has to be over the link's text, not just before it or past the end of its line
+  if (y >= from.top && y <= from.bottom && x < from.left - 1) return null
+  if (x > to.right + 1 && y >= to.top && y <= to.bottom) return null
+  if (y < from.top - 1 || y > to.bottom + 1) return null
+  return place({ right: to.right, top: to.top, bottom: to.bottom }, found.kind === 'wiki' ? null : found.href, found.kind === 'wiki' ? found.href : null)
 }
 
 /** Empty paragraph after the block at `pos`, with a "/" typed so the insert menu opens. */
@@ -215,9 +330,11 @@ export interface EditorOpts { markdownShortcuts: boolean; autoClose: boolean; li
 export const DEFAULT_OPTS: EditorOpts = { markdownShortcuts: true, autoClose: true, linkPreview: true, spellcheck: true }
 const PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}', '"': '"' }
 
-export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OPTS, threads, onThread, onComment, onNewDatabase, onOpenDatabase, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
+export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap, opts = DEFAULT_OPTS, threads, onThread, onComment, onNewDatabase, onOpenDatabase, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
   initial: string
   pagePath: string
+  /** Shown, not edited: an HKB document HKB writes itself (journal). */
+  readOnly?: boolean
   linkStyle: 'wiki' | 'markdown'
   opts?: EditorOpts
   keymap?: Keymap
@@ -239,6 +356,8 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
   const [bar, setBar] = useState<{ x: number; y: number } | null>(null)
   const [handle, setHandle] = useState<{ top: number; left: number; pos: number } | null>(null)
   const [blockMenu, setBlockMenu] = useState<{ pos: number; x: number; y: number; current: string } | null>(null)
+  const [linkHover, setLinkHover] = useState<LinkHover | null>(null)
+  const [linkEdit, setLinkEdit] = useState<{ x: number; y: number; link: DocLink } | null>(null)
   const wrap = useRef<HTMLDivElement>(null)
   // handlers inside useEditor are created once, so they read the latest state through refs
   const menuRef = useRef(menu)
@@ -310,6 +429,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
   const editor = useEditor({
     extensions: makeExtensions(pagePath, (id) => props.current.onThread?.(id), () => props.current.keymap ?? DEFAULT_KEYMAP, () => ({ pagePath: props.current.pagePath, open: (p) => props.current.onOpenDatabase?.(p) })),
     content: initial,
+    editable: !readOnly,
     enableInputRules: opts.markdownShortcuts,
     onCreate: ({ editor: e }) => {
       onEditor?.(e)
@@ -336,11 +456,24 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
       handleDOMEvents: {
         // the "/" menu closes when the page loses focus (a click outside it)
         blur: () => { if (menuRef.current) setMenu(null); return false },
+        // right-click on a link: change its text and address
+        contextmenu: (view, ev) => {
+          const e = editorRef.current
+          const hit = view.posAtCoords({ left: ev.clientX, top: ev.clientY })
+          const a = (ev.target as HTMLElement).closest?.('a')
+          const at = a && view.dom.contains(a) ? view.posAtDOM(a, 0) : hit?.pos
+          const l = e && at !== undefined ? docLinkAt(e, at) : null
+          if (!l) return false
+          ev.preventDefault()
+          setLinkHover(null)
+          setLinkEdit({ x: ev.clientX, y: ev.clientY + 8, link: l })
+          return true
+        },
         // the link's own address as a tooltip, so a click is not needed to see where it goes
         mouseover: (_v, ev) => {
           if (!props.current.opts.linkPreview) return false
-          const a = (ev.target as HTMLElement).closest?.('a')
-          if (a && !a.title) a.title = tr('{href}  (Ctrl+click để mở)', { href: a.getAttribute('href') ?? '' })
+          const a = (ev.target as HTMLElement).closest?.('a, .bareurl') as HTMLElement | null
+          if (a && !a.title) a.title = tr('{href}  (Ctrl+click để mở)', { href: a.getAttribute('href') ?? a.dataset['url'] ?? '' })
           return false
         }
       },
@@ -356,14 +489,16 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
         return false
       },
       // Ctrl+click follows a link (a plain click keeps editing the text)
-      handleClick: (view, pos, ev) => {
+      handleClick: (_view, pos, ev) => {
         if (!(ev.ctrlKey || ev.metaKey)) return false
         const a = (ev.target as HTMLElement).closest('a')
-        if (a) { ev.preventDefault(); void open(a.getAttribute('href'), null); return true }
-        const $pos = view.state.doc.resolve(pos)
-        const name = wikiLinkAt($pos.parent.textContent, $pos.parentOffset)
-        if (name) { void open(null, name); return true }
-        return false
+        if (a && a.getAttribute('href')) { ev.preventDefault(); void open(a.getAttribute('href'), null); return true }
+        const e = editorRef.current
+        const l = e ? docLinkAt(e, pos) : null
+        if (!l) return false
+        ev.preventDefault()
+        void open(l.kind === 'wiki' ? null : l.href, l.kind === 'wiki' ? l.href : null)
+        return true
       },
       handlePaste: (_view, ev) => {
         const files = [...(ev.clipboardData?.files ?? [])]
@@ -429,13 +564,35 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
 
   return (
     <>
-      <div ref={wrap} className="editorwrap" onMouseMove={(ev) => { if (editor && !editor.isDestroyed) setHandle(blockAt(editor, ev.clientX, ev.clientY, wrap.current)) }} onMouseLeave={() => setHandle(null)}>
+      <div
+        ref={wrap}
+        className="editorwrap"
+        onMouseMove={(ev) => {
+          if (!editor || editor.isDestroyed) return
+          setHandle(blockAt(editor, ev.clientX, ev.clientY, wrap.current))
+          // over the Open button itself: keep it where it is
+          if ((ev.target as Element).closest?.('.linkopen')) return
+          const l = linkAt(editor, ev.target, ev.clientX, ev.clientY, wrap.current)
+          setLinkHover((cur) => (cur && l && cur.top === l.top && cur.left === l.left && cur.href === l.href && cur.wiki === l.wiki ? cur : l))
+        }}
+        onMouseLeave={() => { setHandle(null); setLinkHover(null) }}
+      >
         <EditorContent editor={editor} />
         {editor && handle && editor.isEditable && (
           <div className="handle" style={{ top: handle.top, left: handle.left }}>
             <button aria-label={tr('Thêm block bên dưới')} title={tr('Thêm block bên dưới')} onMouseDown={(ev) => { ev.preventDefault(); addBelow(editor, handle.pos) }}>+</button>
             <button aria-label={tr('Kéo để di chuyển block')} title={tr('Kéo để di chuyển, bấm để mở menu')} draggable onDragStart={(ev) => dragBlock(editor, handle.pos, ev.nativeEvent)} onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); selectBlock(editor, handle.pos); setBlockMenu({ pos: handle.pos, x: r.left, y: r.bottom + 4, current: blockTypeOf(editor) }) }}>⋮⋮</button>
           </div>
+        )}
+        {editor && linkHover && (
+          <button
+            className="linkopen"
+            style={{ top: linkHover.top + Math.max(0, (linkHover.height - 20) / 2), left: linkHover.left }}
+            title={linkHover.href ?? `[[${linkHover.wiki}]]`}
+            aria-label={tr('Mở liên kết {href}', { href: linkHover.href ?? linkHover.wiki ?? '' })}
+            onMouseDown={(ev) => ev.preventDefault()}
+            onClick={() => { const l = linkHover; setLinkHover(null); void open(l.href, l.wiki) }}
+          >{tr('Mở')} ↗</button>
         )}
       </div>
       <input
@@ -494,6 +651,11 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
           onCopy={() => { selectBlock(editor, blockMenu.pos); void copyCode(editor, props.current.onMessage) }}
           onClose={closeBlockMenu}
         />
+      )}
+      {editor && linkEdit && (
+        <LinkEdit x={linkEdit.x} y={linkEdit.y} label={linkEdit.link.label} href={linkEdit.link.href} wiki={linkEdit.link.kind === 'wiki'}
+          onSave={(label, href) => { if (!editor.isDestroyed) writeLink(editor, linkEdit.link, label, href) }}
+          onClose={() => setLinkEdit(null)} />
       )}
       {menu && (
         <div role="listbox" aria-label={tr('Chèn block')} className="slash" style={{ left: menu.x, top: menu.y }}>

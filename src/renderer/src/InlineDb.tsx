@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { newRowValues, useLiveDb } from './liveDb'
+import { askText } from './AskText'
 import { createRoot, type Root } from 'react-dom/client'
 import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
@@ -46,6 +48,7 @@ export function InlineDb({ path, onOpen }: { path: string; onOpen: (path: string
     if (e.cell) { const c = e.cell; setDb((d) => (d ? { ...d, rows: withCell(d.rows, c.id, c.column, c.value) } : d)) }
     else void load()
   }), [path])
+  useLiveDb(path, load)
   if (err) return <div className="inline-db status">⚠ {err}</div>
   if (!db) return <div className="inline-db status">…</div>
   if (db.schema.display !== 'inline') return null
@@ -62,7 +65,7 @@ export function InlineDb({ path, onOpen }: { path: string; onOpen: (path: string
         <strong>▦ {db.schema.name}</strong>
         <span className="status">{rows.length !== db.rows.length ? tr('{shown} / {total} dòng', { shown: rows.length, total: db.rows.length }) : tr('{n} dòng', { n: db.rows.length })}</span>
         <button onClick={() => void load()}>{tr('Làm mới')}</button>
-        <button onClick={() => window.api.addRow(path).then(load)}>{tr('+ Dòng')}</button>
+        <button onClick={() => void newRowValues(path, undefined, () => askText(tr('Tên task mới'))).then((v) => (v === null ? undefined : window.api.addRow(path, undefined, v).then(load)))}>{tr('+ Dòng')}</button>
         <button onClick={() => onOpen(path)}>{tr('Mở đầy đủ')}</button>
       </div>
       {rows.length === 0 ? <p className="status">{db.rows.length ? tr('Không có dòng nào khớp bộ lọc.') : tr('Chưa có dòng nào.')}</p> : (

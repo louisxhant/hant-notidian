@@ -219,6 +219,7 @@ describe('web server', () => {
 
   it('names the row file for row edits', () => {
     expect(changedPath('db:updateCell', ['Việc', 'row-1', 'title', 'x'])).toBe('Việc/row-1.md')
+    expect(changedPath('db:updateCell', ['HKB/Tasks', 'task-1', 'status', 'done'])).toBe('HKB/Tasks') // a property: not the page text
     expect(changedPath('pages:read', ['a.md'])).toBeNull()
     expect(changedPath('snapshot:create', [])).toBe('')
   })
