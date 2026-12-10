@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { mkdtempSync, readFileSync, existsSync, readdirSync } from 'fs'
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import matter from 'gray-matter'
@@ -119,6 +119,21 @@ describe('settings, key rename and delete', () => {
     await updateSettings(root, 'S', { description: ' Việc nhà ', defaultView: 'kanban', display: 'inline' })
     expect((await readDatabase(root, 'S')).schema).toMatchObject({ description: 'Việc nhà', defaultView: 'kanban', display: 'inline' })
     await expect(updateSettings(root, 'S', { defaultView: 'x' as never })).rejects.toThrow()
+  })
+  it('stores default sorts and filters per view, dropping broken ones, and clears them', async () => {
+    await updateSettings(root, 'S', { viewDefaults: {
+      table: { sorts: [{ column: 'due', dir: 'desc' }, { column: 'gone', dir: 'asc' }], filters: [{ column: 'title', text: 'a' }, { column: 'title', text: '' }] },
+      kanban: { sorts: [], filters: [] }
+    } })
+    expect((await readDatabase(root, 'S')).schema.viewDefaults).toEqual({ table: { sorts: [{ column: 'due', dir: 'desc' }], filters: [{ column: 'title', text: 'a' }] } })
+    await updateSettings(root, 'S', { viewDefaults: {} })
+    expect((await readDatabase(root, 'S')).schema.viewDefaults).toBeUndefined()
+  })
+  it('reads the page icon of each row', async () => {
+    const a = await addRow(root, 'S', undefined, { title: 'A' })
+    const f = join(root, 'S', `${a.id}.md`)
+    writeFileSync(f, readFileSync(f, 'utf8').replace('---\n', '---\nicon: 🚀\n'))
+    expect((await readDatabase(root, 'S')).rows.find((r) => r.id === a.id)?.icon).toBe('🚀')
   })
   it('keeps settings when the columns change', async () => {
     await updateSettings(root, 'S', { defaultView: 'calendar' })

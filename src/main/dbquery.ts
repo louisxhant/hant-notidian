@@ -62,16 +62,77 @@ function cmp(a: unknown, b: unknown, col: Column): number {
 
 export function sortRows(rows: Row[], col: Column | undefined, dir: SortDir): Row[] {
   if (!col) return rows
-  const sign = dir === 'asc' ? 1 : -1
+  return sortRowsBy(rows, [col], [{ column: col.id, dir }])
+}
+
+/** Rows sorted by several columns in turn (the first sort decides, the next ones break ties). */
+export function sortRowsBy(rows: Row[], columns: Column[], sorts: Sort[]): Row[] {
+  const keys = sorts.map((s) => ({ col: columns.find((c) => c.id === s.column), sign: s.dir === 'desc' ? -1 : 1 })).filter((k): k is { col: Column; sign: number } => !!k.col)
+  if (!keys.length) return rows
   return [...rows].sort((x, y) => {
-    const a = x.values[col.id]
-    const b = y.values[col.id]
-    // empty values always go last so a sort never buries real data under blanks
-    if (isEmpty(a) && isEmpty(b)) return 0
-    if (isEmpty(a)) return 1
-    if (isEmpty(b)) return -1
-    return sign * cmp(a, b, col)
+    for (const { col, sign } of keys) {
+      const a = x.values[col.id]
+      const b = y.values[col.id]
+      // empty values always go last so a sort never buries real data under blanks
+      if (isEmpty(a) && isEmpty(b)) continue
+      if (isEmpty(a)) return 1
+      if (isEmpty(b)) return -1
+      const d = sign * cmp(a, b, col)
+      if (d) return d
+    }
+    return 0
   })
+}
+
+/** Click on a header with several sorts: that column goes ascending, descending, then leaves the list; the others stay. */
+export function nextSorts(sorts: Sort[], column: string): Sort[] {
+  const i = sorts.findIndex((s) => s.column === column)
+  if (i < 0) return [...sorts, { column, dir: 'asc' }]
+  const n = nextSort(sorts[i], column)
+  return n ? sorts.map((s, j) => (j === i ? n : s)) : sorts.filter((_, j) => j !== i)
+}
+
+/** Sorts and filters of a view: what the user set, or the database's default for that view. */
+export interface ViewQuery { sorts?: Sort[]; filters?: Filter[] }
+
+/** Only well-formed sorts and filters on columns that still exist, with empty filters dropped. */
+export function cleanQuery(q: unknown, columns: Pick<Column, 'id'>[]): { sorts: Sort[]; filters: Filter[] } {
+  const o = (q && typeof q === 'object' ? q : {}) as ViewQuery
+  const has = (id: unknown) => typeof id === 'string' && columns.some((c) => c.id === id)
+  const sorts = (Array.isArray(o.sorts) ? o.sorts : []).filter((s) => s && has(s.column) && (s.dir === 'asc' || s.dir === 'desc'))
+    .filter((s, i, all) => all.findIndex((x) => x.column === s.column) === i).map((s) => ({ column: s.column, dir: s.dir }))
+  const filters = (Array.isArray(o.filters) ? o.filters : []).filter((f) => f && has(f.column) && isActive(f))
+    .filter((f, i, all) => all.findIndex((x) => x.column === f.column) === i)
+  return { sorts, filters }
+}
+
+/**
+ * What a view opens with: the sorts and filters the user left it with on this machine (`saved`, also when
+ * they cleared everything), else the database's default for the view, else nothing.
+ */
+export function initialQuery(saved: unknown, defaults: unknown, columns: Pick<Column, 'id'>[]): { sorts: Sort[]; filters: Filter[] } {
+  return cleanQuery(saved ?? defaults, columns)
+}
+
+/** Same sorts and filters (order of sorts matters, order of filters does not). */
+export function sameQuery(a: ViewQuery | undefined, b: ViewQuery | undefined): boolean {
+  const key = (q: ViewQuery | undefined) => JSON.stringify({ s: q?.sorts ?? [], f: [...(q?.filters ?? [])].sort((x, y) => x.column.localeCompare(y.column)) })
+  return key(a) === key(b)
+}
+
+/** Hidden from the table, the board and inline views (old databases: the one `hidden` flag). */
+export const hiddenInList = (c: Pick<Column, 'hidden'>): boolean => !!c.hidden
+/** Hidden from the property list of a row opened as a page; databases made before the two flags hide it where the table does. */
+export const hiddenInPage = (c: Pick<Column, 'hidden' | 'hiddenInPage'>): boolean => c.hiddenInPage ?? !!c.hidden
+/** The column with one of its two visibilities changed and the other one kept as it shows now. */
+export function setHidden<C extends Pick<Column, 'hidden' | 'hiddenInPage'>>(c: C, where: 'list' | 'page', hide: boolean): C {
+  const list = where === 'list' ? hide : hiddenInList(c)
+  const page = where === 'page' ? hide : hiddenInPage(c)
+  const next: C = { ...c, hidden: list || undefined, hiddenInPage: page }
+  // when both agree the single old flag says it all, so the schema stays as older versions wrote it
+  if (page === list) delete next.hiddenInPage
+  if (!next.hidden) delete next.hidden
+  return next
 }
 
 /** Click on a header: ascending, then descending, then no sort; another column starts ascending. */

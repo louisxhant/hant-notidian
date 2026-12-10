@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { localToday } from '../../main/dbquery'
 import type { Column, Row } from '../../main/databases'
-import { groupRows } from '../../main/dbquery'
+import { groupRows, hiddenInList } from '../../main/dbquery'
 import { optionsOf, valueText, type RelationTitles } from '../../main/proptypes'
 import { tr } from './i18n'
 
@@ -21,7 +21,7 @@ export function Kanban({ columns, rows, by, onMove, onAdd, onOpen, titles }: {
 }) {
   const [over, setOver] = useState<string | null>(null)
   const lanes = groupRows(rows, by)
-  const shown = columns.filter((c) => !c.hidden && c.id !== by.id && c.type !== 'text' && c.type !== 'button').slice(0, 3)
+  const shown = columns.filter((c) => !hiddenInList(c) && c.id !== by.id && c.type !== 'text' && c.type !== 'button').slice(0, 3)
   return (
     <div className="kanban" role="list" aria-label={tr('Kanban theo {name}', { name: by.name })}>
       {lanes.map((l) => (
@@ -31,7 +31,7 @@ export function Kanban({ columns, rows, by, onMove, onAdd, onOpen, titles }: {
           <h3 className={`opt opt-${by.optionColors?.[l.key] ?? 'gray'}`}>{l.key === '' ? tr(l.label) : l.label} <span className="status">{l.rows.length}</span></h3>
           {l.rows.map((r) => (
             <article key={r.id} className="card" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', r.id)}>
-              {onOpen ? <button className="cardtitle" onClick={() => onOpen(r.id)} title={tr('Mở thành trang')}>{titleOf(columns, r)}</button> : <strong>{titleOf(columns, r)}</strong>}
+              {onOpen ? <button className="cardtitle" onClick={() => onOpen(r.id)} title={tr('Mở thành trang')}>{r.icon && <span className="rowicon" aria-hidden="true">{r.icon}</span>}{titleOf(columns, r)}</button> : <strong>{r.icon && <span className="rowicon" aria-hidden="true">{r.icon}</span>}{titleOf(columns, r)}</strong>}
               {shown.map((c) => {
                 const text = c.type === 'checkbox' ? (r.values[c.id] ? '✓' : '—') : valueText(c, r.values[c.id], { titles })
                 return text && <div key={c.id} className="status">{c.name}: {text}</div>
