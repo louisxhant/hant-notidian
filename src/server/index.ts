@@ -12,8 +12,9 @@ import { extname, join, resolve, sep } from 'path'
 import { createCore, type Core, type Host } from '../main/core'
 import { safeJoin } from '../main/workspace'
 import { realInside, appDataRefused } from '../main/files'
-import { createMirror, httpApi, MIRROR, type Mirror } from './hkb'
+import { httpApi, MIRROR, TASKS } from './hkb'
 import { createDocs, docPath, type HkbDocs } from './hkbDocs'
+import { createTasks, rowId, taskPath, tasksHandlers, type HkbTasks } from './hkbTasks'
 import { hkbHandlers, moveOldCopies } from './hkbPages'
 
 export interface ServerConfig {
@@ -26,8 +27,8 @@ export interface ServerConfig {
   user: string
   /** When set, every request must carry it in `X-Notidian-Key` (the proxy adds it). */
   key?: string
-  /** HKB mirror (pages and tasks of HKB under `HKB/`); off when unset. */
-  hkb?: { url: string; host?: string; key: string; pollMs: number }
+  /** HKB, whose documents and tasks show under `HKB/`; off when unset. */
+  hkb?: { url: string; host?: string; key: string }
   /** Largest request body (uploads: CSV, Notion zip, attachments). */
   maxBody: number
 }
@@ -44,7 +45,7 @@ export function serverConfig(env: Record<string, string | undefined> = process.e
     user: env['NOTIDIAN_USER'] || userInfo().username,
     ...(env['NOTIDIAN_KEY'] ? { key: env['NOTIDIAN_KEY'] } : {}),
     ...(env['NOTIDIAN_HKB_URL'] && (env['NOTIDIAN_HKB_KEY'] || env['NOTIDIAN_KEY'])
-      ? { hkb: { url: env['NOTIDIAN_HKB_URL'], ...(env['NOTIDIAN_HKB_HOST'] ? { host: env['NOTIDIAN_HKB_HOST'] } : {}), key: (env['NOTIDIAN_HKB_KEY'] || env['NOTIDIAN_KEY'])!, pollMs: Number(env['NOTIDIAN_HKB_POLL_S'] || 15) * 1000 } }
+      ? { hkb: { url: env['NOTIDIAN_HKB_URL'], ...(env['NOTIDIAN_HKB_HOST'] ? { host: env['NOTIDIAN_HKB_HOST'] } : {}), key: (env['NOTIDIAN_HKB_KEY'] || env['NOTIDIAN_KEY'])! } }
       : {}),
     maxBody: Number(env['NOTIDIAN_MAX_BODY_MB'] || 200) * 1024 * 1024
   }
@@ -77,6 +78,8 @@ export function changedPath(channel: string, args: unknown[]): string | null {
   if (READS.has(channel)) return null
   const [first, second] = args
   if (typeof first !== 'string') return ''
+  // a property of an HKB task: its page text did not change (the other pages' tables follow the database)
+  if (channel === 'db:updateCell' && first === TASKS) return TASKS
   if (channel === 'db:updateCell' || channel === 'db:pressButton' || channel === 'db:deleteRow') return typeof second === 'string' ? `${first}/${second}.md` : first
   return first
 }
@@ -103,9 +106,10 @@ const contentDisposition = (kind: 'inline' | 'attachment', name: string) =>
 export interface WebServer {
   server: Server
   core: Core
-  mirror: Mirror | null
   /** HKB documents, read and written in HKB (hant-notidian#86); null without HKB. */
   docs: HkbDocs | null
+  /** HKB tasks, read and written in HKB (hant-notidian#95); null without HKB. */
+  tasks: HkbTasks | null
   /** Address the server listens on, once started. */
   url(): string
   close(): Promise<void>
@@ -144,10 +148,11 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     showItem: notOnWeb('Mở trong Explorer'),
     openExternal: notOnWeb('Mở liên kết từ server') as Host['openExternal']
   }
-  // documents copied under HKB/ before hant-notidian#86 leave the workspace (kept in the data folder) before it opens
+  // the copies of HKB documents (before hant-notidian#86) and tasks (before #95) leave the workspace (kept in the data
+  // folder) before it opens
   if (cfg.hkb) {
     const moved = await moveOldCopies(cfg.workspace, cfg.dataDir, httpApi(cfg.hkb)).catch((e) => { console.error(`[hkb] không chuyển được bản sao cũ: ${(e as Error).message}`); return null })
-    if (moved) console.log(`[hkb] bản sao tài liệu HKB cũ đã chuyển vào ${moved.to}; đã gửi về HKB: ${moved.pushed.length}; để lại trong HKB/Xung đột: ${moved.kept.join(', ') || 'không có'}`)
+    if (moved) console.log(`[hkb] bản sao HKB cũ đã chuyển vào ${moved.to}; tài liệu đã gửi về HKB: ${moved.pushed.length}; không gửi được (chỉ còn trong bản đã chuyển): ${moved.kept.join(', ') || 'không có'}${moved.tasks ? `; task đã gửi về HKB: ${moved.tasks.pushed}, xung đột: ${moved.tasks.conflicts}` : ''}`)
   }
   const core = createCore(host)
   await core.open(cfg.workspace, { remember: false })
@@ -158,23 +163,19 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
   }, 60_000)
   sweep.unref()
 
-  let mirror: Mirror | null = null
   let docs: HkbDocs | null = null
-  let soon: NodeJS.Timeout | null = null
+  let tasks: HkbTasks | null = null
   if (cfg.hkb) {
     const hkbApi = httpApi(cfg.hkb)
-    // a document HKB changed: open pages showing it reload (or warn, with an edit not saved yet)
-    docs = createDocs(hkbApi, { onChange: (p) => host.emit('sync:event', { kind: 'page-changed', path: `${MIRROR}/${p}`, live: true }) })
+    // a document or task HKB changed: open pages and tables showing it reload (or warn, with an edit not saved yet)
+    const live = (path: string) => host.emit('sync:event', { kind: 'page-changed', path, live: true })
+    // only the properties changed: the table and row headers reload (they follow the database), the page text stays
+    // and no "HKB changed this page" warning shows over an edit, since saving it is not a conflict
+    tasks = createTasks(hkbApi, { onChange: (id, body) => live(body ? `${TASKS}/${rowId(id)}.md` : TASKS) })
+    docs = createDocs(hkbApi, { onChange: (p) => live(`${MIRROR}/${p}`), tasks: tasks.feed })
     docs.start()
     Object.assign(core.handlers, hkbHandlers({ ...core.handlers }, docs))
-    mirror = createMirror(cfg.workspace, join(cfg.dataDir, 'hkb-state.json'), hkbApi)
-    mirror.start(cfg.hkb.pollMs)
-  }
-  /** An edit of an HKB page or task goes to HKB within a second, not at the next round. */
-  const pushSoon = (path: string) => {
-    if (!mirror || !(path === '' || path === MIRROR || path.startsWith(`${MIRROR}/`))) return
-    if (soon) clearTimeout(soon)
-    soon = setTimeout(() => { soon = null; void mirror!.sync().catch(() => undefined) }, 1000)
+    Object.assign(core.handlers, tasksHandlers({ ...core.handlers }, tasks, host))
   }
 
   /**
@@ -183,7 +184,7 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
    */
   const tellOthers = (from: string, path: string) => {
     // an HKB document saved from one page: the others reload it as they do for a change made in HKB
-    const msg = `event: sync:event\ndata: ${JSON.stringify({ kind: 'page-changed', path, ...(docs && docPath(path) !== null ? { live: true } : {}) })}\n\n`
+    const msg = `event: sync:event\ndata: ${JSON.stringify({ kind: 'page-changed', path, ...((docs && docPath(path) !== null) || (tasks && taskPath(path) !== null) ? { live: true } : {}) })}\n\n`
     for (const [res, client] of listeners) if (!from || client !== from) res.write(msg)
   }
 
@@ -250,7 +251,7 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
       const value = await (changedPath(channel, args) === null ? run() : serial(run))
       send(res, 200, { value: value === undefined ? null : value })
       const changed = changedPath(channel, args)
-      if (changed !== null) { tellOthers(String(req.headers['x-notidian-client'] ?? ''), changed); pushSoon(changed) }
+      if (changed !== null) tellOthers(String(req.headers['x-notidian-client'] ?? ''), changed)
     } catch (e) {
       send(res, 500, { error: (e as Error).message || String(e) })
     } finally {
@@ -361,17 +362,15 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
   return {
     server,
     core,
-    mirror,
     docs,
+    tasks,
     url() {
       const a = server.address()
       return typeof a === 'object' && a ? `http://${cfg.host}:${a.port}` : ''
     },
     async close() {
       clearInterval(sweep)
-      mirror?.stop()
       docs?.stop()
-      if (soon) clearTimeout(soon)
       for (const r of listeners.keys()) r.end()
       core.close()
       await new Promise<void>((ok) => server.close(() => ok()))

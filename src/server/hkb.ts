@@ -1,13 +1,12 @@
 /**
- * HKB client, and the mirror of HKB tasks (louisxhant/hant-copy#97): HKB tasks become the database `HKB/Tasks`, so
- * every Notidian feature (views, filters) works on them. What the owner edits there is sent back to HKB through its
- * internal API, which records revisions as for any HKB write; HKB stays the source of truth.
+ * HKB client (louisxhant/hant-copy#97), and the old mirror of HKB tasks into the workspace folder `HKB/Tasks`.
  *
- * HKB documents are no longer copied: they are read and written in place (`hkbDocs.ts`, hant-notidian#86).
+ * HKB documents and tasks are now read and written in place (`hkbDocs.ts`, hant-notidian#86; `hkbTasks.ts`, #95).
+ * The mirror only runs once more, when a workspace that still holds its copies starts (`moveOldCopies`): its last
+ * round sends the task rows edited there and not sent yet, then the copies leave the workspace.
  *
  * - A task row: only the properties changed in Notidian are sent, so HKB's other changes stay. When the page body
- *   was changed on both sides, HKB's body stays and the Notidian body is kept in `HKB/Xung đột/`.
- * - Deleting or renaming an HKB page or row in Notidian does not delete anything in HKB: the next round writes it back.
+ *   was changed on both sides, HKB's body stays and the Notidian body is kept in `HKB/Xung đột/` (moved away too).
  */
 import { createHash } from 'crypto'
 import { promises as fs } from 'fs'
@@ -175,14 +174,12 @@ const stamp = () => new Date().toISOString().replace(/[-:]/g, '').slice(0, 13)
 export interface Mirror {
   /** One round: pull HKB changes, push Notidian edits. */
   sync(): Promise<{ pulled: number; pushed: number; conflicts: number }>
-  start(pollMs: number): void
-  stop(): void
 }
 
-export function createMirror(root: string, stateFile: string, api: HkbApi, opts: { onChange?: (path: string) => void; log?: (msg: string) => void } = {}): Mirror {
+/** `fatal`: a refusal that ends the round (the caller tries again later) instead of being logged and passed over. */
+export function createMirror(root: string, stateFile: string, api: HkbApi, opts: { onChange?: (path: string) => void; log?: (msg: string) => void; fatal?: (e: Refused) => boolean } = {}): Mirror {
   const log = opts.log ?? ((m: string) => console.log(`[hkb] ${m}`))
   const changed = (p: string) => opts.onChange?.(p)
-  let timer: NodeJS.Timeout | null = null
   let running: Promise<{ pulled: number; pushed: number; conflicts: number }> | null = null
   const loadState = async (): Promise<State> => {
     const t = await readText(stateFile)
@@ -329,7 +326,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
         if (r.task) await write(r.task, row.file, row.text)
         n.pushed++
       } catch (e) {
-        if (!(e instanceof Refused)) throw e
+        if (!(e instanceof Refused) || opts.fatal?.(e)) throw e
         log(`không ghi được task ${id}: ${e.message}`)
         pull.add(id) // HKB refused (bad value…): show HKB's values again
       }
@@ -347,7 +344,7 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
           n.pushed++
         }
       } catch (e) {
-        if (!(e instanceof Refused)) throw e
+        if (!(e instanceof Refused) || opts.fatal?.(e)) throw e
         log(`không tạo được task từ ${row.file}: ${e.message}`)
       }
     }
@@ -408,18 +405,6 @@ export function createMirror(root: string, stateFile: string, api: HkbApi, opts:
       // one round at a time; a call while one runs waits for it
       if (!running) running = round().finally(() => { running = null })
       return running
-    },
-    start(pollMs) {
-      const tick = () => {
-        this.sync().catch((e) => log(`lỗi đồng bộ: ${(e as Error).message}`)).finally(() => {
-          if (timer !== null) timer = setTimeout(tick, pollMs)
-        })
-      }
-      timer = setTimeout(tick, 0)
-    },
-    stop() {
-      if (timer) clearTimeout(timer)
-      timer = null
     }
   }
 }

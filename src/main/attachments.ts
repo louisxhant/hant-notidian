@@ -42,13 +42,17 @@ export const allPages = async (root: string) => flatten(await listPages(root)).m
 
 export interface Backlink { path: string; title: string }
 
-/** Pages that link to `pageRel` through [[wiki]] or relative Markdown links. Cloud-only pages are not downloaded to look. */
-export async function backlinks(root: string, pageRel: string): Promise<Backlink[]> {
+/**
+ * Pages that link to `pageRel` through [[wiki]] or relative Markdown links. Cloud-only pages are not downloaded to look.
+ * `extra`: pages that are not files (HKB documents and tasks on the web server), so a [[link]] to one resolves.
+ */
+export async function backlinks(root: string, pageRel: string, extra: string[] = []): Promise<Backlink[]> {
   const nodes = flatten(await listPages(root))
-  const pages = nodes.map((n) => n.path)
+  const files = nodes.map((n) => n.path)
+  const pages = extra.length ? [...files, ...extra] : files
   const cloud = new Set(nodes.filter((n) => n.cloudOnly).map((n) => n.path))
   const out: Backlink[] = []
-  for (const p of pages) {
+  for (const p of files) {
     if (p === pageRel || cloud.has(p)) continue
     const text = await fs.readFile(join(root, p), 'utf8')
     const hit = extractLinks(text).some((l) => (l.kind === 'wiki' ? findPage(l.target, pages, p) : resolveFromPage(p, l.target)) === pageRel)

@@ -3,7 +3,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdi
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { createHash } from 'crypto'
-import { Refused } from './hkb'
+import matter from 'gray-matter'
+import { Refused, rowValues, type HkbTask } from './hkb'
 import type { HkbDocs, HkbDoc } from './hkbDocs'
 import { withDocs, searchDocs, hkbHandlers, moveOldCopies } from './hkbPages'
 import type { PageNode } from '../main/workspace'
@@ -98,14 +99,15 @@ describe('HKB documents as pages', () => {
     expect(await h['pages:create']('Notes/x.md')).toBe('Notes/x.md')
   })
 
-  it('refuses what HKB documents cannot do from Notes yet, and only on them', async () => {
+  it('refuses what HKB pages cannot do from Notes yet, and only under HKB/', async () => {
     const { orig, calls } = disk()
     const h = hkbHandlers(orig, store({ 'knowledge/index.md': '# a\n' }))
     expect(() => h['pages:delete']('HKB/knowledge/index.md')).toThrow('làm trên HKB')
     expect(() => h['pages:rename']('HKB/knowledge/index.md', 'b')).toThrow('làm trên HKB')
     h['pages:delete']('Notes/a.md')
-    h['pages:delete']('HKB/Tasks/task-1.md')
-    expect(calls).toEqual(['pages:delete Notes/a.md', 'pages:delete HKB/Tasks/task-1.md'])
+    // nothing under HKB/ is on disk any more (the tasks' own handlers answer first for theirs)
+    expect(() => h['pages:delete']('HKB/Tasks/task-1.md')).toThrow('làm trên HKB')
+    expect(calls).toEqual(['pages:delete Notes/a.md'])
   })
 
   it('finds documents in search, links and backlinks', async () => {
@@ -158,11 +160,20 @@ describe('moveOldCopies', () => {
     return { ws, data }
   }
   /** HKB holding `docs` (path → [body, version]); saves over the right version succeed, the journal is refused. */
-  const api = (docs: Record<string, [string, string]>) => {
+  const api = (docs: Record<string, [string, string]>, tasks: HkbTask[] = []) => {
     const saved: string[] = []
     return {
       saved,
-      async fetch(paths: string[]) { return { docs: paths.filter((p) => docs[p]).map((path) => ({ path, body: docs[path][0], version: docs[path][1] })), tasks: [] } },
+      async index() { return { docs: [], tasks: tasks.map((t) => ({ id: t.id, version: t.version })), types: [{ slug: 'other', label: 'Khác' }], statuses: ['todo', 'done'], priorities: ['low', 'high'], readonly: [] } },
+      async fetch(paths: string[], ids: number[] = []) {
+        return { docs: paths.filter((p) => docs[p]).map((path) => ({ path, body: docs[path][0], version: docs[path][1] })), tasks: tasks.filter((t) => ids.includes(t.id)) }
+      },
+      async saveTask(id: number | null, changes: Record<string, unknown>) {
+        saved.push(`task ${id}=${JSON.stringify(changes)}`)
+        const t = tasks.find((x) => x.id === id)!
+        Object.assign(t, changes, { version: t.version + 1 })
+        return { task: { ...t } }
+      },
       async saveDoc(path: string, body: string, expected: string | null) {
         if (path === 'knowledge/journal.md') throw new Refused(403, 'journal')
         if (docs[path]?.[1] !== expected) return { conflict: true }
@@ -172,14 +183,16 @@ describe('moveOldCopies', () => {
     }
   }
 
-  it('sends unsent edits, keeps what needs the owner in HKB/Xung đột, and moves the copies out', async () => {
+  it('sends unsent edits, then moves the whole folder out: nothing stays in view', async () => {
     const { ws, data } = setup()
     const w = (p: string, t: string) => writeFileSync(join(ws, 'HKB', p), t)
     w('AGENTS.md', '# a\n') // as HKB sent it
     w('knowledge/index.md', '---\nicon: 📚\n---\n# Mục lục sửa\n') // edited, HKB unchanged: sent
-    w('knowledge/decisions.md', '# đại ca sửa\n') // edited, HKB changed too: kept
-    w('knowledge/journal.md', '# sửa tay\n') // refused by HKB: kept
-    w('knowledge/journal-NOTIDIAN.md', '# bản sửa\n') // an old conflict copy: kept
+    w('knowledge/decisions.md', '# đại ca sửa\n') // edited, HKB changed too: kept aside
+    w('knowledge/journal.md', '# sửa tay\n') // refused by HKB: kept aside
+    w('knowledge/journal-NOTIDIAN.md', '# bản sửa\n') // an old conflict copy: kept aside
+    mkdirSync(join(ws, 'HKB/Xung đột'))
+    w('Xung đột/knowledge - journal-NOTIDIAN-3.md', '# bản cũ\n') // kept by the earlier move: out of view too
     writeFileSync(join(data, 'hkb-state.json'), JSON.stringify({ docs: {
       'AGENTS.md': { version: 'a1', hash: sha('# a\n') },
       'knowledge/index.md': { version: 'i1', hash: sha('# Mục lục\n') },
@@ -192,27 +205,77 @@ describe('moveOldCopies', () => {
     expect(h.saved).toEqual(['knowledge/index.md=# Mục lục sửa\n'])
     expect(r!.pushed).toEqual(['knowledge/index.md'])
     expect(r!.kept.sort()).toEqual(['knowledge/decisions.md', 'knowledge/journal-NOTIDIAN.md', 'knowledge/journal.md'])
-    expect(readdirSync(join(ws, 'HKB/Xung đột')).sort()).toEqual(['knowledge - decisions.md', 'knowledge - journal-NOTIDIAN.md', 'knowledge - journal.md'])
-    expect(readFileSync(join(ws, 'HKB/Xung đột/knowledge - decisions.md'), 'utf8')).toBe('# đại ca sửa\n')
-    expect(readFileSync(join(r!.to, 'knowledge/journal-NOTIDIAN.md'), 'utf8')).toBe('# bản sửa\n') // everything also kept aside
-    expect(readdirSync(join(ws, 'HKB')).sort()).toEqual(['Tasks', 'Xung đột'])
-    expect(existsSync(join(ws, 'HKB/Tasks/task-1.md'))).toBe(true)
+    expect(existsSync(join(ws, 'HKB'))).toBe(false)
+    expect(readFileSync(join(r!.to, 'knowledge/decisions.md'), 'utf8')).toBe('# đại ca sửa\n') // everything kept aside
+    expect(readFileSync(join(r!.to, 'Xung đột/knowledge - journal-NOTIDIAN-3.md'), 'utf8')).toBe('# bản cũ\n')
+    expect(existsSync(join(r!.to, 'Tasks/task-1.md'))).toBe(true)
+    expect(existsSync(join(r!.to, 'hkb-state.json'))).toBe(true)
+    expect(existsSync(join(data, 'hkb-state.json'))).toBe(false)
     expect(existsSync(join(data, 'hkb-docs-state.json'))).toBe(false)
     expect(await moveOldCopies(ws, data, h)).toBeNull() // nothing left: nothing done
   })
 
-  it('keeps copies HKB never took or refuses to read, and does not copy them twice after a cut-short start', async () => {
+  it('sends a task row edited here and not sent yet, through the old mirror\'s last round', async () => {
+    const { ws, data } = setup()
+    const task: HkbTask = { id: 7, key: 'k7', title: 'Gọi khách', type: 'other', status: 'todo', priority: 'low', project: '', due: null, next_action: '', summary: '', source_url: '', categories: [], body: 'thân\n', version: 3 }
+    const values = rowValues(task)
+    const text = matter.stringify('thân\n', values)
+    writeFileSync(join(ws, 'HKB/Tasks/task-7.md'), matter.stringify('thân\n', { ...values, status: 'done' })) // edited here
+    writeFileSync(join(data, 'hkb-state.json'), JSON.stringify({ docs: {}, tasks: { 7: { version: 3, hash: sha(text), file: 'HKB/Tasks/task-7.md', values, body: 'thân\n' } } }))
+    const h = api({}, [task])
+    const r = await moveOldCopies(ws, data, h)
+    expect(h.saved).toEqual(['task 7={"status":"done"}'])
+    expect(r!.tasks).toEqual({ pushed: 1, conflicts: 0 })
+    expect(existsSync(join(ws, 'HKB'))).toBe(false)
+  })
+
+  it('keeps a task row HKB refuses aside, and moves nothing when HKB fails instead of refusing', async () => {
+    const run = async (err: Refused) => {
+      const { ws, data } = setup()
+      const task: HkbTask = { id: 7, key: 'k7', title: 'Gọi', type: 'other', status: 'todo', priority: 'low', project: '', due: null, next_action: '', summary: '', source_url: '', categories: [], body: 'thân\n', version: 3 }
+      const values = rowValues(task)
+      writeFileSync(join(ws, 'HKB/Tasks/task-7.md'), matter.stringify('NỘI DUNG ĐẠI CA SỬA\n', { ...values, status: 'done' }))
+      writeFileSync(join(data, 'hkb-state.json'), JSON.stringify({ docs: {}, tasks: { 7: { version: 3, hash: sha(matter.stringify('thân\n', values)), file: 'HKB/Tasks/task-7.md', values, body: 'thân\n' } } }))
+      const h = { ...api({}, [task]), saveTask: async () => { throw err } }
+      return { r: await moveOldCopies(ws, data, h), ws, data }
+    }
+    const refused = await run(new Refused(400, 'trạng thái sai'))
+    expect(readFileSync(join(refused.r!.to, 'Tasks-truoc-vong-cuoi/task-7.md'), 'utf8')).toContain('NỘI DUNG ĐẠI CA SỬA')
+    for (const err of [new Refused(500, 'database is locked'), new Refused(502, 'HKB trả 502', false), new Refused(403, 'Forbidden')]) {
+      const failed = await run(err)
+      expect(failed.r).toBeNull()
+      expect(readFileSync(join(failed.ws, 'HKB/Tasks/task-7.md'), 'utf8')).toContain('NỘI DUNG ĐẠI CA SỬA')
+      // the rows are still in the workspace as they were: no copy is left behind for each failed start
+      expect(readdirSync(failed.data).filter((n) => n.startsWith('hkb-old-'))).toEqual([])
+    }
+  })
+
+  it('leaves no part copy when the task rows cannot be copied aside', async () => {
+    const { ws, data } = setup()
+    writeFileSync(join(data, 'hkb-old-20261210T080910'), 'a file where the folder should go') // the copy fails
+    const r = await moveOldCopies(ws, data, api({}), new Date('2026-12-10T08:09:10Z'))
+    expect(r).toBeNull()
+    expect(existsSync(join(ws, 'HKB/Tasks/task-1.md'))).toBe(true)
+  })
+
+  it('moves nothing when the last task round cannot reach HKB', async () => {
+    const { ws, data } = setup()
+    const h = { ...api({}), index: async () => { throw new Error('mạng lỗi') } }
+    expect(await moveOldCopies(ws, data, h)).toBeNull()
+    expect(existsSync(join(ws, 'HKB/Tasks/task-1.md'))).toBe(true)
+  })
+
+  it('keeps aside copies HKB never took or refuses to read', async () => {
     const { ws, data } = setup()
     writeFileSync(join(ws, 'HKB/Ghi chú.md'), '# tên có dấu\n')
     writeFileSync(join(ws, 'HKB/knowledge/a.md'), '# a sửa\n')
-    mkdirSync(join(ws, 'HKB/Xung đột'), { recursive: true })
-    writeFileSync(join(ws, 'HKB/Xung đột/Ghi chú.md'), '# tên có dấu\n') // copied by a start that stopped later
     const asked: string[][] = []
     const h = { ...api({}), fetch: async (paths: string[]) => { asked.push(paths); throw new Refused(413, 'quá lớn') } }
     const r = await moveOldCopies(ws, data, h)
     expect(asked).toEqual([['knowledge/a.md']]) // a name HKB does not accept is not even asked
     expect(r!.kept.sort()).toEqual(['Ghi chú.md', 'knowledge/a.md'])
-    expect(readdirSync(join(ws, 'HKB/Xung đột')).sort()).toEqual(['Ghi chú.md', 'knowledge - a.md'])
+    expect(readFileSync(join(r!.to, 'Ghi chú.md'), 'utf8')).toBe('# tên có dấu\n')
+    expect(existsSync(join(ws, 'HKB'))).toBe(false)
   })
 
   it('moves nothing when HKB answers with an error that is not a refusal (wrong key, down behind a proxy)', async () => {
@@ -222,7 +285,6 @@ describe('moveOldCopies', () => {
       const h = { ...api({}), fetch: async () => { throw new Refused(status, msg) } }
       expect(await moveOldCopies(ws, data, h)).toBeNull()
       expect(existsSync(join(ws, 'HKB/knowledge/a.md'))).toBe(true)
-      expect(existsSync(join(ws, 'HKB/Xung đột'))).toBe(false)
     }
   })
 

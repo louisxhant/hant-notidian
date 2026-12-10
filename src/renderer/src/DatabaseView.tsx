@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { newRowValues, useLiveDb } from './liveDb'
+import { askText } from './AskText'
 import type { Column, Database, DbView } from '../../main/databases'
 import { sortRows, filterRows, searchRows, groupRows, nextSort, isActive, isGroupable, type Filter, type Sort } from '../../main/dbquery'
 import { PropValue } from './PropValue'
@@ -78,6 +80,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
     setTemplates(await window.api.listRowTemplates(path))
   }, [path])
   useEffect(() => { load().catch((e) => setErr((e as Error).message)) }, [load])
+  useLiveDb(path, load)
 
   // the last cell save per row: it can rename the row's file, so opening the row waits for it and uses the id it returns
   const saving = useRef(new Map<string, Promise<string>>())
@@ -114,7 +117,10 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   const total = db.rows.length
   const hasQuery = !!q || activeFilters.length > 0
   const pick = (m: Menu) => setMenu(menu === m ? null : m)
-  const addRow = (tpl?: string, extra?: Record<string, unknown>) => run(() => window.api.addRow(path, tpl, extra))
+  const addRow = async (tpl?: string, extra?: Record<string, unknown>) => {
+    const values = await newRowValues(path, extra, () => askText(tr('Tên task mới')))
+    if (values !== null) await run(() => window.api.addRow(path, tpl, values))
+  }
 
   const addOption = (c: Column, o: string) => addOptionTo(path, columns, c, o)
 
@@ -160,7 +166,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   const body = (list: typeof rows, group = '') => list.map((r) => (
     <tr key={`${group}/${r.id}`}>
       {r.cloudOnly ? cloudCells(r) : visible.map((c) => <td key={c.id} className={`t-${c.type}`}>{cell(c, r)}</td>)}
-      <td className="rowbtns">{onOpenRow && !titleId && !visible.some((c) => c.type === 'id') && !r.cloudOnly && <button onClick={() => void openRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>↗ {tr('Mở')}</button>}<button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button></td>
+      <td className="rowbtns">{onOpenRow && !titleId && !visible.some((c) => c.type === 'id') && !r.cloudOnly && <button onClick={() => void openRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>↗ {tr('Mở')}</button>}{path !== 'HKB/Tasks' && <button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button>}</td>
     </tr>
   ))
 
@@ -321,7 +327,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
 
       <button onClick={() => addRow()}>{tr('+ Dòng mới')}</button>
       <p className="status" role="status">
-        {hasQuery || rows.length !== total ? tr('{shown} / {total} dòng', { shown: rows.length, total }) : tr('{n} dòng', { n: total })} · {tr('mỗi dòng là một file .md trong thư mục “{path}”', { path: db.path })}{msg ? ` · ${msg}` : ''}
+        {hasQuery || rows.length !== total ? tr('{shown} / {total} dòng', { shown: rows.length, total }) : tr('{n} dòng', { n: total })} · {db.path === 'HKB/Tasks' ? tr('mỗi dòng là một task trong HKB') : tr('mỗi dòng là một file .md trong thư mục “{path}”', { path: db.path })}{msg ? ` · ${msg}` : ''}
       </p>
       {err && <p role="alert" className="status">{err}</p>}
 

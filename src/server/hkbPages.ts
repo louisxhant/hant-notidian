@@ -1,7 +1,7 @@
 /**
  * Pages under `HKB/` are HKB documents, read and written in HKB (hant-notidian#86): these handlers stand in for the
- * workspace ones on such paths and pass every other path through. The Tasks database (`HKB/Tasks`) is still a
- * folder of rows (its own mirror), so it is left to the workspace handlers.
+ * workspace ones on such paths and pass every other path through. The Tasks database (`HKB/Tasks`, hant-notidian#95)
+ * has its own handlers (`hkbTasks.ts`), laid over these.
  */
 import { promises as fs } from 'fs'
 import { join } from 'path'
@@ -10,15 +10,15 @@ import type { TypedHit } from '../main/search'
 import { foldD } from '../main/search'
 import { extractLinks, findPage, resolveFromPage } from '../main/linkpaths'
 import { docPath, slugName, type HkbDocs } from './hkbDocs'
-import { Refused, bodyOf, sha, wrongKey, type HkbApi } from './hkb'
+import { Refused, bodyOf, createMirror, sha, wrongKey, type HkbApi } from './hkb'
 
 type Handler = (...args: any[]) => unknown
 
 const NOT_HERE = (what: string) => new Error(`Tài liệu HKB: ${what} làm trên HKB, Notes chưa hỗ trợ`)
 const stem = (p: string) => p.slice(p.lastIndexOf('/') + 1).replace(/\.md$/, '')
 const fold = (s: string) => foldD(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-/** A path in the part of `HKB/` that holds documents (not the Tasks database or its old conflicts). */
-const inDocs = (rel: unknown): rel is string => typeof rel === 'string' && rel.startsWith('HKB/') && !/^HKB\/(Tasks|Xung đột)(\/|$)/.test(rel)
+/** A path under `HKB/` (the Tasks database's own handlers, `hkbTasks.ts`, answer first for theirs). */
+const inDocs = (rel: unknown): rel is string => typeof rel === 'string' && rel.startsWith('HKB/')
 const titleOf = (body: string, path: string) => /^#\s+(.+)$/m.exec(body)?.[1]?.trim() || stem(path)
 
 interface TreeNode { name: string; path: string; isDir: boolean; kind?: string; children?: TreeNode[] }
@@ -185,10 +185,11 @@ export function hkbHandlers(orig: Record<string, Handler>, docs: HkbDocs): Recor
       await docs.ready()
       return [...disk, ...hkbPages()]
     },
-    'links:backlinks': async (page: string) => {
-      const disk = (await orig['links:backlinks'](page)) as { path: string; title: string }[]
+    'links:backlinks': async (page: string, extra: string[] = []) => {
       await docs.ready()
-      const all = [...(await orig['links:pages']() as string[]), ...hkbPages()]
+      // the workspace pages may link to HKB documents (and, from the tasks' handlers, task pages) too
+      const disk = (await orig['links:backlinks'](page, [...hkbPages(), ...extra])) as { path: string; title: string }[]
+      const all = [...(await orig['links:pages']() as string[]), ...hkbPages(), ...extra]
       const out = [...disk]
       for (const p of docs.list()) {
         const rel = `HKB/${p}`
@@ -207,17 +208,19 @@ export function hkbHandlers(orig: Record<string, Handler>, docs: HkbDocs): Recor
 }
 
 /**
- * Before hant-notidian#86 the documents were copied under `HKB/`. At the first start without that copy, they leave the
- * workspace for the data folder (`hkb-old-<time>/`), so nothing is shown twice and nothing is lost:
- * - a copy edited here that the old mirror had not sent yet goes to HKB, over the version it was based on, when HKB
- *   still holds that version;
- * - an edit HKB cannot take that way (HKB changed too, or refused it) and the old `-NOTIDIAN` conflict copies stay in
- *   view, in `HKB/Xung đột/`, for the owner to settle;
+ * Before hant-notidian#86 the documents, and before #95 the tasks, were copied under `HKB/`. At the first start without
+ * those copies, the whole folder leaves the workspace for the data folder (`hkb-old-<time>/`), so nothing shows twice
+ * and nothing is lost:
+ * - a document copy edited here that the old mirror had not sent yet goes to HKB, over the version it was based on,
+ *   when HKB still holds that version;
+ * - a task row edited here goes to HKB through one last round of the old task mirror; the rows as they were before
+ *   that round are kept in `hkb-old-<time>/Tasks-truoc-vong-cuoi/` (a row HKB refuses gets HKB's values back);
+ * - what HKB cannot take that way (HKB changed too, or refused it) and the old conflict copies are only in
+ *   `hkb-old-<time>/`: nothing stays in view (the owner did not ask for those copies);
  * - when HKB cannot be reached nothing moves; the next start tries again.
- * The Tasks database and the old task conflicts stay where they are.
  */
-export interface Moved { to: string; pushed: string[]; kept: string[] }
-type MoveApi = Pick<HkbApi, 'fetch' | 'saveDoc'>
+export interface Moved { to: string; pushed: string[]; kept: string[]; tasks: { pushed: number; conflicts: number } | null }
+type MoveApi = HkbApi
 /**
  * HKB itself said no to these documents, as kb_notes_api.py answers: 400 (a bad name or body, too large); on a save also
  * 404 and 403 with a reason (read-only). Not a wrong key (403 `Forbidden`), a wrong URL, a timeout, a busy or down HKB.
@@ -227,17 +230,43 @@ const saidNo = (e: unknown, save: boolean) =>
 /** Document names HKB accepts (kb_notes_api.py): the old mirror sent nothing else. */
 const HKB_NAME = /^(?:[A-Za-z0-9][A-Za-z0-9_-]*\/){0,3}[A-Za-z0-9][A-Za-z0-9._-]*\.md$/
 
+const exists = (p: string) => fs.access(p).then(() => true, () => false)
+/** Both folders hold the same files with the same bytes (false when either is missing). */
+async function sameTree(a: string, b: string): Promise<boolean> {
+  const list = async (dir: string, rel = ''): Promise<string[]> => {
+    const out: string[] = []
+    for (const e of await fs.readdir(join(dir, rel), { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory()) out.push(...(await list(dir, r)))
+      else out.push(r)
+    }
+    return out.sort()
+  }
+  try {
+    const [x, y] = [await list(a), await list(b)]
+    if (x.join('\n') !== y.join('\n')) return false
+    for (const f of x) if (!(await fs.readFile(join(a, f))).equals(await fs.readFile(join(b, f)))) return false
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function moveOldCopies(workspace: string, dataDir: string, api: MoveApi, now = new Date()): Promise<Moved | null> {
   const from = join(workspace, 'HKB')
-  const entries = await fs.readdir(from, { withFileTypes: true }).catch(() => [])
-  const moving = entries.filter((e) => e.name !== 'Tasks' && e.name !== 'Xung đột')
-  if (!moving.length) return null
-  // the old mirror's record of each copy, set aside first: the mirror now rewrites its state without it
+  const moving = await fs.readdir(from, { withFileTypes: true }).catch(() => [])
+  if (!moving.length) {
+    await fs.rm(from, { recursive: true, force: true }).catch(() => undefined) // an empty folder left over
+    return null
+  }
+  const docEntries = moving.filter((e) => e.name !== 'Tasks' && e.name !== 'Xung đột')
+  // the old mirror's record of each copy, set aside first: the last task round below rewrites the state without it
   const aside = join(dataDir, 'hkb-docs-state.json')
+  const stateFile = join(dataDir, 'hkb-state.json')
   const readJson = (f: string) => fs.readFile(f, 'utf8').then((t) => JSON.parse(t) as unknown, () => null)
   let synced = (await readJson(aside)) as Record<string, { version: string; hash: string }> | null
   if (!synced) {
-    synced = ((await readJson(join(dataDir, 'hkb-state.json'))) as { docs?: Record<string, { version: string; hash: string }> } | null)?.docs ?? {}
+    synced = ((await readJson(stateFile)) as { docs?: Record<string, { version: string; hash: string }> } | null)?.docs ?? {}
     await fs.writeFile(`${aside}.tmp`, JSON.stringify(synced))
     await fs.rename(`${aside}.tmp`, aside) // whole or not at all: a torn file would lose the record
   }
@@ -249,7 +278,7 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
       else if (e.isFile() && r.endsWith('.md')) files.push(r)
     }
   }
-  for (const e of moving) {
+  for (const e of docEntries) {
     if (e.isDirectory()) await walk(e.name)
     else if (e.isFile() && e.name.endsWith('.md')) files.push(e.name)
   }
@@ -264,12 +293,15 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
     if (st && st.version && st.hash === sha(text)) continue // the copy as HKB sent it
     edited.push({ path, body: bodyOf(text), base: st?.version ?? '' })
   }
+  let tasks: Moved['tasks'] = null
+  const to = join(dataDir, `hkb-old-${now.toISOString().replace(/[-:]/g, '').slice(0, 15)}`)
+  const aside2 = join(to, 'Tasks-truoc-vong-cuoi')
   try {
     const hkb = new Map<string, { body: string; version: string }>()
     const refused = new Set<string>()
     for (let i = 0; i < edited.length; i += 200) {
       const batch = edited.slice(i, i + 200).map((x) => x.path)
-      // HKB answering "no" is an answer: those copies stay for the owner; only no answer at all stops the move
+      // HKB answering "no" is an answer: those copies are kept aside; only no answer at all stops the move
       const got = await api.fetch(batch, []).catch((e) => { if (saidNo(e, false)) { batch.forEach((p) => refused.add(p)); return { docs: [] } } throw e })
       for (const d of got.docs) hkb.set(d.path, d)
     }
@@ -282,25 +314,32 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
       if (r.conflict) kept.push(x.path)
       else pushed.push(x.path)
     }
+    // task rows edited here and not sent yet: the old mirror's own last round sends them (it knows their base).
+    // The rows as they are now are kept aside first: a row HKB refuses gets HKB's values back in that round.
+    // Only HKB saying no to a row lets the move go on; any other error stops it (the next start tries again).
+    if (moving.some((e) => e.name === 'Tasks' && e.isDirectory())) {
+      await fs.cp(join(from, 'Tasks'), aside2, { recursive: true, force: true }).catch(async (e: Error) => {
+        await fs.rm(to, { recursive: true, force: true }).catch(() => undefined) // a part copy (disk full) helps nobody
+        throw Object.assign(new Error(`không chép được các dòng task ra ${aside2}: ${e.message}`), { local: true })
+      })
+      const n = await createMirror(workspace, stateFile, api, {
+        log: (m) => console.log(`[hkb] lần đồng bộ task cuối: ${m}`),
+        fatal: (e) => !saidNo(e, true)
+      }).sync()
+      tasks = { pushed: n.pushed, conflicts: n.conflicts }
+    }
   } catch (e) {
-    console.error(`[hkb] chưa chuyển bản sao tài liệu cũ: không hỏi được HKB (${(e as Error).message}); lần khởi động sau thử lại`)
+    const why = (e as { local?: boolean }).local ? (e as Error).message : `không hỏi được HKB (${(e as Error).message})`
+    // the rows kept aside are dropped only when the workspace still holds them as they were: nothing is lost, and
+    // failed starts do not pile up copies; otherwise they stay, and the log says where
+    if (await sameTree(aside2, join(from, 'Tasks'))) await fs.rm(to, { recursive: true, force: true })
+    else if (await exists(aside2)) console.error(`[hkb] các dòng task trước vòng đồng bộ cuối được giữ ở ${aside2}`)
+    console.error(`[hkb] chưa chuyển bản sao HKB cũ: ${why}; lần khởi động sau thử lại`)
     return null
   }
-  // what needs the owner stays in view, beside the old task conflicts
-  for (const path of kept) {
-    const dir = join(from, 'Xung đột')
-    await fs.mkdir(dir, { recursive: true })
-    const base = path.replace(/\.md$/, '').replace(/\//g, ' - ')
-    const text = await fs.readFile(join(from, path), 'utf8')
-    let name = `${base}.md`
-    let there: string | null
-    // a start cut short after this copy finds it again: the same text is not copied twice
-    for (let i = 2; (there = await fs.readFile(join(dir, name), 'utf8').catch(() => null)) !== null && there !== text; i++) name = `${base}-${i}.md`
-    if (there === null) await fs.writeFile(join(dir, name), text)
-  }
-  const to = join(dataDir, `hkb-old-${now.toISOString().replace(/[-:]/g, '').slice(0, 15)}`)
   await fs.mkdir(to, { recursive: true })
-  for (const e of moving) {
+  // the last round may have added conflict copies: move what is there now
+  for (const e of await fs.readdir(from, { withFileTypes: true })) {
     const src = join(from, e.name)
     const dst = join(to, e.name)
     await fs.rename(src, dst).catch(async (err: NodeJS.ErrnoException) => {
@@ -309,6 +348,9 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
       await fs.rm(src, { recursive: true, force: true })
     })
   }
+  await fs.rm(from, { recursive: true, force: true })
+  // the mirror's record goes with its copies: nothing reads it any more
+  await fs.rename(stateFile, join(to, 'hkb-state.json')).catch(() => undefined)
   await fs.rm(aside, { force: true })
-  return { to, pushed, kept }
+  return { to, pushed, kept, tasks }
 }

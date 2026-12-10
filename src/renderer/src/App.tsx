@@ -858,7 +858,7 @@ export function App() {
                 <button aria-pressed={right.open} title={right.open ? tr('Ẩn panel bên phải') : tr('Hiện panel bên phải')} aria-label={right.open ? tr('Ẩn panel bên phải') : tr('Hiện panel bên phải')} onClick={() => right.setOpen(!right.open)}>{right.open ? '⇥' : '⇤'}</button>
               </div>
               {!rowDb && !page.hkb && pageIcon}
-              {rowDb && <RowProps key={rowDb} db={rowDb} icon={pageIcon} id={page.path.split('/').pop()!.replace(/\.md$/, '')} beforeChange={flush} onBack={() => void openDatabase(rowDb)} onRenamed={(id) => { const to = `${rowDb}/${id}.md`; if (pending.current?.path === page.path) pending.current = { ...pending.current, path: to }; void open(to, rowDb) }} />}
+              {rowDb && <RowProps key={rowDb} db={rowDb} icon={page.hkb ? undefined : pageIcon} id={page.path.split('/').pop()!.replace(/\.md$/, '')} beforeChange={flush} onBack={() => void openDatabase(rowDb)} onRenamed={(id) => { const to = `${rowDb}/${id}.md`; if (pending.current?.path === page.path) pending.current = { ...pending.current, path: to }; void open(to, rowDb) }} />}
               {page.hkb?.readonly && <p className="notice-bar">{tr('Chỉ đọc: HKB tự ghi tài liệu này (log_session).')}</p>}
               {clash?.path === page.path && (
                 <div className="notice-bar warn hkb-clash" role="alert">

@@ -74,7 +74,7 @@ describe('web server with HKB documents in place (hant-notidian#86)', () => {
     // copies left by the old mirror leave the workspace
     mkdirSync(join(ws, 'HKB/knowledge'), { recursive: true })
     writeFileSync(join(ws, 'HKB/knowledge/journal-NOTIDIAN.md'), '# bản sao cũ\n')
-    srv = await startServer({ ...serverConfig({ NOTIDIAN_WORKSPACE: ws, NOTIDIAN_DATA: data, NOTIDIAN_WEB: mkdtempSync(join(tmpdir(), 'nweb-')), NOTIDIAN_KEY: KEY, NOTIDIAN_HKB_URL: hkb.url, NOTIDIAN_HKB_POLL_S: '3600' }), port: 0 })
+    srv = await startServer({ ...serverConfig({ NOTIDIAN_WORKSPACE: ws, NOTIDIAN_DATA: data, NOTIDIAN_WEB: mkdtempSync(join(tmpdir(), 'nweb-')), NOTIDIAN_KEY: KEY, NOTIDIAN_HKB_URL: hkb.url }), port: 0 })
     expect(existsSync(join(ws, 'HKB/knowledge'))).toBe(false)
     expect(readdirSync(data).some((n) => n.startsWith('hkb-old-'))).toBe(true)
 
