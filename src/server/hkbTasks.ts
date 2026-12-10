@@ -80,14 +80,17 @@ export function createTasks(api: TasksApi, opts: { onChange?: (id: number, body:
     stop: () => cache.stop()
   }
   /**
-   * Put what a body save got back: it may carry a property HKB changed meanwhile, which the feed then finds already
-   * in the cache and never announces; the tables (this page's own header too) hear it here.
+   * Put what a save got back: it may carry what HKB changed meanwhile (another property, or the page text), which the
+   * feed then finds already in the cache and never announces; the pages and tables hear it here. `own`: what the save
+   * itself changed, which the page that saved knows (`body`) and whose tables the server tells (`props`).
    */
-  const keepSaved = (id: number, t: HkbTask) => {
+  const keepSaved = (id: number, t: HkbTask, own: 'body' | 'props') => {
     const before = cache.get(id)
     cache.set(id, t)
-    const props = (x: HkbTask | undefined) => (x ? JSON.stringify(rowValues(x)) : '')
-    if (props(before) !== props(t)) opts.onChange?.(id, false)
+    if (!before) return
+    const props = (x: HkbTask) => JSON.stringify(rowValues(x))
+    if (own === 'props' && before.body.trim() !== t.body.trim()) opts.onChange?.(id, true)
+    else if (own === 'body' && props(before) !== props(t)) opts.onChange?.(id, false)
   }
   const list = () => cache.keys().sort((a, b) => a - b).map((id) => cache.get(id)!)
   const need = (id: number) => {
@@ -129,7 +132,7 @@ export function createTasks(api: TasksApi, opts: { onChange?: (id: number, body:
       return cache.saving(id, async () => {
         const r = await api.saveTask(id, changes, null).catch((e) => { throw why(e, id) })
         if (!r.task) throw new Error(`HKB không ghi task ${id}`)
-        cache.set(id, r.task)
+        keepSaved(id, r.task, 'props')
         return r.task
       })
     },
@@ -146,11 +149,11 @@ export function createTasks(api: TasksApi, opts: { onChange?: (id: number, body:
             await cache.refresh(id, true).catch(() => undefined) // the page then shows what HKB holds now
             throw new Error(`${HKB_CHANGED}: HKB vừa sửa nội dung task ${id}`)
           }
-          if (now.body.trim() === body.trim()) { if (cache.get(id)?.version !== now.version) keepSaved(id, now); return bodyVersion(now.body) }
+          if (now.body.trim() === body.trim()) { if (cache.get(id)?.version !== now.version) keepSaved(id, now, 'body'); return bodyVersion(now.body) }
           const r = await api.saveTask(id, { body }, now.version).catch((e) => { throw why(e, id) })
           if (r.conflict) continue // another field changed between the read and the save: read again
           if (!r.task) throw new Error(`HKB không ghi task ${id}`)
-          keepSaved(id, r.task)
+          keepSaved(id, r.task, 'body')
           return bodyVersion(r.task.body)
         }
         throw new Error(`${HKB_CHANGED}: task ${id} đang được sửa liên tục trên HKB, thử lại sau`)

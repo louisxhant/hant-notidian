@@ -166,9 +166,19 @@ describe('HKB tasks in place', () => {
     await store.feed.apply([{ id: 1, version: 2 }, { id: 1, version: 3 }])
     expect(store.get(1)!.status).toBe('done')
     expect(seen).toEqual([[1, false]])
+    // a cell save bringing back a page text HKB changed meanwhile: the open pages hear it
+    seen.length = 0
+    Object.assign(api.tasks[0], { body: 'AI viết\n', version: api.tasks[0].version + 1 })
+    await store.saveCell(1, 'priority', 'high')
+    expect(seen).toEqual([[1, true]])
+    expect(store.get(1)!.body).toBe('AI viết\n')
+    // a cell save changing only its cell announces nothing more (the server tells the tables)
+    seen.length = 0
+    await store.saveCell(1, 'priority', 'low')
+    expect(seen).toEqual([])
     // a save that changes only the body announces nothing (the page that saved knows)
     seen.length = 0
-    await store.saveBody(1, 'c\n', bodyVersion('b\n'))
+    await store.saveBody(1, 'c\n', bodyVersion('AI viết\n'))
     expect(seen).toEqual([])
   })
 
