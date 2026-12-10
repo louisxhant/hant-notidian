@@ -10,7 +10,7 @@ import type { TypedHit } from '../main/search'
 import { foldD } from '../main/search'
 import { extractLinks, findPage, resolveFromPage } from '../main/linkpaths'
 import { docPath, slugName, type HkbDocs } from './hkbDocs'
-import { Refused, bodyOf, sha, type HkbApi } from './hkb'
+import { Refused, bodyOf, sha, wrongKey, type HkbApi } from './hkb'
 
 type Handler = (...args: any[]) => unknown
 
@@ -223,7 +223,7 @@ type MoveApi = Pick<HkbApi, 'fetch' | 'saveDoc'>
  * 404 and 403 with a reason (read-only). Not a wrong key (403 `Forbidden`), a wrong URL, a timeout, a busy or down HKB.
  */
 const saidNo = (e: unknown, save: boolean) =>
-  e instanceof Refused && (e.status === 400 || e.status === 413 || (save && (e.status === 404 || (e.status === 403 && e.message !== 'Forbidden'))))
+  e instanceof Refused && e.byHkb && (e.status === 400 || e.status === 413 || (save && (e.status === 404 || (e.status === 403 && !wrongKey(e)))))
 /** Document names HKB accepts (kb_notes_api.py): the old mirror sent nothing else. */
 const HKB_NAME = /^(?:[A-Za-z0-9][A-Za-z0-9_-]*\/){0,3}[A-Za-z0-9][A-Za-z0-9._-]*\.md$/
 

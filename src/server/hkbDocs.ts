@@ -7,7 +7,7 @@
  * A save carries the version the page was opened at: when HKB holds another one, nothing is overwritten
  * (`HKB_CHANGED`), and the page lets the owner choose.
  */
-import { Refused, type HkbApi, type Index } from './hkb'
+import { Refused, wrongKey, type HkbApi, type Index } from './hkb'
 
 export const HKB_CHANGED = 'HKB_CHANGED'
 
@@ -107,12 +107,17 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
   }
 
   /** Read a document again after a save, until HKB answers: the feed has moved past the news that asked for it. */
+  const retry = new Map<string, ReturnType<typeof setTimeout>>() // one waiting retry per document
   const readAgain = (path: string, delay = opts.retryMs ?? 2000) => {
+    clearTimeout(retry.get(path))
+    retry.delete(path)
+    recheck.delete(path)
     void refresh(path).catch((e: Error) => {
       log(`lỗi đọc lại ${path}: ${e.message}`)
-      const t = setTimeout(() => { if (!stopped && !saving.has(path)) readAgain(path, Math.min(delay * 2, 30_000)) }, delay)
+      recheck.add(path) // a save ending first reads it again (and drops this retry)
+      const t = setTimeout(() => { retry.delete(path); if (!stopped && !saving.has(path)) readAgain(path, Math.min(delay * 2, 30_000)) }, delay)
       t.unref?.()
-      recheck.add(path) // a save ending first reads it again too
+      retry.set(path, t)
     })
   }
   const loop = async (me: number) => {
@@ -153,7 +158,11 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
       stopped = false
       void loop(++run)
     },
-    stop() { stopped = true },
+    stop() {
+      stopped = true
+      for (const t of retry.values()) clearTimeout(t)
+      retry.clear()
+    },
     list: () => [...cache.keys()].sort(),
     get: doc,
     async save(path, body, base) {
@@ -171,14 +180,14 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
         cache.set(path, { body, version: r.version! })
         return r.version!
       } catch (e) {
-        if (e instanceof Refused && e.status === 403) { readonly.add(path); throw new Error(`${path} chỉ đọc: HKB tự ghi tài liệu này`) }
+        if (e instanceof Refused && e.status === 403 && e.byHkb && !wrongKey(e)) { readonly.add(path); throw new Error(`${path} chỉ đọc: HKB tự ghi tài liệu này`) }
         throw e
       } finally {
         const n = (saving.get(path) ?? 1) - 1
         if (n > 0) saving.set(path, n)
         else {
           saving.delete(path)
-          if (recheck.delete(path)) readAgain(path)
+          if (recheck.has(path)) readAgain(path)
         }
       }
     },

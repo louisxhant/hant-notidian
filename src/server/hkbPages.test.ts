@@ -237,6 +237,8 @@ describe('moveOldCopies', () => {
     }
     expect(await run(new Refused(403, 'Forbidden'))).toBeNull()
     expect((await run(new Refused(403, 'chỉ đọc')))!.kept).toEqual(['knowledge/a.md'])
+    expect(await run(new Refused(403, 'HKB trả 403', false))).toBeNull() // a firewall's page, not HKB
+    expect(await run(new Refused(404, 'HKB trả 404', false))).toBeNull()
   })
 
   it('moves nothing while HKB cannot be reached, and keeps the old record for the next start', async () => {

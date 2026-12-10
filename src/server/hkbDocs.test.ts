@@ -248,6 +248,20 @@ describe('HKB documents: saves and the feed at the same time', () => {
     await until(() => store!.get('knowledge/index.md')?.body === '# MCP ghi ngay sau\n')
   })
 
+  it('marks a document read-only only when HKB says so, not on a wrong key', async () => {
+    const h = fakeHkb()
+    let err: Refused = new Refused(403, 'Forbidden')
+    store = createDocs({ ...h.api, saveDoc: async () => { throw err } }, { log: () => {} })
+    store.start()
+    await store.ready()
+    const v = store.get('knowledge/index.md')!.version
+    await expect(store.save('knowledge/index.md', '# x\n', v)).rejects.toThrow('Forbidden')
+    expect(store.get('knowledge/index.md')?.readonly).toBe(false)
+    err = new Refused(403, 'chỉ ghi bằng log_session')
+    await expect(store.save('knowledge/index.md', '# x\n', v)).rejects.toThrow('chỉ đọc')
+    expect(store.get('knowledge/index.md')?.readonly).toBe(true)
+  })
+
   it('keeps one loop when started again after a stop', async () => {
     const h = fakeHkb()
     let polls = 0

@@ -50,8 +50,11 @@ export interface HkbApi {
 
 /** Thrown for an answer HKB refused (bad path, read-only document…), as opposed to a network error. */
 export class Refused extends Error {
-  constructor(public status: number, message: string) { super(message) }
+  /** `byHkb`: HKB's own answer (JSON with `error`), not a proxy's or firewall's page. */
+  constructor(public status: number, message: string, public byHkb = true) { super(message) }
 }
+/** HKB refused because of the key, not of the document. */
+export const wrongKey = (e: Refused) => e.status === 403 && e.message === 'Forbidden'
 
 export function httpApi(cfg: HkbConfig): HkbApi & ChangesApi {
   const call = (method: 'GET' | 'POST', path: string, body?: unknown, timeout = 30_000): Promise<any> => new Promise((ok, fail) => {
@@ -74,7 +77,7 @@ export function httpApi(cfg: HkbConfig): HkbApi & ChangesApi {
       res.on('end', () => {
         let json: any = {}
         try { json = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}') } catch { /* not JSON */ }
-        if ((res.statusCode ?? 500) >= 400) fail(new Refused(res.statusCode ?? 500, json.error || `HKB trả ${res.statusCode}`))
+        if ((res.statusCode ?? 500) >= 400) fail(new Refused(res.statusCode ?? 500, json.error || `HKB trả ${res.statusCode}`, typeof json.error === 'string'))
         else ok(json)
       })
     })
