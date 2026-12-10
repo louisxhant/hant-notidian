@@ -227,6 +227,27 @@ describe('HKB documents: saves and the feed at the same time', () => {
     await until(() => store!.get('knowledge/index.md') === undefined)
   })
 
+  it('reads a document again until HKB answers, when the read after a save failed', async () => {
+    const h = fakeHkb()
+    let failing = 0
+    const api: DocsApi = {
+      ...h.api,
+      async fetch(paths, ids) { if (failing > 0 && paths.length === 1) { failing--; throw new Error('502') } return h.api.fetch(paths, ids) },
+      async saveDoc(path, body, expected) {
+        const r = await h.api.saveDoc(path, body, expected)
+        h.put(path, '# MCP ghi ngay sau\n')
+        await new Promise((ok) => setTimeout(ok, 120))
+        failing = 2 // the reads after the save fail twice
+        return r
+      }
+    }
+    store = createDocs(api, { log: () => {}, retryMs: 10 })
+    store.start()
+    await store.ready()
+    await store.save('knowledge/index.md', '# Notes\n', ver('# Mục lục\n'))
+    await until(() => store!.get('knowledge/index.md')?.body === '# MCP ghi ngay sau\n')
+  })
+
   it('keeps one loop when started again after a stop', async () => {
     const h = fakeHkb()
     let polls = 0

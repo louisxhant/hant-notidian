@@ -106,6 +106,15 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
     await apply([...gone, ...ix.docs])
   }
 
+  /** Read a document again after a save, until HKB answers: the feed has moved past the news that asked for it. */
+  const readAgain = (path: string, delay = opts.retryMs ?? 2000) => {
+    void refresh(path).catch((e: Error) => {
+      log(`lỗi đọc lại ${path}: ${e.message}`)
+      const t = setTimeout(() => { if (!stopped && !saving.has(path)) readAgain(path, Math.min(delay * 2, 30_000)) }, delay)
+      t.unref?.()
+      recheck.add(path) // a save ending first reads it again too
+    })
+  }
   const loop = async (me: number) => {
     let delay = opts.retryMs ?? 2000
     const live = () => !stopped && run === me
@@ -169,7 +178,7 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
         if (n > 0) saving.set(path, n)
         else {
           saving.delete(path)
-          if (recheck.delete(path)) void refresh(path).catch((e: Error) => { recheck.add(path); log(`lỗi đọc lại ${path}: ${e.message}`) })
+          if (recheck.delete(path)) readAgain(path)
         }
       }
     },

@@ -216,14 +216,27 @@ describe('moveOldCopies', () => {
   })
 
   it('moves nothing when HKB answers with an error that is not a refusal (wrong key, down behind a proxy)', async () => {
-    for (const status of [401, 429, 502, 503]) {
+    for (const [status, msg] of [[401, 'x'], [403, 'Forbidden'], [404, 'Not Found'], [429, 'x'], [502, 'x'], [503, 'x']] as const) {
       const { ws, data } = setup()
       writeFileSync(join(ws, 'HKB/knowledge/a.md'), '# a sửa\n')
-      const h = { ...api({}), fetch: async () => { throw new Refused(status, 'lỗi') } }
+      const h = { ...api({}), fetch: async () => { throw new Refused(status, msg) } }
       expect(await moveOldCopies(ws, data, h)).toBeNull()
       expect(existsSync(join(ws, 'HKB/knowledge/a.md'))).toBe(true)
       expect(existsSync(join(ws, 'HKB/Xung đột'))).toBe(false)
     }
+  })
+
+  it('moves nothing when a save meets a wrong key, and keeps a copy HKB refused with a reason', async () => {
+    const sha2 = (t: string) => createHash('sha256').update(t).digest('hex')
+    const run = async (err: Refused) => {
+      const { ws, data } = setup()
+      writeFileSync(join(ws, 'HKB/knowledge/a.md'), '# a sửa\n')
+      writeFileSync(join(data, 'hkb-state.json'), JSON.stringify({ docs: { 'knowledge/a.md': { version: 'a1', hash: sha2('# a\n') } }, tasks: {} }))
+      const h = { ...api({ 'knowledge/a.md': ['# a\n', 'a1'] }), saveDoc: async () => { throw err } }
+      return moveOldCopies(ws, data, h)
+    }
+    expect(await run(new Refused(403, 'Forbidden'))).toBeNull()
+    expect((await run(new Refused(403, 'chỉ đọc')))!.kept).toEqual(['knowledge/a.md'])
   })
 
   it('moves nothing while HKB cannot be reached, and keeps the old record for the next start', async () => {

@@ -218,8 +218,12 @@ export function hkbHandlers(orig: Record<string, Handler>, docs: HkbDocs): Recor
  */
 export interface Moved { to: string; pushed: string[]; kept: string[] }
 type MoveApi = Pick<HkbApi, 'fetch' | 'saveDoc'>
-/** HKB itself said no (a bad name, read-only, too large): not a wrong key, a timeout, a busy or down HKB behind a proxy. */
-const saidNo = (e: unknown) => e instanceof Refused && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status)
+/**
+ * HKB itself said no to these documents, as kb_notes_api.py answers: 400 (a bad name or body, too large); on a save also
+ * 404 and 403 with a reason (read-only). Not a wrong key (403 `Forbidden`), a wrong URL, a timeout, a busy or down HKB.
+ */
+const saidNo = (e: unknown, save: boolean) =>
+  e instanceof Refused && (e.status === 400 || e.status === 413 || (save && (e.status === 404 || (e.status === 403 && e.message !== 'Forbidden'))))
 /** Document names HKB accepts (kb_notes_api.py): the old mirror sent nothing else. */
 const HKB_NAME = /^(?:[A-Za-z0-9][A-Za-z0-9_-]*\/){0,3}[A-Za-z0-9][A-Za-z0-9._-]*\.md$/
 
@@ -266,7 +270,7 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
     for (let i = 0; i < edited.length; i += 200) {
       const batch = edited.slice(i, i + 200).map((x) => x.path)
       // HKB answering "no" is an answer: those copies stay for the owner; only no answer at all stops the move
-      const got = await api.fetch(batch, []).catch((e) => { if (saidNo(e)) { batch.forEach((p) => refused.add(p)); return { docs: [] } } throw e })
+      const got = await api.fetch(batch, []).catch((e) => { if (saidNo(e, false)) { batch.forEach((p) => refused.add(p)); return { docs: [] } } throw e })
       for (const d of got.docs) hkb.set(d.path, d)
     }
     for (const x of edited) {
@@ -274,7 +278,7 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
       const there = hkb.get(x.path)
       if (there && there.body === x.body) continue // HKB has this text already
       if (!there || !x.base || there.version !== x.base) { kept.push(x.path); continue }
-      const r = await api.saveDoc(x.path, x.body, x.base).catch((e) => { if (saidNo(e)) return { conflict: true }; throw e })
+      const r = await api.saveDoc(x.path, x.body, x.base).catch((e) => { if (saidNo(e, true)) return { conflict: true }; throw e })
       if (r.conflict) kept.push(x.path)
       else pushed.push(x.path)
     }
