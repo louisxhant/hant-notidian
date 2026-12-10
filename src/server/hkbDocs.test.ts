@@ -313,7 +313,7 @@ describe('HKB documents: saves and the feed at the same time', () => {
       ...h.api,
       async fetch(paths, ids) {
         // the re-reads (refresh), not the feed's own fetches
-        if (paths.length === 1 && /refresh/.test(new Error().stack ?? '')) {
+        if (paths.length === 1 && /\bat refresh \(/.test(new Error().stack ?? '')) {
           reads++
           if (gate) await gate
           if (failing) throw new Error('502')
