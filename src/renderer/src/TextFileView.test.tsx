@@ -8,9 +8,10 @@ import { TextFileView, type TextCtl } from './TextFileView'
 
 let root: Root | null = null
 let ctl: TextCtl | null = null
+const FMT = { bom: false, crlf: false }
 const api = { readText: vi.fn(), writeText: vi.fn(), createFile: vi.fn() }
 beforeEach(() => {
-  api.readText.mockReset().mockResolvedValue({ text: 'cũ', mtime: 1 })
+  api.readText.mockReset().mockResolvedValue({ text: 'cũ', mtime: 1, bom: false, crlf: false })
   api.writeText.mockReset().mockResolvedValue(2)
   api.createFile.mockReset().mockImplementation(async (p: string) => p)
   ;(window as unknown as { api: typeof api }).api = api
@@ -34,7 +35,7 @@ describe('text file view', () => {
     const ta = await show()
     type(ta, 'mới')
     await act(() => ctl!.flush())
-    expect(api.writeText).toHaveBeenCalledWith('a/ghi.txt', 'mới', 1, false)
+    expect(api.writeText).toHaveBeenCalledWith('a/ghi.txt', 'mới', 1, false, FMT)
   })
   it('drops unsaved text when the file goes to the trash', async () => {
     const ta = await show()
@@ -53,17 +54,19 @@ describe('text file view', () => {
     act(() => ctl!.moved('a', 'b'))
     expect(ta.readOnly).toBe(false)
     await act(() => ctl!.flush())
-    expect(api.writeText).toHaveBeenCalledWith('b/ghi.txt', 'mới', 1, false)
+    expect(api.writeText).toHaveBeenCalledWith('b/ghi.txt', 'mới', 1, false, FMT)
   })
   it('asks which version to keep when the file changed on disk', async () => {
     api.writeText.mockRejectedValueOnce(new Error('CHANGED_ON_DISK: đã sửa ở nơi khác'))
     const ta = await show()
     type(ta, 'của tôi')
-    await act(() => ctl!.flush())
+    // the app must not leave (or switch workspace) until the user chooses
+    await expect(act(() => ctl!.flush())).rejects.toThrow(/sửa ở nơi khác/)
+    await act(async () => undefined)
     const keep = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Giữ bản của tôi')!
     expect(keep).toBeTruthy()
     await act(async () => keep.click())
-    expect(api.writeText).toHaveBeenLastCalledWith('a/ghi.txt', 'của tôi', 1, true)
+    expect(api.writeText).toHaveBeenLastCalledWith('a/ghi.txt', 'của tôi', 1, true, FMT)
   })
   it('keeps the text beside the file when it closes during such a conflict', async () => {
     api.writeText.mockRejectedValueOnce(new Error('CHANGED_ON_DISK'))
@@ -72,15 +75,15 @@ describe('text file view', () => {
     act(() => root!.unmount()); root = null
     await vi.waitFor(() => expect(api.createFile).toHaveBeenCalled())
     expect(api.createFile.mock.calls[0][0]).toMatch(/^a\/ghi \(bản chưa lưu \w+\)\.txt$/)
-    await vi.waitFor(() => expect(api.writeText).toHaveBeenLastCalledWith(api.createFile.mock.calls[0][0], 'của tôi'))
+    await vi.waitFor(() => expect(api.writeText).toHaveBeenLastCalledWith(api.createFile.mock.calls[0][0], 'của tôi', undefined, false, FMT))
   })
   it('reloads a version changed on disk only when nothing is unsaved', async () => {
     const ta = await show()
-    api.readText.mockResolvedValue({ text: 'từ máy khác', mtime: 3 })
+    api.readText.mockResolvedValue({ text: 'từ máy khác', mtime: 3, bom: false, crlf: false })
     await act(async () => ctl!.changed())
     expect(ta.value).toBe('từ máy khác')
     type(ta, 'đang gõ')
-    api.readText.mockResolvedValue({ text: 'lần nữa', mtime: 4 })
+    api.readText.mockResolvedValue({ text: 'lần nữa', mtime: 4, bom: false, crlf: false })
     await act(async () => ctl!.changed())
     expect(ta.value).toBe('đang gõ')
   })
@@ -90,14 +93,14 @@ describe('text file view', () => {
     let finish!: (v: number) => void
     api.writeText.mockImplementationOnce(() => new Promise<number>((ok) => { finish = ok }))
     const saving = ctl!.flush()
-    api.readText.mockResolvedValue({ text: 'cũ', mtime: 1 }) // read before the save's rename landed
+    api.readText.mockResolvedValue({ text: 'cũ', mtime: 1, bom: false, crlf: false }) // read before the save's rename landed
     await act(async () => ctl!.changed())
     expect(api.readText).toHaveBeenCalledTimes(1) // not even started while the save runs
     await act(async () => { finish(5); await saving })
     expect(ta.value).toBe('mới')
     type(ta, 'mới nữa')
     await act(() => ctl!.flush())
-    expect(api.writeText).toHaveBeenLastCalledWith('a/ghi.txt', 'mới nữa', 5, false) // the base is the version just saved
+    expect(api.writeText).toHaveBeenLastCalledWith('a/ghi.txt', 'mới nữa', 5, false, FMT) // the base is the version just saved
   })
   it('a failed save keeps the text, stops the app from leaving, and is tried again', async () => {
     const ta = await show()
@@ -107,6 +110,26 @@ describe('text file view', () => {
     await act(async () => undefined) // let the status line render
     expect(document.body.textContent).toContain('Lỗi lưu')
     await act(() => ctl!.flush())
-    expect(api.writeText).toHaveBeenLastCalledWith('a/ghi.txt', 'mới', 1, false)
+    expect(api.writeText).toHaveBeenLastCalledWith('a/ghi.txt', 'mới', 1, false, FMT)
+  })
+  it('waits for a save already running before the app moves the file', async () => {
+    const ta = await show()
+    type(ta, 'mới')
+    let finish!: (v: number) => void
+    api.writeText.mockImplementationOnce(() => new Promise<number>((ok) => { finish = ok }))
+    const first = ctl!.flush() // e.g. the debounce fired just before a drag
+    let flushed = false
+    const second = ctl!.flush().then(() => { flushed = true })
+    await act(async () => undefined)
+    expect(flushed).toBe(false) // the app's flush (before moving) is still waiting for the write
+    await act(async () => { finish(2); await first; await second })
+    expect(flushed).toBe(true)
+  })
+  it('writes the file back with the BOM and line endings it had', async () => {
+    api.readText.mockResolvedValue({ text: 'a;b\nc;d', mtime: 1, bom: true, crlf: true })
+    const ta = await show('x.csv')
+    type(ta, 'a;b\nc;e')
+    await act(() => ctl!.flush())
+    expect(api.writeText).toHaveBeenLastCalledWith('x.csv', 'a;b\nc;e', 1, false, { bom: true, crlf: true })
   })
 })

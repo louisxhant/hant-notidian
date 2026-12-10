@@ -16,7 +16,7 @@ import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
 import { journalPath } from './journal'
 import { safeJoin, listPages, readPage, writePage, createPage, readRaw } from './workspace'
-import { listTree, readText, writeText, createFile, moveEntry } from './files'
+import { listTree, readText, writeText, createFile, moveEntry, type TextFormat } from './files'
 import { listDatabases, createDatabase, readDatabase, addRow, updateCell, pressButton, deleteRow, updateSchema, updateSettings, renameColumnKey, deleteDatabase, type Schema, type Column } from './databases'
 import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTemplates, saveRowTemplate, deleteRowTemplate } from './dbtools'
 import { createSnapshot, snapshotIfDue, listSnapshots, restoreSnapshot } from './snapshot'
@@ -217,9 +217,11 @@ export function createCore(host: Host): Core {
     'pages:list': () => listPages(need()),
     'files:list': () => listTree(need()),
     'files:readText': (rel: string) => readText(need(), rel),
-    'files:writeText': async (rel: string, text: string, base?: number, force?: boolean) => {
-      await snapshotBefore(need(), rel).catch(() => false)
-      return ownWrite(rel, () => writeText(need(), rel, text, base, force))
+    // the workspace is fixed when the call arrives: a switch meanwhile must not send the text to the next one.
+    // No history snapshot: the history panel is for pages; the mtime check guards against overwriting.
+    'files:writeText': (rel: string, text: string, base?: number, force?: boolean, format?: TextFormat) => {
+      const r = need()
+      return ownWrite(rel, () => writeText(r, rel, text, base, force, format))
     },
     'files:create': (rel: string) => ownWrite(rel, () => createFile(need(), rel)),
     'files:move': async (rel: string, toDir: string) => {

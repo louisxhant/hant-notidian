@@ -28,9 +28,11 @@ export function checkIcon(icon: string): string {
 /** Rename a page (.md) or a folder in place; returns the new relative path. */
 export async function renameEntry(root: string, rel: string, name: string): Promise<string> {
   const from = safeJoin(root, rel)
-  const isPage = rel.endsWith('.md')
-  // a page keeps .md whatever is typed; any other file or a folder takes the name exactly as typed (extension included)
-  const next = isPage ? checkName(name.replace(/\.md$/i, '')) + '.md' : checkName(name)
+  const isDir = (await fs.stat(from)).isDirectory()
+  const isPage = !isDir && rel.endsWith('.md')
+  // a page keeps .md whatever is typed; a folder never ends in .md (it would pass for a page); any other file takes the
+  // name exactly as typed, extension included
+  const next = isPage ? checkName(name.replace(/\.md$/i, '')) + '.md' : isDir ? checkName(name.replace(/\.md$/i, '')) : checkName(name)
   const parent = dirname(rel) === '.' ? '' : dirname(rel).replace(/\\/g, '/')
   const to = parent ? `${parent}/${next}` : next
   if (to === rel) return rel

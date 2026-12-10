@@ -62,6 +62,21 @@ describe('sidebar files', () => {
     await writeText(root, 'Dự án/ghi chú.txt', 'của tôi', f.mtime, true)
     expect(readFileSync(file, 'utf8')).toBe('của tôi')
   })
+  it('gives a file back its BOM and CRLF line endings', async () => {
+    const root = workspace()
+    const file = join(root, 'Dự án/excel.csv')
+    writeFileSync(file, Buffer.from('\uFEFFtên;số\r\nAn;1\r\n', 'utf8'))
+    const f = (await readText(root, 'Dự án/excel.csv'))!
+    expect(f).toMatchObject({ text: 'tên;số\nAn;1\n', bom: true, crlf: true })
+    await writeText(root, 'Dự án/excel.csv', 'tên;số\nAn;2\n', f.mtime, false, { bom: f.bom, crlf: f.crlf })
+    expect(readFileSync(file)).toEqual(Buffer.from('\uFEFFtên;số\r\nAn;2\r\n', 'utf8'))
+    const plain = (await readText(root, 'Dự án/ghi chú.txt'))!
+    expect(plain).toMatchObject({ bom: false, crlf: false })
+  })
+  it('never names a folder .md (it would pass for a page)', async () => {
+    const root = workspace()
+    expect(await renameEntry(root, 'Dự án', 'Ghi chú.md')).toBe('Ghi chú')
+  })
   it('creates an empty file and never overwrites one', async () => {
     const root = workspace()
     expect(await createFile(root, 'Dự án/mới.csv')).toBe('Dự án/mới.csv')

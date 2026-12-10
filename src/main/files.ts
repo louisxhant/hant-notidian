@@ -52,15 +52,20 @@ export async function listTree(root: string, dir = '', cloud: CloudScan = cloudS
   return nodes.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, 'vi'))
 }
 
-/** A text file as read: `mtime` lets a save notice that the file changed on disk meanwhile (sync from another machine). */
-export interface TextFile { text: string; mtime: number }
+/**
+ * A text file as read. `mtime` lets a save notice that the file changed on disk meanwhile (sync from another machine);
+ * `bom` and `crlf` record how it was written, so a save gives back the same bytes (the editor shows plain `\n` text).
+ */
+export interface TextFile { text: string; mtime: number; bom: boolean; crlf: boolean }
+/** How to write a text file back: the BOM and line endings it had. */
+export interface TextFormat { bom?: boolean; crlf?: boolean }
 
 /** Thrown when the file changed on disk since it was read; the save did not happen. */
 export class ChangedOnDisk extends Error {
   constructor() { super('CHANGED_ON_DISK: tệp đã được sửa ở nơi khác (máy khác hoặc ứng dụng khác)') }
 }
 
-const utf8 = new TextDecoder('utf-8', { fatal: true })
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }) // keep the BOM in the text: it is noted and written back
 
 /** The file as text, or null when it is not text (NUL bytes, not valid UTF-8) or is too large for the editor. */
 export async function readText(root: string, rel: string): Promise<TextFile | null> {
@@ -70,25 +75,31 @@ export async function readText(root: string, rel: string): Promise<TextFile | nu
   const buf = await fs.readFile(file)
   if (buf.includes(0)) return null
   try {
-    return { text: utf8.decode(buf), mtime: st.mtimeMs }
+    let text = utf8.decode(buf)
+    const bom = text.startsWith('\uFEFF')
+    if (bom) text = text.slice(1)
+    const crlf = text.includes('\r\n') && (text.match(/\r\n/g)!.length * 2 > (text.match(/\n/g)?.length ?? 0)) // mostly CRLF
+    return { text: crlf ? text.replace(/\r\n/g, '\n') : text, mtime: st.mtimeMs, bom, crlf }
   } catch {
     return null // not UTF-8: saving it as text would replace the bytes it holds
   }
 }
 
 /**
- * Save a text file as written (atomic: temp file then rename) and return its new mtime. With `base` (the mtime it had
+ * Save a text file (atomic: temp file then rename) and return its new mtime. With `base` (the mtime it had
  * when read), a file changed on disk since is not overwritten unless `force`. Pages go through writePage, which keeps
  * their frontmatter.
  */
-export async function writeText(root: string, rel: string, text: string, base?: number, force = false): Promise<number> {
+export async function writeText(root: string, rel: string, text: string, base?: number, force = false, format: TextFormat = {}): Promise<number> {
   if (isPage(rel)) throw new Error('Trang được lưu bằng trình soạn trang')
   const target = safeJoin(root, rel)
   const st = await fs.stat(target)
   if (!st.isFile()) throw new Error('Không phải tệp')
   if (base !== undefined && !force && st.mtimeMs !== base) throw new ChangedOnDisk()
+  let out = format.crlf ? text.replace(/\r?\n/g, '\r\n') : text
+  if (format.bom && !out.startsWith('\uFEFF')) out = '\uFEFF' + out
   const tmp = `${target}.${process.pid}.tmp`
-  await fs.writeFile(tmp, text, 'utf8')
+  await fs.writeFile(tmp, out, 'utf8')
   await fs.rename(tmp, target)
   return (await fs.stat(target)).mtimeMs
 }

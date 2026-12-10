@@ -41,6 +41,8 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   const say = (s: string) => { if (alive.current) setStatus(s) }
 
   const writes = useRef(0) // saves in flight
+  const inflight = useRef<Promise<unknown> | null>(null) // the write running now: a flush waits for it
+  const format = useRef<{ bom: boolean; crlf: boolean }>({ bom: false, crlf: false }) // written back as it was read
   const writeSeq = useRef(0) // bumps when a save starts: a reload begun before it must not land
 
   /** Keep text that can no longer be saved here (the view closed) next to the file, so it is not lost. */
@@ -48,20 +50,24 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
     const dot = t.path.lastIndexOf('.') > t.path.lastIndexOf('/') ? t.path.lastIndexOf('.') : t.path.length
     try {
       const copy = await window.api.createFile(`${t.path.slice(0, dot)} (bản chưa lưu ${Date.now().toString(36)})${t.path.slice(dot)}`)
-      await window.api.writeText(copy, t.text)
+      await window.api.writeText(copy, t.text, undefined, false, format.current)
     } catch { /* nothing more can be done once the view is gone */ }
   }
 
   /** `strict`: a failure is thrown, so the app stays here instead of switching away from unsaved text. */
   const save = async (force = false, strict = false) => {
     window.clearTimeout(timer.current)
+    // a write already running finishes first: only then is the file where the app (move, rename, trash) expects it
+    while (inflight.current) await inflight.current.catch(() => undefined)
     const t = pending.current
     if (!t || hold.current) return
     pending.current = null
     writes.current++
     writeSeq.current++
     try {
-      base.current = await window.api.writeText(t.path, t.text, base.current, force)
+      const run = window.api.writeText(t.path, t.text, base.current, force, format.current)
+      inflight.current = run
+      try { base.current = await run } finally { if (inflight.current === run) inflight.current = null }
       if (alive.current) setConflict(false)
       say(tr('Đã lưu vào ổ đĩa'))
     } catch (e) {
@@ -71,7 +77,9 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
       if (msg.includes(CHANGED)) {
         setConflict(true)
         say(tr('Tệp đã được sửa ở nơi khác. Chọn giữ bản nào.'))
-        return // leaving now keeps the text beside the file (above)
+        // the app stays until the user chooses (switching workspace now could send the text to the wrong one)
+        if (strict) throw new Error(tr('Tệp đã được sửa ở nơi khác. Chọn giữ bản nào.'))
+        return
       }
       say(tr('Lỗi lưu: {error}', { error: msg.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') }))
       if (strict) throw e
@@ -90,6 +98,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
       // a save started meanwhile, or typing did: what was read is older than the text shown
       if (!initial && (writes.current > 0 || writeSeq.current !== seq || pending.current)) return
       base.current = f?.mtime
+      if (f) format.current = { bom: f.bom, crlf: f.crlf }
       setText(f ? f.text : null)
       setConflict(false)
     } catch (e) {

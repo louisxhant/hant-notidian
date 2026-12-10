@@ -14,7 +14,7 @@ import type { Snapshot } from '../main/snapshot'
 import type { Scope, ExportFormat } from '../main/exporter'
 import type { ImportResult } from '../main/importer'
 import type { SyncEvent } from '../main/syncwatch'
-import type { FileNode, TextFile } from '../main/files'
+import type { FileNode, TextFile, TextFormat } from '../main/files'
 
 const api = {
   currentWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:current'),
@@ -23,7 +23,7 @@ const api = {
   listFiles: (): Promise<FileNode[]> => ipcRenderer.invoke('files:list'),
   readText: (rel: string): Promise<TextFile | null> => ipcRenderer.invoke('files:readText', rel),
   /** Returns the new mtime; with `base`, refuses (CHANGED_ON_DISK) when the file changed on disk unless `force`. */
-  writeText: (rel: string, text: string, base?: number, force?: boolean): Promise<number> => ipcRenderer.invoke('files:writeText', rel, text, base, force),
+  writeText: (rel: string, text: string, base?: number, force?: boolean, format?: TextFormat): Promise<number> => ipcRenderer.invoke('files:writeText', rel, text, base, force, format),
   createFile: (rel: string): Promise<string> => ipcRenderer.invoke('files:create', rel),
   moveEntry: (rel: string, toDir: string): Promise<string> => ipcRenderer.invoke('files:move', rel, toDir),
   readPage: (rel: string) => ipcRenderer.invoke('pages:read', rel),
