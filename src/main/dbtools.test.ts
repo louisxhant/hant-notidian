@@ -17,6 +17,13 @@ describe('database templates', () => {
     const db = await readDatabase(root, 'Công việc')
     expect(db.schema.columns.map((c) => c.id)).toContain('priority')
   })
+  it('every template starts with an ID column that numbers new rows', async () => {
+    for (const t of DB_TEMPLATES) expect(t.columns[0]).toMatchObject({ id: 'id', type: 'id' })
+    const t = DB_TEMPLATES.find((x) => x.id === 'books')!
+    await createDatabase(root, { name: 'Sách', columns: t.columns })
+    expect((await addRow(root, 'Sách')).values.id).toBe(1)
+    expect((await addRow(root, 'Sách')).values.id).toBe(2)
+  })
   it('a new row starts from the column defaults', async () => {
     const t = DB_TEMPLATES.find((x) => x.id === 'tasks')!
     await createDatabase(root, { name: 'Việc', columns: t.columns })
