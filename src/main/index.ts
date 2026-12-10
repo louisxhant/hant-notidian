@@ -47,7 +47,8 @@ const host: Host = {
 const core = createCore(host)
 // HKB as a knowledge base (hant-notidian#102): the sign-in is kept encrypted in this machine's data folder
 const hkb = hkbConnection(core, host, tokenStore(join(host.dataDir, 'hkb-signin.bin'), {
-  available: () => safeStorage.isEncryptionAvailable(),
+  // Linux without a keyring falls back to a fixed key ('basic_text'): no real encryption, so nothing is written
+  available: () => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
   encrypt: (t) => safeStorage.encryptString(t),
   decrypt: (d) => safeStorage.decryptString(d)
 }), process.env['NOTIDIAN_HKB_ORIGIN'] ? { origin: process.env['NOTIDIAN_HKB_ORIGIN'] } : {})
@@ -80,7 +81,17 @@ function createWindow(): void {
   else w.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
+// one app per machine user: two would share the HKB sign-in, and HKB treats a refresh token used twice as stolen
+const single = app.requestSingleInstanceLock()
+if (!single) app.quit()
+app.on('second-instance', () => {
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.focus()
+})
+
 app.whenReady().then(async () => {
+  if (!single) return
   // Lets automated runs open a workspace without the native folder dialog.
   const preset = process.env['NOTIDIAN_WORKSPACE']
   if (preset) await core.open(preset, { remember: false })

@@ -15,6 +15,8 @@ export const CLIENT_ID = 'notidian-desktop'
 const LOGIN_TIMEOUT = 10 * 60_000
 /** A token this close to expiry is refreshed before use. */
 const EARLY_MS = 60_000
+/** A token call that hangs must not hold every HKB call behind it. */
+const TOKEN_TIMEOUT = 30_000
 
 export interface Tokens { access: string; refresh: string; expiresAt: number }
 export interface Saved extends Tokens { origin: string }
@@ -33,6 +35,7 @@ async function tokenCall(origin: string, form: Record<string, string>, now: () =
   try {
     r = await fetch(`${origin}/oauth/token`, {
       method: 'POST',
+      signal: AbortSignal.timeout(TOKEN_TIMEOUT),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
       body: new URLSearchParams({ client_id: CLIENT_ID, ...form }).toString()
     })
@@ -63,7 +66,7 @@ export async function login(opts: {
   now?: () => number
   signal?: AbortSignal
 }): Promise<Saved> {
-  const origin = opts.origin ?? HKB_ORIGIN
+  const origin = new URL(opts.origin ?? HKB_ORIGIN).origin
   const now = opts.now ?? Date.now
   const { verifier, challenge } = pkce()
   const state = b64url(randomBytes(16))
@@ -107,8 +110,9 @@ export async function login(opts: {
     return { origin, ...tokens }
   } finally {
     clearTimeout(timer)
+    // the answer page is already sent; idle keep-alive connections go now, a slow one when it ends
     server?.close()
-    server?.closeAllConnections?.()
+    server?.closeIdleConnections?.()
   }
 }
 
@@ -120,6 +124,7 @@ export function refresh(saved: Saved, now: () => number = Date.now): Promise<Tok
 export async function revoke(saved: Saved): Promise<void> {
   await fetch(`${saved.origin}/oauth/revoke`, {
     method: 'POST',
+    signal: AbortSignal.timeout(TOKEN_TIMEOUT),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: CLIENT_ID, token: saved.refresh, token_type_hint: 'refresh_token' }).toString()
   }).catch(() => undefined)
@@ -149,8 +154,15 @@ export function tokenStore(file: string, cipher: Cipher) {
       memory = s
       if (!cipher.available()) return
       await fs.mkdir(dirname(file), { recursive: true })
-      await fs.writeFile(`${file}.tmp`, cipher.encrypt(JSON.stringify(s)), { mode: 0o600 })
-      await fs.rename(`${file}.tmp`, file)
+      // a temporary file of its own: two saves at once must not mix their bytes
+      const tmp = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
+      try {
+        await fs.writeFile(tmp, cipher.encrypt(JSON.stringify(s)), { mode: 0o600 })
+        await fs.rename(tmp, file)
+      } catch (e) {
+        await fs.rm(tmp, { force: true })
+        throw e
+      }
     },
     async clear(): Promise<void> {
       memory = null

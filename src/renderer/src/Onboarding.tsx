@@ -63,19 +63,33 @@ export function Onboarding({ mode, recent, oneDrive, current, onChoose, onOpen, 
  */
 function HkbSection({ hasWorkspace, onChanged }: { hasWorkspace: boolean; onChanged?: () => void }) {
   const [st, setSt] = useState<HkbStatus | null>(null)
-  useEffect(() => { window.api.hkbStatus().then(setSt, () => setSt(null)) }, [])
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState('')
+  // a sign-in can end while this screen is open (HKB refused the token): follow it
+  useEffect(() => {
+    let live = true
+    const read = () => window.api.hkbStatus().then((s) => { if (live) setSt(s) }, () => undefined)
+    void read()
+    const t = window.setInterval(read, 5000)
+    return () => { live = false; window.clearInterval(t) }
+  }, [])
   if (!st?.available) return null
   const host = st.origin.replace(/^https?:\/\//, '')
-  const run = async (fn: () => Promise<HkbStatus>) => {
-    setSt({ ...st, state: fn === window.api.hkbLogin ? 'connecting' : st.state, error: undefined })
+  const run = async (fn: () => Promise<HkbStatus>, connecting: boolean) => {
+    setFailure('')
+    setBusy(true)
+    if (connecting) setSt((s) => (s ? { ...s, state: 'connecting', error: undefined } : s))
     try {
-      const next = await fn()
-      setSt(next)
+      setSt(await fn())
       onChanged?.()
     } catch (e) {
-      setSt({ ...st, error: (e as Error).message })
+      setFailure((e as Error).message)
+      window.api.hkbStatus().then(setSt, () => undefined)
+    } finally {
+      setBusy(false)
     }
   }
+  const error = failure || st.error
   return (
     <section className="kbsection" aria-label={tr('Knowledge base')}>
       <h2>{tr('Knowledge base')}</h2>
@@ -83,22 +97,22 @@ function HkbSection({ hasWorkspace, onChanged }: { hasWorkspace: boolean; onChan
         <>
           <p className="status">{tr('Đã kết nối HKB ({host}). Tài liệu và Tasks nằm trong thư mục HKB ở thanh bên, đọc và ghi thẳng trên HKB.', { host })}</p>
           {!hasWorkspace && <p className="status">{tr('Chọn hoặc tạo workspace ở trên để thấy thư mục HKB.')}</p>}
-          <button className="link" onClick={() => void run(window.api.hkbLogout)}>{tr('Ngắt kết nối HKB')}</button>
+          <button className="link" disabled={busy} onClick={() => void run(window.api.hkbLogout, false)}>{tr('Ngắt kết nối HKB')}</button>
         </>
       ) : st.state === 'connecting' ? (
         <>
           <p className="status">{tr('Đang chờ đăng nhập trên trình duyệt…')}</p>
-          <button className="link" onClick={() => void run(window.api.hkbLogout)}>{tr('Huỷ')}</button>
+          <button className="link" onClick={() => void run(window.api.hkbLogout, false)}>{tr('Huỷ')}</button>
         </>
       ) : (
         <>
           <p className="dropzone-note">{tr('Thêm HKB để mở tài liệu và Tasks của HKB ngay trong Notidian. Bạn đăng nhập trên trang web của HKB; app chỉ giữ token đã mã hoá trên máy này, không lưu mật khẩu và không chép dữ liệu HKB vào workspace.')}</p>
-          {st.state === 'expired' && <p className="status">{tr('Phiên HKB đã hết, hãy đăng nhập lại.')}</p>}
-          <button onClick={() => void run(window.api.hkbLogin)}>{tr('Đăng nhập HKB ({host}) trên web…', { host })}</button>
+          {st.state === 'expired' && !error && <p className="status">{tr('Phiên HKB đã hết, hãy đăng nhập lại.')}</p>}
+          <button disabled={busy} onClick={() => void run(window.api.hkbLogin, true)}>{tr('Đăng nhập HKB ({host}) trên web…', { host })}</button>
         </>
       )}
       {!st.persistent && st.state === 'on' && <p className="status">{tr('Máy này không mã hoá được token: lần mở app sau cần đăng nhập lại.')}</p>}
-      {st.error && <p role="alert" className="status">{st.error}</p>}
+      {error && <p role="alert" className="status">{error}</p>}
     </section>
   )
 }

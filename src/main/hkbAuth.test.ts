@@ -111,6 +111,13 @@ describe('HKB sign-in on the web (hant-notidian#102)', () => {
     const h = hkb
     await expect(login({ origin: h.origin, openExternal: async (url) => { await h.approve(url, { error: 'access_denied' }) } })).rejects.toThrow('Đã huỷ đăng nhập HKB')
     await expect(login({ origin: h.origin, openExternal: async () => undefined, timeoutMs: 50 })).rejects.toThrow('Hết thời gian')
+    // an answer that names another server as its issuer is refused
+    await expect(login({ origin: h.origin, openExternal: async (url) => {
+      const u = new URL(url)
+      const back = new URL(u.searchParams.get('redirect_uri')!)
+      back.search = new URLSearchParams({ state: u.searchParams.get('state')!, code: 'x', iss: 'https://evil.example' }).toString()
+      expect((await fetch(back)).status).toBe(400)
+    } })).rejects.toThrow('máy chủ khác')
     const ctl = new AbortController()
     const p = login({ origin: h.origin, openExternal: async () => { setTimeout(() => ctl.abort(), 10) }, signal: ctl.signal })
     await expect(p).rejects.toThrow('Đã huỷ')
@@ -164,6 +171,9 @@ describe('token store and source', () => {
     await expect(src.rejected('a1')).rejects.toBeInstanceOf(NeedsLogin)
     expect(gone).toBe(1)
     expect(await s.load()).toBeNull()
+    // signed out: a refused token asks to sign in again, and no refresh is tried
+    await expect(src.rejected('a1')).rejects.toBeInstanceOf(NeedsLogin)
+    expect(refreshes).toBe(2)
   })
 })
 
@@ -252,6 +262,50 @@ describe('HKB in the desktop app', () => {
     expect(conn.status()).toMatchObject({ state: 'expired', error: expect.stringContaining('đăng nhập lại') })
     expect(await store.load()).toBeNull()
     conn.close()
+    core.close()
+  })
+
+  it('a disconnect pressed while a sign-in finishes wins; a sign-in replaced or cancelled is revoked on HKB', async () => {
+    hkb = await fakeHkb()
+    const h = hkb
+    const host: Host = {
+      dataDir: dir(), who: () => 'đại ca', emit: () => undefined,
+      pickFile: async () => null, pickFolder: async () => null, saveFile: async () => null,
+      openPath: async () => '', showItem: () => undefined, openExternal: async () => undefined
+    }
+    const core = createCore(host)
+    await core.open(dir(), { remember: false })
+    const plainHandlers = { ...core.handlers }
+    const store = tokenStore(join(host.dataDir, 's.bin'), plainCipher)
+    let release!: () => void
+    const conn = hkbConnection(core, host, store, {
+      origin: h.origin,
+      // the browser answered: tokens are back, then Disconnect is pressed before they are saved
+      login: async () => { await new Promise<void>((ok) => { release = ok }); return { origin: h.origin, access: 'acc-x', refresh: 'ref-x', expiresAt: Date.now() + 3_600_000 } }
+    })
+    const signing = conn.login()
+    expect(conn.status().state).toBe('connecting')
+    const out = conn.logout()
+    release()
+    expect((await signing).state).toBe('off')
+    expect((await out).state).toBe('off')
+    expect(await store.load()).toBeNull()
+    expect(h.revoked).toContain('ref-x') // HKB forgets the sign-in nobody wanted
+    expect(Object.keys(core.handlers).sort()).toEqual(Object.keys(plainHandlers).sort())
+
+    // signing in again over a sign-in revokes the old one
+    let n = 0
+    const again = hkbConnection(core, host, store, { origin: h.origin, login: async () => ({ origin: h.origin, access: `acc-${++n}`, refresh: `ref-new-${n}`, expiresAt: Date.now() + 3_600_000 }) })
+    h.access.add('acc-1'); h.access.add('acc-2')
+    expect((await again.login()).state).toBe('on')
+    expect((await again.login()).state).toBe('on')
+    expect(h.revoked).toContain('ref-new-1')
+    expect((await store.load())!.refresh).toBe('ref-new-2')
+    // after a disconnect, a late refusal from the old connection does not show "session expired"
+    await again.logout()
+    expect(again.status()).toMatchObject({ state: 'off' })
+    expect(again.status().error).toBeUndefined()
+    again.close()
     core.close()
   })
 })

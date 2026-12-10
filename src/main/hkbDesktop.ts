@@ -22,13 +22,22 @@ export interface HkbStatus {
 }
 
 export function hkbConnection(core: Core, host: Host, store: TokenStore, opts: { origin?: string; login?: typeof login } = {}) {
-  const origin = opts.origin ?? HKB_ORIGIN
+  const origin = new URL(opts.origin ?? HKB_ORIGIN).origin
   const doLogin = opts.login ?? login
   let state: HkbState = 'off'
   let error = ''
   let docs: HkbDocs | null = null
   let pending: AbortController | null = null
   let plain: Record<string, (...a: any[]) => unknown> = {}
+  /** Bumped on every attach and detach: a feed of an earlier connection that ends late changes nothing. */
+  let generation = 0
+  /** Login, logout and resume run one at a time: a disconnect never lands between a login's save and its attach. */
+  let chain: Promise<unknown> = Promise.resolve()
+  const serial = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = chain.then(run, run)
+    chain = next.catch(() => undefined)
+    return next
+  }
 
   const tell = () => {
     // the tree, the page list and the databases reload; an open HKB page reloads too
@@ -37,7 +46,20 @@ export function hkbConnection(core: Core, host: Host, store: TokenStore, opts: {
   }
   const live = (path: string) => host.emit('sync:event', { kind: 'page-changed', path, live: true })
 
+  // one source for the connection's lifetime: its single refresh at a time holds across reconnects
+  let current = 0
+  const token = tokenSource(store, {
+    onNeedsLogin: () => {
+      if (!docs || current !== generation) return // already disconnected, or a sign-in under way
+      detach()
+      state = 'expired'
+      error = 'Phiên HKB đã hết, hãy đăng nhập lại'
+      tell()
+    }
+  })
+
   function detach(): void {
+    generation++
     if (!docs) return
     docs.stop()
     docs = null
@@ -47,18 +69,14 @@ export function hkbConnection(core: Core, host: Host, store: TokenStore, opts: {
 
   function attach(saved: Saved): void {
     detach()
+    current = generation
     plain = { ...core.handlers }
-    const token = tokenSource(store, {
-      onNeedsLogin: () => {
-        detach()
-        state = 'expired'
-        error = 'Phiên HKB đã hết, hãy đăng nhập lại'
-        tell()
-      }
-    })
+    const mine = generation
+    // a late answer of an earlier connection (its long poll outlives stop) must not reach the open pages
+    const ours = <A extends unknown[]>(fn: (...a: A) => void) => (...a: A) => { if (mine === generation) fn(...a) }
     const api = httpApi({ url: saved.origin, token })
-    const tasks = createTasks(api, { onChange: (id, body) => live(body ? `${TASKS}/${rowId(id)}.md` : TASKS) })
-    docs = createDocs(api, { onChange: (p) => live(`${MIRROR}/${p}`), tasks: tasks.feed })
+    const tasks = createTasks(api, { onChange: ours((id: number, body: boolean) => live(body ? `${TASKS}/${rowId(id)}.md` : TASKS)) })
+    docs = createDocs(api, { onChange: ours((p: string) => live(`${MIRROR}/${p}`)), tasks: tasks.feed })
     docs.start()
     Object.assign(core.handlers, hkbHandlers({ ...core.handlers }, docs))
     Object.assign(core.handlers, tasksHandlers({ ...core.handlers }, tasks, host))
@@ -70,10 +88,10 @@ export function hkbConnection(core: Core, host: Host, store: TokenStore, opts: {
 
   return {
     /** At start: a sign-in saved on this machine connects again (no browser). */
-    async resume(): Promise<void> {
+    resume: () => serial(async () => {
       const saved = await store.load().catch(() => null)
       if (saved) attach(saved)
-    },
+    }),
     status,
     async login(): Promise<HkbStatus> {
       pending?.abort()
@@ -81,36 +99,44 @@ export function hkbConnection(core: Core, host: Host, store: TokenStore, opts: {
       pending = ctl
       state = 'connecting'
       error = ''
+      let saved: Saved
       try {
-        const saved = await doLogin({ origin, openExternal: (u) => host.openExternal(u), signal: ctl.signal })
-        if (pending !== ctl) return status() // cancelled or replaced meanwhile
+        // the browser part runs outside the queue, so Cancel (logout) can stop it
+        saved = await doLogin({ origin, openExternal: (u) => host.openExternal(u), signal: ctl.signal })
+      } catch (e) {
+        if (pending === ctl) {
+          pending = null
+          state = docs ? 'on' : 'off'
+          error = e instanceof NeedsLogin ? 'HKB không nhận mã đăng nhập, hãy thử lại' : (e as Error).message
+        }
+        return status()
+      }
+      return serial(async () => {
+        if (pending !== ctl) { await revoke(saved); return status() } // cancelled or replaced meanwhile: HKB forgets it
+        pending = null
+        const before = await store.load().catch(() => null)
         await store.save(saved)
         attach(saved)
         tell()
-      } catch (e) {
-        if (pending === ctl) {
-          state = docs ? 'on' : 'off'
-          error = (e as Error).message
-          if (e instanceof NeedsLogin) error = 'HKB không nhận mã đăng nhập, hãy thử lại'
-        }
-      } finally {
-        if (pending === ctl) pending = null
-      }
-      return status()
+        if (before && before.refresh !== saved.refresh) await revoke(before) // the sign-in this one replaces
+        return status()
+      })
     },
     /** Disconnect: HKB forgets the sign-in, and `HKB/` leaves the workspace. Also cancels a sign-in under way. */
-    async logout(): Promise<HkbStatus> {
+    logout(): Promise<HkbStatus> {
       pending?.abort()
       pending = null
-      const saved = await store.load().catch(() => null)
-      const had = !!docs
-      detach()
-      await store.clear()
-      state = 'off'
-      error = ''
-      if (saved) await revoke(saved)
-      if (had) tell()
-      return status()
+      return serial(async () => {
+        const saved = await store.load().catch(() => null)
+        const had = !!docs
+        detach()
+        await store.clear()
+        state = 'off'
+        error = ''
+        if (saved) await revoke(saved)
+        if (had) tell()
+        return status()
+      })
     },
     close(): void { pending?.abort(); detach() }
   }
