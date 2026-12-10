@@ -199,6 +199,23 @@ describe('sidebar files', () => {
     expect(await relinkProps(root, 'Dự án', 'Kho/Dự án')).toEqual(['Sổ/schema.json'])
     expect(JSON.parse(readFileSync(join(root, 'Sổ/schema.json'), 'utf8')).columns[2].relation.database).toBe('Kho/Dự án/Việc')
   })
+  it('rewrites each item of a comma-separated "files" cell', async () => {
+    const root = workspace()
+    writeFileSync(join(root, 'Sổ/schema.json'), JSON.stringify({ name: 'Sổ', columns: [{ id: 'title', type: 'text' }, { id: 'f', type: 'files' }] }))
+    writeFileSync(join(root, 'Sổ/r1.md'), '---\ntitle: Một\nf: assets/a.png, assets/b.png, khac/c.png\n---\n')
+    writeFileSync(join(root, 'Sổ/r2.md'), '---\ntitle: Hai\nf: khac/c.png, khac/d.png\n---\n')
+    expect(await relinkProps(root, 'assets', 'media')).toEqual(['Sổ/r1.md'])
+    expect(matter(readFileSync(join(root, 'Sổ/r1.md'), 'utf8'), {}).data['f']).toEqual(['media/a.png', 'media/b.png', 'khac/c.png'])
+    expect(readFileSync(join(root, 'Sổ/r2.md'), 'utf8')).toBe('---\ntitle: Hai\nf: khac/c.png, khac/d.png\n---\n')
+  })
+  it('never moves a file reached through a link out of the workspace', async () => {
+    const root = workspace()
+    const outside = mkdtempSync(join(tmpdir(), 'out-'))
+    writeFileSync(join(outside, 'bí mật.txt'), 'x')
+    symlinkSync(outside, join(root, 'ra-ngoài'))
+    await expect(moveEntry(root, 'ra-ngoài/bí mật.txt', '')).rejects.toThrow(/ngoài workspace/)
+    expect(existsSync(join(outside, 'bí mật.txt'))).toBe(true)
+  })
   it('rewrites every row that names a moved file, even rows with identical text', async () => {
     const root = workspace()
     writeFileSync(join(root, 'Sổ/schema.json'), JSON.stringify({ name: 'Sổ', columns: [{ id: 'title', type: 'text' }, { id: 'tep', type: 'files' }] }))

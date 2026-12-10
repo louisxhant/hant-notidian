@@ -5,6 +5,7 @@ import { safeJoin } from './workspace'
 import { listDatabases } from './databases'
 import { findPage, relFromPage, resolveFromPage } from './linkpaths'
 import { cloudScan } from './cloudfiles'
+import { asList } from './proptypes'
 
 /** Characters Windows refuses in a file name, plus control characters. */
 const BAD_NAME = /[\\/:*?"<>|\x00-\x1f]/
@@ -274,7 +275,11 @@ export async function relinkProps(root: string, from: string, to: string, write:
       for (const id of fileCols) {
         const v = parsed.data[id]
         if (Array.isArray(v) && v.some(under)) { parsed.data[id] = v.map((x) => (under(x) ? remap(x) : x)); rowChanged = true }
-        else if (under(v)) { parsed.data[id] = remap(v); rowChanged = true }
+        else if (typeof v === 'string' && v.includes(',')) {
+          // "a.png, b.png": the comma-separated form the app also accepts; each item is a path of its own
+          const items = asList(v)
+          if (items.some(under)) { parsed.data[id] = items.map((x) => (under(x) ? remap(x) : x)); rowChanged = true }
+        } else if (under(v)) { parsed.data[id] = remap(v); rowChanged = true }
       }
       if (rowChanged) { await write(rowRel, matter.stringify(parsed.content, parsed.data)); changed.push(rowRel) }
     }

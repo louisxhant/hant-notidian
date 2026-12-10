@@ -160,6 +160,7 @@ export async function moveEntry(root: string, rel: string, toDir: string): Promi
   const dest = clean(toDir)
   if (!from) throw new Error('Không di chuyển được thư mục gốc')
   const src = safeJoin(root, from)
+  await realInside(root, from) // the source too: a link inside the workspace must not move a file from outside it
   if (dest === from || dest.startsWith(`${from}/`)) throw new Error('Không thể chuyển thư mục vào chính nó hoặc thư mục con của nó')
   const destAbs = dest ? safeJoin(root, dest) : root
   if (dest) await realInside(root, dest).catch(() => { throw new Error('Thư mục đích không tồn tại hoặc nằm ngoài workspace') })

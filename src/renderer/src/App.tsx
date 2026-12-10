@@ -627,7 +627,7 @@ export function App() {
         <button onClick={() => void newPage()}>{tr('+ Trang mới')}</button>
         <button onClick={() => void act(() => go('newdb'))}>{tr('+ Database mới')}</button>
         {conflicts.length > 0 && (
-          <button className="warnbtn" onClick={() => go('conflicts')}>
+          <button className="warnbtn" onClick={() => act(() => go('conflicts'))}>
             {tr('⚠ {n} xung đột cần xử lý', { n: conflicts.length })}
           </button>
         )}
@@ -653,7 +653,7 @@ export function App() {
       <main className="main">
         {!side.open && <button className="ghost panelopen" title={`${tr('Hiện thanh bên')} (Ctrl+\\)`} aria-label={`${tr('Hiện thanh bên')} (Ctrl+\\)`} onClick={() => side.setOpen(true)}>»</button>}
         {view === 'settings' ? (
-          <Settings key={settingsVisit} initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} lang={lang} onLang={changeLang} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle); setEditorOpts(pickOpts(c)) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
+          <Settings key={settingsVisit} initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} lang={lang} onLang={changeLang} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle); setEditorOpts(pickOpts(c)) }} onDataChanged={refresh} onOpenConflicts={() => act(() => go('conflicts'))} />
         ) : view === 'onboarding' ? (
           <>
           {status && <p role="alert" className="status">{status}</p>}
@@ -743,7 +743,7 @@ export function App() {
         {notices.map((n) => (
           <div key={n.id} className={'toast' + (n.warn ? ' warn' : '')}>
             <span>{n.text}</span>
-            {n.action === 'conflicts' && <button onClick={() => { setNotices([]); void go('conflicts') }}>Xem</button>}
+            {n.action === 'conflicts' && <button onClick={() => { setNotices([]); void act(() => go('conflicts')) }}>Xem</button>}
             {n.action === 'settings' && <button onClick={() => { setNotices([]); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>{tr('Mở cài đặt')}</button>}
             {n.action === 'reload' && <button onClick={() => reload(n.path!)}>{tr('Tải lại')}</button>}
             <button aria-label={tr('Đóng thông báo')} onClick={() => setNotices((l) => l.filter((x) => x.id !== n.id))}>✕</button>
