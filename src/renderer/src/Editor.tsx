@@ -101,6 +101,10 @@ export const BareUrls = Extension.create({
               if ((link && state.doc.rangeHasMark(from, to, link)) || (code && state.doc.rangeHasMark(from, to, code))) continue
               decos.push(Decoration.inline(from, to, { class: 'bareurl', 'data-url': u.url }))
             }
+            // [[wiki links]] stay as typed, with the hand pointer of a link
+            for (const m of blockText(node).matchAll(/\[\[[^\]\n|]+(?:\|[^\]\n]*)?\]\]/g)) {
+              decos.push(Decoration.inline(pos + 1 + (m.index ?? 0), pos + 1 + (m.index ?? 0) + m[0].length, { class: 'wikiref' }))
+            }
             return false
           })
           return DecorationSet.create(state.doc, decos)
@@ -240,16 +244,18 @@ export function linkAt(e: TipTapEditor, target: EventTarget | null, x: number, y
     const r = rects.length ? rects[rects.length - 1] : a.getBoundingClientRect()
     return place(r, a.getAttribute('href'), null)
   }
+  // the event can name the paragraph rather than the <a> under the pointer: find the link by position too
   const hit = e.view.posAtCoords({ left: x, top: y })
   if (!hit) return null
   const found = docLinkAt(e, hit.pos)
-  if (!found || found.kind === 'mark') return null
+  if (!found) return null
   const from = e.view.coordsAtPos(found.from)
-  const to = e.view.coordsAtPos(found.to)
-  // the pointer has to be over the link's text, not just past the end of the line
+  const to = e.view.coordsAtPos(found.to, -1)
+  // the pointer has to be over the link's text, not just before it or past the end of its line
+  if (y >= from.top && y <= from.bottom && x < from.left - 1) return null
   if (x > to.right + 1 && y >= to.top && y <= to.bottom) return null
   if (y < from.top - 1 || y > to.bottom + 1) return null
-  return place({ right: to.right, top: to.top, bottom: to.bottom }, found.kind === 'url' ? found.href : null, found.kind === 'wiki' ? found.href : null)
+  return place({ right: to.right, top: to.top, bottom: to.bottom }, found.kind === 'wiki' ? null : found.href, found.kind === 'wiki' ? found.href : null)
 }
 
 /** Empty paragraph after the block at `pos`, with a "/" typed so the insert menu opens. */

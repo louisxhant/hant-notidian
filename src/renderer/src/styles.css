@@ -134,10 +134,11 @@ kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side
 .ProseMirror ul[data-type=taskList] li[data-checked=true] > div { color:var(--muted); text-decoration:line-through }
 .ProseMirror pre { background:var(--side); padding:12px 14px; border-radius:10px; overflow-x:auto }
 .ProseMirror pre code { background:transparent; padding:0 }
-.ProseMirror a { color:var(--accent) }
+.ProseMirror a { color:var(--accent); cursor:pointer }
 .ProseMirror a:hover { color:var(--accent-strong) }
-.ProseMirror .bareurl { color:var(--accent); text-decoration:underline; text-underline-offset:2px }
+.ProseMirror .bareurl { color:var(--accent); text-decoration:underline; text-underline-offset:2px; cursor:pointer }
 .ProseMirror .bareurl:hover { color:var(--accent-strong) }
+.ProseMirror .wikiref { cursor:pointer }
 .linkedit { position:fixed; z-index:30; width:min(360px, 92vw); background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px var(--shadow); padding:12px; display:flex; flex-direction:column; gap:10px }
 .linkedit label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted) }
 .linkedit input { font:inherit; font-size:14px; color:var(--text); padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg) }
