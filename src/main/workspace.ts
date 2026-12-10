@@ -26,6 +26,21 @@ export interface PageContent {
 
 const IGNORED = (n: string) => n.startsWith('.') || n === 'assets'
 
+export const ASSETS_ONLY = 'Thư mục “assets” chỉ chứa tệp đính kèm: không đặt trang hoặc database vào đó'
+/** Inside a folder named "assets" (at any depth), which page lists, databases and search skip. */
+export const inAssets = (rel: string) => rel.split('/').includes('assets')
+/** A page, or a folder that holds a page or a database at any depth: what must never end up inside "assets". */
+export async function holdsPages(root: string, rel: string): Promise<boolean> {
+  if (/\.md$/i.test(rel)) return true
+  const st = await fs.stat(safeJoin(root, rel)).catch(() => null)
+  if (!st?.isDirectory()) return false
+  for (const e of await fs.readdir(safeJoin(root, rel), { withFileTypes: true })) {
+    if (e.isFile() && (/\.md$/i.test(e.name) || e.name === 'schema.json')) return true
+    if (e.isDirectory() && await holdsPages(root, `${rel}/${e.name}`)) return true
+  }
+  return false
+}
+
 /** Resolve a relative page path inside root; reject anything escaping root. */
 export function safeJoin(root: string, rel: string): string {
   const full = resolve(root, rel)
@@ -119,6 +134,7 @@ export const newPageId = () => `page-${Date.now().toString(36)}${Math.random().t
 export async function createPage(root: string, rel: string, opts: NewPageOpts = {}): Promise<string> {
   const title = rel.split('/').pop()!.replace(/\.md$/, '')
   const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/') + 1) : ''
+  if (inAssets(dir.replace(/\/$/, ''))) throw new Error(ASSETS_ONLY)
   const useId = opts.naming === 'id'
   const finalRel = useId ? `${dir}${newPageId()}.md` : rel
   const target = safeJoin(root, finalRel)

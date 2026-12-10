@@ -7,6 +7,7 @@ import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
 import { renameEntry, rewriteLinks, relinkProps } from './pageOps'
 import matter from 'gray-matter'
 import { setCloudDeps } from './cloudfiles'
+import { createPage } from './workspace'
 import { OPENABLE } from './core'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'files-'))
@@ -240,6 +241,25 @@ describe('sidebar files', () => {
     expect(await relinkProps(root, 'assets', 'media')).toEqual(['Sổ/r1.md'])
     expect(matter(readFileSync(join(root, 'Sổ/r1.md'), 'utf8'), {}).data['f']).toEqual(['media/a.png', 'media/b.png', 'khac/c.png'])
     expect(readFileSync(join(root, 'Sổ/r2.md'), 'utf8')).toBe('---\ntitle: Hai\nf: khac/c.png, khac/d.png\n---\n')
+  })
+  it('never puts a page, or a folder holding pages or a database, into an "assets" folder', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'assets/ảnh'), { recursive: true })
+    mkdirSync(join(root, 'Kho/Việc'), { recursive: true })
+    writeFileSync(join(root, 'Kho/Việc/schema.json'), '{"name":"Việc","columns":[]}')
+    await expect(moveEntry(root, 'index.md', 'assets')).rejects.toThrow(/assets/)
+    await expect(moveEntry(root, 'Dự án', 'assets/ảnh')).rejects.toThrow(/assets/) // holds Con/a.md
+    await expect(moveEntry(root, 'Kho', 'assets')).rejects.toThrow(/assets/) // holds a database
+    await expect(renameEntry(root, 'Kho', 'assets')).rejects.toThrow(/assets/)
+    await expect(renameEntry(root, 'Dự án/ghi chú.txt', 'ghi chú.md')).resolves.toBe('Dự án/ghi chú.md') // outside assets: fine
+    await expect(createPage(root, 'assets/Mới.md')).rejects.toThrow(/assets/)
+    expect(existsSync(join(root, 'index.md')) && existsSync(join(root, 'Kho/Việc/schema.json'))).toBe(true)
+    // attachments and other files still go there
+    expect(await moveEntry(root, 'Dự án/ảnh.png', 'assets')).toBe('assets/ảnh.png')
+    expect(await moveEntry(root, 'Dự án/Con/a.md', '')).toBe('a.md')
+    expect(await renameEntry(root, 'Dự án', 'tệp')).toBe('tệp')
+    mkdirSync(join(root, 'tệp2'))
+    expect(await renameEntry(root, 'tệp2', 'assets2')).toBe('assets2')
   })
   it('never moves a file reached through a link out of the workspace', async () => {
     const root = workspace()

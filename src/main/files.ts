@@ -1,6 +1,6 @@
 import { promises as fs, constants as fsConstants } from 'fs'
 import { join, dirname, basename, relative, resolve, isAbsolute } from 'path'
-import { safeJoin, pageMeta } from './workspace'
+import { safeJoin, pageMeta, inAssets, holdsPages, ASSETS_ONLY } from './workspace'
 import { checkName } from './pageOps'
 import { cloudScan, type CloudScan } from './cloudfiles'
 
@@ -179,6 +179,7 @@ export async function moveEntry(root: string, rel: string, toDir: string): Promi
   const name = basename(src)
   const to = dest ? `${dest}/${name}` : name
   if (to === from) return from
+  if (inAssets(to) && await holdsPages(root, from)) throw new Error(ASSETS_ONLY)
   if (await fs.access(safeJoin(root, to)).then(() => true, () => false)) throw new Error(`Đã có “${name}” trong thư mục đích`)
   await fs.rename(src, safeJoin(root, to))
   return to
