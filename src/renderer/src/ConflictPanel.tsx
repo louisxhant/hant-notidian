@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { tr } from './i18n'
+import { compareLines } from './lineDiff'
 
 export interface Conflict { original: string; copy: string; machine: string }
 
@@ -9,13 +10,16 @@ export function ConflictPanel({ conflicts, onDone }: { conflicts: Conflict[]; on
   const [b, setB] = useState('')
   const [merged, setMerged] = useState('')
   const [err, setErr] = useState('')
+  const [loaded, setLoaded] = useState(false)
+  const diff = useMemo(() => (loaded ? compareLines(a, b) : null), [a, b, loaded])
 
   useEffect(() => {
     if (!sel) return
     let live = true
+    setLoaded(false)
     Promise.all([window.api.readRaw(sel.original), window.api.readRaw(sel.copy)]).then(([x, y]) => {
       if (!live) return
-      setA(x); setB(y); setMerged(x); setErr('')
+      setA(x); setB(y); setMerged(x); setErr(''); setLoaded(true)
     })
     return () => { live = false }
   }, [sel])
@@ -45,6 +49,37 @@ export function ConflictPanel({ conflicts, onDone }: { conflicts: Conflict[]; on
           {conflicts.map((c) => <option key={c.copy} value={c.copy}>{c.original} ← {c.machine}</option>)}
         </select>
       </label>
+      {diff && (
+        <section className="diff">
+          <h2>{tr('Chỗ khác nhau ({n})', { n: diff.hunks.length })}</h2>
+          {diff.hunks.length ? (
+            <>
+              <p className="status">
+                <span className="sg del">−</span> {tr('chỉ có ở bản hiện tại')} · <span className="sg add">+</span> {tr('chỉ có ở bản từ {machine}', { machine: sel.machine })}
+                {diff.rough && <> · {tr('tệp dài khác nhiều chỗ: phần khác nhau hiện nguyên khối')}</>}
+              </p>
+              {diff.hunks.map((h, k) => {
+                const first = h.lines.find((l) => l.a !== undefined)?.a
+                return (
+                  <div className="hunk" key={k}>
+                    <div className="hunk-head">{first !== undefined ? tr('Từ dòng {n}', { n: first }) : tr('Cuối tệp')}</div>
+                    {h.lines.map((l, i) => (
+                      <div key={i} className={`dl${l.kind === '-' ? ' del' : l.kind === '+' ? ' add' : ''}`}>
+                        <span className="ln">{l.a ?? ''}</span>
+                        <span className="ln">{l.b ?? ''}</span>
+                        <span className="sg">{l.kind === '-' ? '−' : l.kind === '+' ? '+' : ''}</span>
+                        <span className="tx">{l.text || ' '}</span>
+                      </div>
+                    ))}
+                  </div>
+                )
+              })}
+            </>
+          ) : (
+            <p className="status">{diff.whitespaceOnly ? tr('Hai bản chỉ khác kiểu xuống dòng hoặc khoảng trắng cuối dòng.') : tr('Hai bản giống hệt nhau.')}</p>
+          )}
+        </section>
+      )}
       <div className="cols">
         <section>
           <h2>{tr('Bản hiện tại')}</h2>
