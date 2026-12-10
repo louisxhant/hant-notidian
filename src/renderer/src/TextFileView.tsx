@@ -97,11 +97,12 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   const load = async (initial = false) => {
     const seq = writeSeq.current
     try {
-      const f = await window.api.readText(path)
+      const r = await window.api.readText(path, initial ? null : base.current ?? null)
       if (!alive.current) return
       // a save started meanwhile, or typing did: what was read is older than the text shown
       if (!initial && (writes.current > 0 || writeSeq.current !== seq || pending.current)) return
-      if (!initial && f && f.mtime === base.current) return // unchanged on disk
+      if (r && 'unchanged' in r) return // as it was on disk: the text was not sent again
+      const f = r
       base.current = f?.mtime
       if (f) format.current = { bom: f.bom, crlf: f.crlf }
       setReadOnly(f?.readOnly ?? null)

@@ -83,13 +83,20 @@ export async function realInside(root: string, rel: string): Promise<string> {
   return real
 }
 
+/** readText with `since`: the file still has that mtime. */
+export interface Unchanged { unchanged: true; mtime: number }
+
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }) // keep the BOM in the text: it is noted and written back
 
 /** The file as text, or null when it is not text (NUL bytes, not valid UTF-8) or is too large for the editor. */
-export async function readText(root: string, rel: string): Promise<TextFile | null> {
+export async function readText(root: string, rel: string): Promise<TextFile | null>
+export async function readText(root: string, rel: string, since?: number | null): Promise<TextFile | Unchanged | null>
+export async function readText(root: string, rel: string, since?: number | null): Promise<TextFile | Unchanged | null> {
   const file = await realInside(root, rel)
   const st = await fs.stat(file)
   if (!st.isFile() || st.size > TEXT_MAX) return null
+  // a look for changes (every few seconds, on the web too): the text is not sent again while the file is as it was
+  if (typeof since === 'number' && st.mtimeMs === since) return { unchanged: true, mtime: st.mtimeMs }
   const buf = await fs.readFile(file)
   if (buf.includes(0)) return null
   try {

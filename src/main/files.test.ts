@@ -107,6 +107,30 @@ describe('sidebar files', () => {
     writeFileSync(join(root, 'lf.txt'), 'a\nb\n')
     expect((await readText(root, 'lf.txt'))?.readOnly).toBeUndefined()
   })
+  it('does not send the text again while the file keeps the mtime it was read with', async () => {
+    const root = workspace()
+    const f = (await readText(root, 'Dự án/ghi chú.txt'))!
+    expect(await readText(root, 'Dự án/ghi chú.txt', f.mtime)).toEqual({ unchanged: true, mtime: f.mtime })
+    utimesSync(join(root, 'Dự án/ghi chú.txt'), new Date(), new Date(Date.now() + 5000))
+    expect(await readText(root, 'Dự án/ghi chú.txt', f.mtime)).toMatchObject({ text: 'xin chào' })
+    expect(await readText(root, 'Dự án/ghi chú.txt', null)).toMatchObject({ text: 'xin chào' })
+  })
+  it('moving or renaming a folder leaves links that still work exactly as written', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'Lưu trữ'))
+    writeFileSync(join(root, 'Dự án/Con/ảnh.png'), 'png')
+    writeFileSync(join(root, 'Dự án/Con/a.md'), '[a](ảnh.png) [b](./c.md) ![i](<ảnh.png>) [x](../ghi%20chú.txt)\n')
+    const to = await moveEntry(root, 'Dự án/Con', 'Lưu trữ')
+    await rewriteLinks(root, 'Dự án/Con', to)
+    expect(readFileSync(join(root, 'Lưu trữ/Con/a.md'), 'utf8')).toBe('[a](ảnh.png) [b](./c.md) ![i](<ảnh.png>) [x](../../D%E1%BB%B1%20%C3%A1n/ghi%20ch%C3%BA.txt)\n')
+  })
+  it('a hand-written "files" cell (./assets/a.png, assets\\b.png) follows a move too', async () => {
+    const root = workspace()
+    writeFileSync(join(root, 'Sổ/schema.json'), JSON.stringify({ name: 'Sổ', columns: [{ id: 'title', type: 'text' }, { id: 'f', type: 'files' }] }))
+    writeFileSync(join(root, 'Sổ/r1.md'), '---\ntitle: Một\nf:\n  - ./assets/a.png\n  - assets\\b.png\n---\n')
+    expect(await relinkProps(root, 'assets', 'media')).toEqual(['Sổ/r1.md'])
+    expect(matter(readFileSync(join(root, 'Sổ/r1.md'), 'utf8'), {}).data['f']).toEqual(['media/a.png', 'media/b.png'])
+  })
   it('shows the user\'s own .tmp files, hiding only the app\'s writes in progress', async () => {
     const root = workspace()
     writeFileSync(join(root, 'nháp.tmp'), 'x')

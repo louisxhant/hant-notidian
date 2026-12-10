@@ -5,7 +5,7 @@ import { safeJoin } from './workspace'
 import { listDatabases } from './databases'
 import { findPage, relFromPage, resolveFromPage } from './linkpaths'
 import { cloudScan } from './cloudfiles'
-import { asList } from './proptypes'
+import { asList, normalizeFile } from './proptypes'
 
 /** Characters Windows refuses in a file name, plus control characters. */
 const BAD_NAME = /[\\/:*?"<>|\x00-\x1f]/
@@ -237,10 +237,12 @@ export function relinkText(text: string, p: string, old: string, from: string, t
     const target = resolveFromPage(old, href)
     if (target === null) return null
     const hash = /[?#]/.test(href) ? href.slice(href.search(/[?#]/)) : '' // ?query and #heading kept as written
-    // this file itself moved to another folder (drag and drop): a link to something that stayed put is
-    // written from its new place; one that still reaches the same file is left exactly as written
-    if (!moved(target) && (p === old || resolveFromPage(p, href) === target)) return null
-    const dest = `${relFromPage(p, moved(target) ? remap(target) : target)}${hash}`
+    // where the link must reach now: the target's new path when it moved too (a renamed folder), else where it is.
+    // A link that already reaches it from the page's place now is left exactly as written (no re-encoding, ./ kept):
+    // a page moved together with what it links to keeps its bytes
+    const now = moved(target) ? remap(target) : target
+    if (resolveFromPage(p, href) === now) return null
+    const dest = `${relFromPage(p, now)}${hash}`
     return angle ? `<${dest}>` : dest.replace(/[()]/g, (c) => `\\${c}`)
   }
 }
@@ -251,8 +253,10 @@ export function relinkText(text: string, p: string, old: string, from: string, t
  * files it changed.
  */
 export async function relinkProps(root: string, from: string, to: string, write: (rel: string, text: string) => Promise<void> = async (rel, text) => fs.writeFile(safeJoin(root, rel), text, 'utf8'), skipped: string[] = []): Promise<string[]> {
-  const under = (x: unknown): x is string => typeof x === 'string' && (x === from || x.startsWith(`${from}/`))
-  const remap = (x: string) => to + x.slice(from.length)
+  // a cell written by hand as ./assets/a.png or assets\a.png names the same file, as the app reads it
+  const norm = (x: string) => { try { return normalizeFile(x) } catch { return x } }
+  const under = (x: unknown): x is string => typeof x === 'string' && (norm(x) === from || norm(x).startsWith(`${from}/`))
+  const remap = (x: string) => to + norm(x).slice(from.length)
   const changed: string[] = []
   const cloud = cloudScan(root)
   for (const db of await listDatabases(root).catch(() => [])) {

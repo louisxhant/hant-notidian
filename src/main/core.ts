@@ -128,7 +128,11 @@ export function createCore(host: Host): Core {
     if (from === to) return
     await moveHistory(need(), from, to).catch(() => undefined) // history must not block a rename
     const r = need()
-    const write = (rel: string, text: string) => ownWrite(rel, () => fsp.writeFile(join(r, rel), text, 'utf8'))
+    // temp file then rename, as every other page and row save: a crash or a lock mid-write leaves no cut-off page
+    const write = (rel: string, text: string) => ownWrite(rel, async () => {
+      const tmp = `${join(r, rel)}.${process.pid}.tmp`
+      try { await fsp.writeFile(tmp, text, 'utf8'); await fsp.rename(tmp, join(r, rel)) } catch (e) { await fsp.rm(tmp, { force: true }); throw e }
+    })
     await rewriteLinks(r, from, to, write)
     await relinkProps(r, from, to, write).catch(() => []) // "files" cells and relation targets that name the old path
     // the attachments folder (or a folder holding it) moved: new attachments go where the old ones now are
@@ -227,7 +231,7 @@ export function createCore(host: Host): Core {
     },
     'pages:list': () => listPages(need()),
     'files:list': () => listTree(need()),
-    'files:readText': (rel: string) => readText(need(), rel),
+    'files:readText': (rel: string, since?: number | null) => readText(need(), rel, since),
     // the workspace is fixed when the call arrives: a switch meanwhile must not send the text to the next one.
     // No history snapshot: the history panel is for pages; the mtime check guards against overwriting.
     'files:writeText': (rel: string, text: string, base?: number, force?: boolean, format?: TextFormat) => {
