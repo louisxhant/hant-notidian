@@ -122,6 +122,7 @@ describe('web server', () => {
     expect(byteRange('bytes=10-', 10)).toBe('bad')
     expect(byteRange('bytes=0-1,4-5', 10)).toBeUndefined()
     expect(byteRange(undefined, 10)).toBeUndefined()
+    expect(byteRange('bytes=0-', 0)).toBeUndefined() // an empty file: sent whole, not refused with 416
   })
 
   it('hands exports over as one-time downloads', async () => {

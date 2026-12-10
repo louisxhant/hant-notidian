@@ -252,6 +252,26 @@ describe('sidebar files', () => {
     expect(matter(readFileSync(join(root, 'Sổ/r1.md'), 'utf8'), {}).data['f']).toEqual(['media/a.png', 'media/b.png', 'khac/c.png'])
     expect(readFileSync(join(root, 'Sổ/r2.md'), 'utf8')).toBe('---\ntitle: Hai\nf: khac/c.png, khac/d.png\n---\n')
   })
+  it('keeps a file\'s extension unless the new name ends in one that looks like an extension', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'Đổi'))
+    for (const f of ['a.txt', 'b.txt', 'c.tar.gz', 'd.pdf']) writeFileSync(join(root, 'Đổi', f), 'x')
+    expect(await renameEntry(root, 'Đổi/a.txt', 'bản v1.2')).toBe('Đổi/bản v1.2.txt') // ".2" is no extension
+    expect(await renameEntry(root, 'Đổi/b.txt', 'mới.csv')).toBe('Đổi/mới.csv')
+    expect(await renameEntry(root, 'Đổi/c.tar.gz', 'gói')).toBe('Đổi/gói.tar.gz')
+    expect(await renameEntry(root, 'Đổi/d.pdf', 'Báo cáo Q1. Bản cuối')).toBe('Đổi/Báo cáo Q1. Bản cuối.pdf')
+  })
+
+  it.skipIf(process.getuid?.() === 0)('shows a folder that cannot be read as empty, never fails the whole tree', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'Khoá'))
+    chmodSync(join(root, 'Khoá'), 0o000)
+    try {
+      const tree = await listTree(root, '', undefined, ['Khoá'])
+      expect(tree.find((e) => e.name === 'Khoá')).toMatchObject({ children: [] })
+    } finally { chmodSync(join(root, 'Khoá'), 0o755) }
+  })
+
   it('never puts a page, or a folder holding pages or a database, into an "assets" folder', async () => {
     const root = workspace()
     mkdirSync(join(root, 'assets/ảnh'), { recursive: true })

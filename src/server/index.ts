@@ -82,7 +82,7 @@ export function changedPath(channel: string, args: unknown[]): string | null {
 /** A single `bytes=` range of a file of `size` bytes; undefined when absent or not understood (whole file), 'bad' when unsatisfiable. */
 export function byteRange(header: string | undefined, size: number): { start: number; end: number } | 'bad' | undefined {
   const m = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null
-  if (!m || (!m[1] && !m[2])) return undefined
+  if (!m || (!m[1] && !m[2]) || size === 0) return undefined // an empty file: the whole (empty) file, never a 416
   let start: number, end: number
   if (!m[1]) { start = Math.max(0, size - Number(m[2])); end = size - 1 } // last N bytes
   else { start = Number(m[1]); end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1 }

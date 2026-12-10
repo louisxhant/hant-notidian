@@ -51,8 +51,9 @@ export async function listTree(root: string, dir = '', cloud: CloudScan = cloudS
     const linkedFile = e.isSymbolicLink() && await realInside(root, rel).then((f) => fs.stat(f)).then((s) => s.isFile(), () => false)
     if (e.isDirectory()) {
       if (await fs.access(join(root, rel, 'schema.json')).then(() => true, () => false)) continue
-      // with `open`, only the folders the user opened are read: a closed folder of thousands of photos costs nothing
-      nodes.push({ name: e.name, path: rel, isDir: true, ...(!shown || shown.has(rel) ? { children: await listTree(root, rel, undefined, open) } : {}) })
+      // with `open`, only the folders the user opened are read: a closed folder of thousands of photos costs nothing.
+      // One that cannot be read (no permission, a locked vault, gone mid-sync) shows empty, never fails the whole tree
+      nodes.push({ name: e.name, path: rel, isDir: true, ...(!shown || shown.has(rel) ? { children: await listTree(root, rel, undefined, open).catch(() => []) } : {}) })
     } else if (e.isFile() || linkedFile) {
       const kind = fileKind(e.name)
       if (kind === 'page') nodes.push({ ...(await pageMeta(root, rel, e.name.replace(/\.md$/, ''), cloud)), path: rel, isDir: false, kind })

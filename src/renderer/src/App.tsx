@@ -347,18 +347,28 @@ export function App() {
   /** After a rename or move from `from` to `to`: whatever was open there stays open under its new path. */
   const follow = async (from: string, to: string, shown: string | null) => {
     const under = (p: string) => p === from || p.startsWith(`${from}/`)
-    setOpenDirs(new Set([...openRef.current].map((d) => (under(d) ? to + d.slice(from.length) : d))))
-    await refresh()
+    const moved = (p: string) => to + p.slice(from.length)
+    setOpenDirs(new Set([...openRef.current].map((d) => (under(d) ? moved(d) : d))))
+    // what is open takes its new path at once, before anything that can fail or take long: an edit typed from now on
+    // is saved there, never at the old path (which would bring the file back)
+    let reopen: (() => Promise<void>) | null = null
+    if (openDb && under(openDb)) { const n = moved(openDb); setOpenDb(n); reopen = () => openDatabase(n) }
+    else if (page && under(page.path)) {
+      const n = moved(page.path)
+      const db = rowDb && under(rowDb) ? moved(rowDb) : rowDb
+      setPage((p) => (p ? { ...p, path: n, key: p.key ?? p.path } : p))
+      reopen = () => open(n, db)
+    } else if (textPath && under(textPath)) {
+      const next = moved(textPath)
+      // renamed to .md: it is a page now, edited in the page editor (the text view, paused, holds nothing unsaved)
+      if (next.endsWith('.md')) { textCtl.current?.discard(); reopen = () => open(next) }
+      else setTextPath(next)
+    }
+    // a failed refresh (network, a folder that cannot be read) leaves the tree as it was, not the open page behind
+    try { await refresh() } catch (e) { setStatus(errText(e)) }
     inFollow.current = true // these opens are the move's own, not the user's: let them through while it runs
     try {
-      if (openDb && under(openDb)) await openDatabase(to + openDb.slice(from.length))
-      else if (page && under(page.path)) await open(to + page.path.slice(from.length), rowDb && rowDb.startsWith(from) ? to + rowDb.slice(from.length) : rowDb)
-      else if (textPath && under(textPath)) {
-        // renamed to .md: it is a page now, edited in the page editor
-        const next = to + textPath.slice(from.length)
-        if (next.endsWith('.md')) await open(next)
-        else setTextPath(next)
-      }
+      if (reopen) await reopen()
       else if (page && shown !== null && (await window.api.readPage(page.path)).body !== shown) { setPage(null); await open(page.path, rowDb) } // its links were rewritten
     } finally { inFollow.current = false }
   }
@@ -381,11 +391,12 @@ export function App() {
           renamed.current = { from, to } // edits typed during or just after it follow the page
         } finally {
           moving.current = null
-          textCtl.current?.moved(from, to)
+          if (!to) textCtl.current?.moved(from, null) // it failed: the text file is editable again where it is
         }
         after?.(to)
-        await follow(from, to, shown)
+        await follow(from, to, shown) // the text view stays paused until it shows the file at its new path
       } finally {
+        if (to) textCtl.current?.moved(from, to)
         // whatever failed (the move itself, or refreshing after it): an edit held meanwhile is saved now, under the new
         // path with links rewritten when it moved; then a new page at the old name keeps its own path
         try { await flush() } catch (e) { if (to) throw e } finally { renamed.current = null }
