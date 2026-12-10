@@ -8,7 +8,7 @@ import { randomBytes, timingSafeEqual } from 'crypto'
 import { createReadStream, promises as fsp } from 'fs'
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'http'
 import { homedir, userInfo } from 'os'
-import { extname, join, resolve, sep } from 'path'
+import { extname, join, resolve, sep, relative, isAbsolute } from 'path'
 import { createCore, type Core, type Host } from '../main/core'
 import { safeJoin } from '../main/workspace'
 import { createMirror, httpApi, MIRROR, type Mirror } from './hkb'
@@ -76,6 +76,17 @@ export function changedPath(channel: string, args: unknown[]): string | null {
   if (typeof first !== 'string') return ''
   if (channel === 'db:updateCell' || channel === 'db:pressButton' || channel === 'db:deleteRow') return typeof second === 'string' ? `${first}/${second}.md` : first
   return first
+}
+
+/** A single `bytes=` range of a file of `size` bytes; undefined when absent or not understood (whole file), 'bad' when unsatisfiable. */
+export function byteRange(header: string | undefined, size: number): { start: number; end: number } | 'bad' | undefined {
+  const m = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null
+  if (!m || (!m[1] && !m[2])) return undefined
+  let start: number, end: number
+  if (!m[1]) { start = Math.max(0, size - Number(m[2])); end = size - 1 } // last N bytes
+  else { start = Number(m[1]); end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1 }
+  if (start > end || start >= size) return 'bad'
+  return { start, end }
 }
 
 /** Turn `{ "__bytes": "<base64>" }` arguments (attachments) back into bytes. */
@@ -230,7 +241,7 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     }
   }
 
-  async function serveFile(res: ServerResponse, abs: string, opts: { download?: string; workspace?: boolean } = {}): Promise<void> {
+  async function serveFile(res: ServerResponse, abs: string, opts: { download?: string; workspace?: boolean; range?: string } = {}): Promise<void> {
     const st = await fsp.stat(abs).catch(() => null)
     if (!st?.isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not found'); return }
     const headers: Record<string, string> = {
@@ -246,9 +257,25 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
       headers['Cache-Control'] = /\/assets\//.test(abs.split(sep).join('/')) ? 'public, max-age=31536000, immutable' : 'no-cache'
     }
     if (opts.download) headers['Content-Disposition'] = contentDisposition('attachment', opts.download)
-    res.writeHead(200, headers)
+    // one byte range (audio/video seek; Safari plays mp4 only with ranges)
+    let span: { start: number; end: number } | undefined
+    if (opts.workspace) {
+      headers['Accept-Ranges'] = 'bytes'
+      const r = byteRange(opts.range, st.size)
+      if (r === 'bad') {
+        res.writeHead(416, { 'Content-Range': `bytes */${st.size}` })
+        res.end()
+        return
+      }
+      if (r) {
+        span = r
+        headers['Content-Range'] = `bytes ${r.start}-${r.end}/${st.size}`
+        headers['Content-Length'] = String(r.end - r.start + 1)
+      }
+    }
+    res.writeHead(span ? 206 : 200, headers)
     // the file can vanish or fail after stat: end this response, never the server
-    const stream = createReadStream(abs)
+    const stream = createReadStream(abs, span)
     stream.on('error', () => res.destroy())
     stream.pipe(res)
   }
@@ -278,7 +305,11 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
       if (!SERVABLE(rel)) return send(res, 403, { error: 'Không mở loại tệp này' })
       let abs: string
       try { abs = safeJoin(cfg.workspace, rel) } catch { return send(res, 403, { error: 'Forbidden' }) }
-      return serveFile(res, abs, { workspace: true, ...(INLINE.test(rel) ? {} : { download: rel.split('/').pop()! }) })
+      // a link inside the workspace must not reach a file outside it
+      const [real, top] = await Promise.all([fsp.realpath(abs).catch(() => null), fsp.realpath(cfg.workspace).catch(() => cfg.workspace)])
+      const inside = real && relative(top, real)
+      if (!inside || inside.startsWith('..') || isAbsolute(inside)) return send(res, real ? 403 : 404, { error: real ? 'Forbidden' : 'Not found' })
+      return serveFile(res, abs, { workspace: true, range: typeof req.headers.range === 'string' ? req.headers.range : undefined, ...(INLINE.test(rel) ? {} : { download: rel.split('/').pop()! }) })
     }
     const dl = /^\/download\/([\w-]+)\//.exec(path)
     if (dl) {

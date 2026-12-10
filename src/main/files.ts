@@ -18,12 +18,15 @@ export interface FileNode {
 }
 
 /** Extensions read as plain text (anything else without one of these is sniffed when opened). */
-const TEXT_EXT = /\.(txt|text|csv|tsv|json|jsonc|ya?ml|toml|ini|cfg|conf|log|xml|html?|css|scss|less|js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|c|h|cpp|hpp|cs|php|sh|bash|zsh|ps1|bat|cmd|sql|tex|rst|org|env)$/i
+const TEXT_EXT = /\.(md|markdown|txt|text|csv|tsv|json|jsonc|ya?ml|toml|ini|cfg|conf|log|xml|html?|css|scss|less|js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|c|h|cpp|hpp|cs|php|sh|bash|zsh|ps1|bat|cmd|sql|tex|rst|org|env)$/i
 /** Largest file the text editor opens. */
 export const TEXT_MAX = 2 * 1024 * 1024
 
+/** Only lowercase `.md` is a page, as everywhere else in the app (rename, links, search); `.MD` is plain text. */
+export const isPage = (name: string) => name.endsWith('.md')
+
 export function fileKind(name: string): FileKind {
-  if (/\.md$/i.test(name)) return 'page'
+  if (isPage(name)) return 'page'
   return TEXT_EXT.test(name) ? 'text' : 'file'
 }
 
@@ -42,33 +45,52 @@ export async function listTree(root: string, dir = '', cloud: CloudScan = cloudS
       nodes.push({ name: e.name, path: rel, isDir: true, children: await listTree(root, rel, cloud) })
     } else if (e.isFile()) {
       const kind = fileKind(e.name)
-      if (kind === 'page') nodes.push({ ...(await pageMeta(root, rel, e.name.replace(/\.md$/i, ''), cloud)), path: rel, isDir: false, kind })
+      if (kind === 'page') nodes.push({ ...(await pageMeta(root, rel, e.name.replace(/\.md$/, ''), cloud)), path: rel, isDir: false, kind })
       else nodes.push({ name: e.name, path: rel, isDir: false, kind, ...((await cloud.isCloudOnly(join(root, rel))) ? { cloudOnly: true } : {}) })
     }
   }
   return nodes.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, 'vi'))
 }
 
-/** The file as text, or null when it is not text (holds NUL bytes, is not UTF-8) or is too large for the editor. */
-export async function readText(root: string, rel: string): Promise<string | null> {
+/** A text file as read: `mtime` lets a save notice that the file changed on disk meanwhile (sync from another machine). */
+export interface TextFile { text: string; mtime: number }
+
+/** Thrown when the file changed on disk since it was read; the save did not happen. */
+export class ChangedOnDisk extends Error {
+  constructor() { super('CHANGED_ON_DISK: tệp đã được sửa ở nơi khác (máy khác hoặc ứng dụng khác)') }
+}
+
+const utf8 = new TextDecoder('utf-8', { fatal: true })
+
+/** The file as text, or null when it is not text (NUL bytes, not valid UTF-8) or is too large for the editor. */
+export async function readText(root: string, rel: string): Promise<TextFile | null> {
   const file = safeJoin(root, rel)
   const st = await fs.stat(file)
   if (!st.isFile() || st.size > TEXT_MAX) return null
   const buf = await fs.readFile(file)
   if (buf.includes(0)) return null
-  const text = buf.toString('utf8')
-  if (text.includes('�') && !buf.includes(Buffer.from('�', 'utf8'))) return null // not UTF-8
-  return text
+  try {
+    return { text: utf8.decode(buf), mtime: st.mtimeMs }
+  } catch {
+    return null // not UTF-8: saving it as text would replace the bytes it holds
+  }
 }
 
-/** Save a text file as written (atomic: temp file then rename). Pages go through writePage, which keeps their frontmatter. */
-export async function writeText(root: string, rel: string, text: string): Promise<void> {
-  if (/\.md$/i.test(rel)) throw new Error('Trang được lưu bằng trình soạn trang')
+/**
+ * Save a text file as written (atomic: temp file then rename) and return its new mtime. With `base` (the mtime it had
+ * when read), a file changed on disk since is not overwritten unless `force`. Pages go through writePage, which keeps
+ * their frontmatter.
+ */
+export async function writeText(root: string, rel: string, text: string, base?: number, force = false): Promise<number> {
+  if (isPage(rel)) throw new Error('Trang được lưu bằng trình soạn trang')
   const target = safeJoin(root, rel)
-  if (!(await fs.stat(target)).isFile()) throw new Error('Không phải tệp')
+  const st = await fs.stat(target)
+  if (!st.isFile()) throw new Error('Không phải tệp')
+  if (base !== undefined && !force && st.mtimeMs !== base) throw new ChangedOnDisk()
   const tmp = `${target}.${process.pid}.tmp`
   await fs.writeFile(tmp, text, 'utf8')
   await fs.rename(tmp, target)
+  return (await fs.stat(target)).mtimeMs
 }
 
 /** A new empty file (any extension); a name without extension becomes a page via createPage, not here. */

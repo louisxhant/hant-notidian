@@ -11,8 +11,8 @@ import { Settings, loadAppearance, applyAppearance, type Appearance } from './Se
 import { SearchBox } from './SearchBox'
 import { DatabaseView } from './DatabaseView'
 import { ContextMenu, type MenuItem } from './ContextMenu'
-import { FileTree, type FileNode, type Target } from './FileTree'
-import { TextFileView } from './TextFileView'
+import { FileTree, homeOf, type FileNode, type Target } from './FileTree'
+import { TextFileView, type TextCtl } from './TextFileView'
 import { IconPicker } from './IconPicker'
 import { RowProps } from './RowProps'
 import { ConflictPanel, type Conflict } from './ConflictPanel'
@@ -48,7 +48,7 @@ export function App() {
   const [tree, setTree] = useState<FileNode[]>([])
   const [openDirs, setOpenDirs] = useState<Set<string>>(() => new Set()) // folders start collapsed
   const [textPath, setTextPath] = useState<string | null>(null) // open text file that is not a page
-  const textFlush = useRef<(() => Promise<void>) | null>(null)
+  const textCtl = useRef<TextCtl | null>(null)
   const [page, setPage] = useState<Page | null>(null)
   const [status, setStatus] = useState('')
   const [conflicts, setConflicts] = useState<Conflict[]>([])
@@ -108,7 +108,7 @@ export function App() {
 
   /** Write a not-yet-saved edit right now (used before switching page or workspace). */
   const flush = useCallback(async () => {
-    await textFlush.current?.()
+    await textCtl.current?.flush()
     window.clearTimeout(timer.current)
     const p = pending.current
     // while its page (or a folder above it) is being renamed, hold the edit: it is saved under the new path afterwards
@@ -164,8 +164,8 @@ export function App() {
   const [rowDb, setRowDb] = useState<string | null>(null)
   /** A workspace with an index.md at its root opens on it; otherwise nothing is opened, as before. */
   const openHome = async (t: FileNode[]) => {
-    const home = t.find((n) => !n.isDir && n.path.toLowerCase() === 'index.md')
-    if (home) await open(home.path).catch(() => undefined)
+    const home = homeOf(t)
+    if (home) await open(home).catch(() => undefined)
   }
   const open = async (p: string, db: string | null = null) => {
     await flush()
@@ -251,7 +251,13 @@ export function App() {
     setView('text')
     setStatus('')
   }
-  const openExternal = (p: string) => { window.api.openFile(p).catch((e) => setStatus(errText(e))) }
+  // a type the desktop app does not hand to other programs is shown in Explorer instead
+  const openExternal = (p: string) => {
+    window.api.openFile(p).catch((e) => {
+      setStatus(errText(e))
+      if (!web) window.api.reveal(p).catch(() => undefined)
+    })
+  }
   const openNode = (n: FileNode) => {
     if (n.kind === 'page') void open(n.path)
     // text, or a file with no extension (README, LICENSE…): the text view checks and offers the system app otherwise
@@ -298,7 +304,12 @@ export function App() {
     await refresh()
     if (openDb && under(openDb)) await openDatabase(to + openDb.slice(from.length))
     else if (page && under(page.path)) await open(to + page.path.slice(from.length), rowDb && rowDb.startsWith(from) ? to + rowDb.slice(from.length) : rowDb)
-    else if (textPath && under(textPath)) setTextPath(to + textPath.slice(from.length))
+    else if (textPath && under(textPath)) {
+      // renamed to .md: it is a page now, edited in the page editor
+      const next = to + textPath.slice(from.length)
+      if (next.endsWith('.md')) await open(next)
+      else setTextPath(next)
+    }
     else if (page && shown !== null && (await window.api.readPage(page.path)).body !== shown) { setPage(null); await open(page.path, rowDb) } // its links were rewritten
   }
   /** Drag and drop in the "Thư mục" section. */
@@ -306,12 +317,14 @@ export function App() {
     await flush()
     const shown = page ? (await window.api.readPage(page.path)).body : null
     moving.current = from
-    let to: string
+    textCtl.current?.pause()
+    let to: string | null = null
     try {
       to = await window.api.moveEntry(from, toDir)
       renamed.current = { from, to }
     } finally {
       moving.current = null
+      textCtl.current?.moved(from, to)
     }
     if (toDir) reveal(toDir)
     await follow(from, to, shown)
@@ -348,12 +361,14 @@ export function App() {
     await flush()
     const shown = page ? (await window.api.readPage(page.path)).body : null
     moving.current = t.path
-    let to: string
+    textCtl.current?.pause()
+    let to: string | null = null
     try {
       to = t.kind === 'db' ? await window.api.renameDatabase(t.path, name) : await window.api.renameEntry(t.path, name)
       renamed.current = { from: t.path, to } // edits typed during or just after the rename follow the page
     } finally {
       moving.current = null
+      textCtl.current?.moved(t.path, to)
     }
     await follow(t.path, to, shown)
     await flush()
@@ -377,7 +392,7 @@ export function App() {
       if (!window.confirm(tr('Chuyển “{path}” vào thùng rác?', { path: t.path }))) return
       if (page && (page.path === t.path || page.path.startsWith(`${t.path}/`))) { window.clearTimeout(timer.current); pending.current = null; setPage(null); setRowDb(null) }
       if (openDb && openDb.startsWith(`${t.path}/`)) { setOpenDb(null); setView('page') }
-      if (textPath && (textPath === t.path || textPath.startsWith(`${t.path}/`))) { textFlush.current = null; setTextPath(null); setView('page') }
+      if (textPath && (textPath === t.path || textPath.startsWith(`${t.path}/`))) { textCtl.current?.discard(); setTextPath(null); setView('page') }
       await window.api.deletePage(t.path)
     }
     await refresh()
@@ -493,6 +508,7 @@ export function App() {
     if (!root) return
     let queued: number | undefined // a bulk import raises one event per file: refresh once after them
     const off = window.api.onSyncEvent((e) => {
+      textCtl.current?.changed() // the open text file may be among the changes: reloaded when nothing is unsaved
       const n = describeSync(e, pageRef.current?.path ?? null, pending.current !== null)
       window.clearTimeout(queued)
       queued = window.setTimeout(() => void refresh(), 500)
@@ -649,7 +665,7 @@ export function App() {
           <TrashView onChanged={refresh} />
         ) : view === 'text' && textPath ? (
           <>
-            <TextFileView key={textPath} path={textPath} debounceMs={debounceMs} register={(f) => { textFlush.current = f }} onOpenExternal={() => openExternal(textPath)} />
+            <TextFileView key={textPath} path={textPath} debounceMs={debounceMs} register={(c) => { textCtl.current = c }} onOpenExternal={() => openExternal(textPath)} />
             {status && <p role="alert" className="status">{status}</p>}
           </>
         ) : view === 'db' && openDb ? (

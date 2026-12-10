@@ -605,7 +605,10 @@ export const EN: Dict = {
   'Sao chép đường dẫn': 'Copy path',
   'Sao chép đường dẫn tương đối': 'Copy relative path',
   'Thu gọn': 'Collapse',
-  'Mở rộng': 'Expand'
+  'Mở rộng': 'Expand',
+  'Tệp đã được sửa ở nơi khác. Chọn giữ bản nào.': 'The file was changed elsewhere. Choose which version to keep.',
+  'Giữ bản của tôi': 'Keep mine',
+  'Lấy bản trên đĩa': 'Take the version on disk'
 }
 
 export const JA: Dict = {
@@ -1201,7 +1204,10 @@ export const JA: Dict = {
   'Sao chép đường dẫn': 'パスをコピー',
   'Sao chép đường dẫn tương đối': '相対パスをコピー',
   'Thu gọn': '折りたたむ',
-  'Mở rộng': '展開'
+  'Mở rộng': '展開',
+  'Tệp đã được sửa ở nơi khác. Chọn giữ bản nào.': 'ファイルが別の場所で変更されました。どちらを残すか選んでください。',
+  'Giữ bản của tôi': '自分の版を残す',
+  'Lấy bản trên đĩa': 'ディスク上の版を使う'
 }
 
 const DICTS: Record<Lang, Dict> = { vi: {}, en: EN, ja: JA }

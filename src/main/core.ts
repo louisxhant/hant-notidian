@@ -70,8 +70,12 @@ export interface Core {
   close(): void
 }
 
-/** Programs and scripts: never started from the workspace (a synced folder can bring them in). */
-export const NOT_OPENABLE = /\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|pif|lnk|url|reg|hta|cpl|jar|app|command|sh|bash|zsh|py|pyw|rb|pl|appref-ms|application|gadget|scf|inf|desktop|html?|xhtml|mht|mhtml)$/i
+/**
+ * What the desktop app hands to the system's app: documents, images, audio/video, archives, plain text. Anything else
+ * (programs, scripts, macro documents, disk images, shortcuts, files without an extension…) is refused: a synced
+ * workspace can bring files in from another machine, and they carry no Mark-of-the-Web, so Windows would not warn.
+ */
+export const OPENABLE = /\.(png|jpe?g|gif|webp|bmp|ico|heic|avif|tiff?|svg|pdf|epub|txt|csv|tsv|md|json|log|ya?ml|xml|docx|xlsx|pptx|doc|xls|ppt|odt|ods|odp|rtf|mp3|wav|ogg|oga|m4a|flac|aac|opus|mp4|m4v|webm|mov|mkv|avi|zip|7z|rar|gz|tar)$/i
 
 /** The workspace operations behind the page's `window.api`, shared by the Electron app and the web server. */
 export function createCore(host: Host): Core {
@@ -156,7 +160,7 @@ export function createCore(host: Host): Core {
     },
     'shell:openFile': (rel: string) => {
       // only open documents/images from the workspace, never programs or scripts
-      if (NOT_OPENABLE.test(rel)) throw new Error('Không mở loại tệp này')
+      if (!OPENABLE.test(rel)) throw new Error('Không mở loại tệp này bằng ứng dụng ngoài')
       return host.openPath(safeJoin(need(), rel))
     },
     'workspace:current': () => root,
@@ -213,9 +217,9 @@ export function createCore(host: Host): Core {
     'pages:list': () => listPages(need()),
     'files:list': () => listTree(need()),
     'files:readText': (rel: string) => readText(need(), rel),
-    'files:writeText': async (rel: string, text: string) => {
+    'files:writeText': async (rel: string, text: string, base?: number, force?: boolean) => {
       await snapshotBefore(need(), rel).catch(() => false)
-      await ownWrite(rel, () => writeText(need(), rel, text))
+      return ownWrite(rel, () => writeText(need(), rel, text, base, force))
     },
     'files:create': (rel: string) => ownWrite(rel, () => createFile(need(), rel)),
     'files:move': async (rel: string, toDir: string) => {

@@ -15,6 +15,9 @@ export function canDrop(from: string, dir: string): boolean {
   return parentOf(from) !== dir
 }
 
+/** The page a workspace opens on: `index.md` at its root, if there is one. */
+export const homeOf = (nodes: FileNode[]): string | null => nodes.find((n) => !n.isDir && n.path === 'index.md')?.path ?? null
+
 export function targetOf(n: FileNode): Target {
   if (n.isDir) return { kind: 'folder', path: n.path, name: n.name }
   if (n.kind === 'page') return { kind: 'page', path: n.path, name: n.name, icon: n.icon }
@@ -58,9 +61,15 @@ export function FileTree(p: Props) {
   const dropProps = (dir: string) => ({
     onDragOver: (e: React.DragEvent) => {
       const from = dragging.current
-      if (!from || !canDrop(from, dir)) return
-      e.preventDefault()
+      if (!from) return // not one of ours (files from the desktop…)
+      // the innermost folder decides: a refused drop must not fall through to a folder above, which would accept it
       e.stopPropagation()
+      if (!canDrop(from, dir)) {
+        e.dataTransfer.dropEffect = 'none'
+        if (over !== null) { setOver(null); window.clearTimeout(hoverTimer.current) }
+        return
+      }
+      e.preventDefault()
       e.dataTransfer.dropEffect = 'move'
       if (over !== dir) {
         setOver(dir)
@@ -75,13 +84,13 @@ export function FileTree(p: Props) {
     },
     onDrop: (e: React.DragEvent) => {
       const from = dragging.current ?? e.dataTransfer.getData(MIME)
+      if (!from) return
+      e.preventDefault()
+      e.stopPropagation() // handled (or refused) here, never by a folder above
       setOver(null)
       window.clearTimeout(hoverTimer.current)
       dragging.current = null
-      if (!from || !canDrop(from, dir)) return
-      e.preventDefault()
-      e.stopPropagation()
-      p.onMove(from, dir)
+      if (canDrop(from, dir)) p.onMove(from, dir)
     }
   })
   const dragProps = (path: string) => ({

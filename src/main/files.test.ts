@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { listTree, readText, writeText, createFile, moveEntry, fileKind } from './files'
 import { moveToTrash, listTrash, restore } from './trash'
-import { NOT_OPENABLE } from './core'
+import { OPENABLE } from './core'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'files-'))
 
@@ -31,18 +31,35 @@ describe('sidebar files', () => {
     expect(kids.map((n) => [n.name, n.kind ?? 'dir'])).toEqual([['Con', 'dir'], ['ảnh.png', 'file'], ['ghi chú.txt', 'text']])
   })
   it('tells pages, text and other files apart', () => {
-    expect(fileKind('a.MD')).toBe('page')
+    expect(fileKind('a.md')).toBe('page')
+    expect(fileKind('a.MD')).toBe('text') // only lowercase .md is a page, as for rename and links
     expect(fileKind('data.json')).toBe('text')
     expect(fileKind('report.pdf')).toBe('file')
   })
   it('reads and writes text files, and refuses binary ones', async () => {
     const root = workspace()
-    expect(await readText(root, 'Dự án/ghi chú.txt')).toBe('xin chào')
+    const f = await readText(root, 'Dự án/ghi chú.txt')
+    expect(f?.text).toBe('xin chào')
     expect(await readText(root, 'Dự án/ảnh.png')).toBeNull()
-    await writeText(root, 'Dự án/ghi chú.txt', 'đã sửa\n')
+    // not UTF-8 (even with a real U+FFFD in it): not opened as text, so a save cannot replace its bytes
+    writeFileSync(join(root, 'Dự án/cũ.csv'), Buffer.concat([Buffer.from('\uFFFD;', 'utf8'), Buffer.from([0xe0, 0x41])]))
+    expect(await readText(root, 'Dự án/cũ.csv')).toBeNull()
+    const m = await writeText(root, 'Dự án/ghi chú.txt', 'đã sửa\n', f!.mtime)
+    expect(typeof m).toBe('number')
     expect(readFileSync(join(root, 'Dự án/ghi chú.txt'), 'utf8')).toBe('đã sửa\n')
     await expect(writeText(root, 'index.md', 'x')).rejects.toThrow()
     await expect(readText(root, '../x.txt')).rejects.toThrow(/ngoài workspace/)
+  })
+  it('never overwrites a version changed on disk since it was read, unless told to', async () => {
+    const root = workspace()
+    const file = join(root, 'Dự án/ghi chú.txt')
+    const f = (await readText(root, 'Dự án/ghi chú.txt'))!
+    writeFileSync(file, 'từ máy khác')
+    utimesSync(file, new Date(), new Date(Date.now() + 5000))
+    await expect(writeText(root, 'Dự án/ghi chú.txt', 'của tôi', f.mtime)).rejects.toThrow(/CHANGED_ON_DISK/)
+    expect(readFileSync(file, 'utf8')).toBe('từ máy khác')
+    await writeText(root, 'Dự án/ghi chú.txt', 'của tôi', f.mtime, true)
+    expect(readFileSync(file, 'utf8')).toBe('của tôi')
   })
   it('creates an empty file and never overwrites one', async () => {
     const root = workspace()
@@ -71,8 +88,10 @@ describe('sidebar files', () => {
     const [e] = await listTrash(root)
     expect(await restore(root, e.id)).toBe('Dự án/ảnh(khôi phục).png')
   })
-  it('never opens programs or scripts with the system app', () => {
-    for (const f of ['a.exe', 'b.BAT', 'c.ps1', 'd.lnk', 'e.html']) expect(NOT_OPENABLE.test(f), f).toBe(true)
-    for (const f of ['a.pdf', 'b.png', 'c.docx', 'd.mp4', 'e.txt']) expect(NOT_OPENABLE.test(f), f).toBe(false)
+  it('hands only documents, media and plain text to the system app', () => {
+    const refused = ['a.exe', 'b.BAT', 'c.ps1', 'd.lnk', 'e.html', 'f.msc', 'g.chm', 'h.iso', 'i.vhdx', 'j.settingcontent-ms', 'k.msix',
+      'l.appinstaller', 'm.xll', 'n.docm', 'o.xlsm', 'p.pptm', 'q.xlam', 'r.wsc', 's.sct', 't.rdp', 'u.jnlp', 'v.diagcab', 'w.mdb', 'README', 'x.js']
+    for (const f of refused) expect(OPENABLE.test(f), f).toBe(false)
+    for (const f of ['a.pdf', 'b.PNG', 'c.docx', 'd.mp4', 'e.txt', 'f.xlsx', 'g.zip', 'h.mov']) expect(OPENABLE.test(f), f).toBe(true)
   })
 })

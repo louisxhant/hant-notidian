@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { startServer, serverConfig, reviveArgs, changedPath, type WebServer } from './index'
+import { startServer, serverConfig, reviveArgs, changedPath, byteRange, type WebServer } from './index'
 import { CHANNELS } from '../preload/channels'
 
 let ws: string
@@ -75,6 +75,33 @@ describe('web server', () => {
     expect(hidden.status).toBe(403)
     const out = await fetch(`${srv.url()}/files/..%2F..%2Fetc%2Fx.png`, { headers: { 'X-Notidian-Key': KEY } })
     expect(out.status).toBe(403)
+  })
+
+  it('serves byte ranges (audio/video seek) and never follows a link out of the workspace', async () => {
+    writeFileSync(join(ws, 'clip.mp4'), '0123456789')
+    const r = await fetch(`${srv.url()}/files/clip.mp4`, { headers: { 'X-Notidian-Key': KEY, Range: 'bytes=2-5' } })
+    expect(r.status).toBe(206)
+    expect(r.headers.get('content-range')).toBe('bytes 2-5/10')
+    expect(await r.text()).toBe('2345')
+    const whole = await fetch(`${srv.url()}/files/clip.mp4`, { headers: { 'X-Notidian-Key': KEY } })
+    expect(whole.status).toBe(200)
+    expect(whole.headers.get('accept-ranges')).toBe('bytes')
+    const bad = await fetch(`${srv.url()}/files/clip.mp4`, { headers: { 'X-Notidian-Key': KEY, Range: 'bytes=20-' } })
+    expect(bad.status).toBe(416)
+    const outside = mkdtempSync(join(tmpdir(), 'nout-'))
+    writeFileSync(join(outside, 'secret.txt'), 'bí mật')
+    symlinkSync(join(outside, 'secret.txt'), join(ws, 'link.txt'))
+    const leak = await fetch(`${srv.url()}/files/link.txt`, { headers: { 'X-Notidian-Key': KEY } })
+    expect(leak.status).toBe(403)
+  })
+
+  it('reads one byte range header', () => {
+    expect(byteRange('bytes=0-', 10)).toEqual({ start: 0, end: 9 })
+    expect(byteRange('bytes=-3', 10)).toEqual({ start: 7, end: 9 })
+    expect(byteRange('bytes=4-100', 10)).toEqual({ start: 4, end: 9 })
+    expect(byteRange('bytes=10-', 10)).toBe('bad')
+    expect(byteRange('bytes=0-1,4-5', 10)).toBeUndefined()
+    expect(byteRange(undefined, 10)).toBeUndefined()
   })
 
   it('hands exports over as one-time downloads', async () => {
