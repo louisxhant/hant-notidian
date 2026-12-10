@@ -394,13 +394,39 @@ describe('HKB in the desktop app', () => {
     expect((await s.load())!.refresh).toBe('r2')
   })
 
-  it('a read of the file that a clear overtook does not bring the sign-in back', async () => {
+  it('a read of the file beside a clear or a save does not bring the old sign-in back', async () => {
     const file = join(dir(), 'g.bin')
-    await tokenStore(file, plainCipher).save({ origin: 'o', access: 'a', refresh: 'r', expiresAt: 0 })
-    const s = tokenStore(file, plainCipher) // a fresh start: nothing in memory yet
+    for (let i = 0; i < 20; i++) {
+      await tokenStore(file, plainCipher).save({ origin: 'o', access: 'a', refresh: 'r', expiresAt: 0 })
+      let s = tokenStore(file, plainCipher) // a fresh start: nothing in memory yet
+      const before = s.load()
+      const clearing = s.clear()
+      for (let k = 0; k < i; k++) await Promise.resolve()
+      const during = s.load()
+      await Promise.all([before, clearing])
+      expect(await during).toBeNull()
+      expect(await s.load()).toBeNull()
+      await tokenStore(file, plainCipher).save({ origin: 'o', access: 'a', refresh: 'r', expiresAt: 0 })
+      s = tokenStore(file, plainCipher)
+      const saving = s.save({ origin: 'o', access: 'b', refresh: 'r2', expiresAt: 0 })
+      for (let k = 0; k < i; k++) await new Promise((ok) => setImmediate(ok))
+      const mid = s.load()
+      await saving
+      expect((await mid)!.refresh).toBe('r2')
+      expect((await s.load())!.refresh).toBe('r2')
+    }
+  })
+
+  it('a read after a failed save still finds the sign-in on disk', async () => {
+    let full = false
+    const file = join(dir(), 'h.bin')
+    const cipher = { ...plainCipher, encrypt: (t: string) => { if (full) throw new Error('đĩa đầy'); return plainCipher.encrypt(t) } }
+    await tokenStore(file, cipher).save({ origin: 'o', access: 'a', refresh: 'r', expiresAt: 0 })
+    const s = tokenStore(file, cipher)
+    full = true
+    const saving = s.save({ origin: 'o', access: 'b', refresh: 'r2', expiresAt: 0 })
     const reading = s.load()
-    await s.clear()
-    await reading
-    expect(await s.load()).toBeNull()
+    await expect(saving).rejects.toThrow('đĩa đầy')
+    expect((await reading)!.refresh).toBe('r')
   })
 })

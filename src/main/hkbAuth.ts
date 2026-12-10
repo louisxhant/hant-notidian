@@ -139,7 +139,6 @@ export interface Cipher { available(): boolean; encrypt(text: string): Buffer; d
  */
 export function tokenStore(file: string, cipher: Cipher) {
   let memory: Saved | null = null
-  let writes = 0 // a read of the file that a write overtook must not put what it read in memory
   // writes run one at a time, so a compare-and-set (`saveIf`, `clearIf`) cannot interleave with another write
   let queue: Promise<unknown> = Promise.resolve()
   const serial = <T>(run: () => Promise<T>): Promise<T> => {
@@ -147,12 +146,11 @@ export function tokenStore(file: string, cipher: Cipher) {
     queue = next.catch(() => undefined)
     return next
   }
-  async function load(): Promise<Saved | null> {
+  // reads the file inside the queue only: a read beside a write or a clear could put an old sign-in back in memory
+  async function loadNow(): Promise<Saved | null> {
     if (memory) return memory
     if (!cipher.available()) return null
-    const before = writes
     const data = await fs.readFile(file).catch(() => null)
-    if (writes !== before) return memory
     if (!data) return null
     try {
       const s = JSON.parse(cipher.decrypt(data)) as Saved
@@ -160,7 +158,6 @@ export function tokenStore(file: string, cipher: Cipher) {
     } catch { return null }
   }
   async function write(s: Saved): Promise<void> {
-    writes++
     if (cipher.available()) {
       await fs.mkdir(dirname(file), { recursive: true })
       // a temporary file of its own: two saves at once must not mix their bytes
@@ -176,16 +173,15 @@ export function tokenStore(file: string, cipher: Cipher) {
     memory = s // only once it is on disk: a failed write leaves the sign-in that was there
   }
   async function wipe(): Promise<void> {
-    writes++
     memory = null
     await fs.rm(file, { force: true })
   }
   return {
-    load,
+    load: async (): Promise<Saved | null> => memory ?? serial(loadNow),
     save: (s: Saved): Promise<void> => serial(() => write(s)),
     /** Save only while the stored sign-in is still the one with this refresh token; false when it was replaced. */
     saveIf: (refresh: string, s: Saved): Promise<boolean> => serial(async () => {
-      if ((await load())?.refresh !== refresh) return false
+      if ((await loadNow())?.refresh !== refresh) return false
       try {
         await write(s)
       } catch (e) {
@@ -199,7 +195,7 @@ export function tokenStore(file: string, cipher: Cipher) {
     clear: (): Promise<void> => serial(wipe),
     /** Clear only while the stored sign-in is still the one with this refresh token. */
     clearIf: (refresh: string): Promise<boolean> => serial(async () => {
-      if ((await load())?.refresh !== refresh) return false
+      if ((await loadNow())?.refresh !== refresh) return false
       await wipe()
       return true
     }),
