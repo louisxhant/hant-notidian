@@ -232,10 +232,11 @@ export function relinkText(text: string, p: string, old: string, from: string, t
  * in rows (frontmatter, which link rewriting leaves alone) and the database a relation column points to. Returns the
  * files it changed.
  */
-export async function relinkProps(root: string, from: string, to: string, write: (rel: string, text: string) => Promise<void> = async (rel, text) => fs.writeFile(safeJoin(root, rel), text, 'utf8')): Promise<string[]> {
+export async function relinkProps(root: string, from: string, to: string, write: (rel: string, text: string) => Promise<void> = async (rel, text) => fs.writeFile(safeJoin(root, rel), text, 'utf8'), skipped: string[] = []): Promise<string[]> {
   const under = (x: unknown): x is string => typeof x === 'string' && (x === from || x.startsWith(`${from}/`))
   const remap = (x: string) => to + x.slice(from.length)
   const changed: string[] = []
+  const cloud = cloudScan(root)
   for (const db of await listDatabases(root).catch(() => [])) {
     const schemaRel = `${db.path}/schema.json`
     let schema: { columns?: { id: string; type: string; relation?: { database?: string } }[] }
@@ -249,9 +250,11 @@ export async function relinkProps(root: string, from: string, to: string, write:
     for (const e of await fs.readdir(safeJoin(root, db.path), { withFileTypes: true }).catch(() => [])) {
       if (!e.isFile() || !e.name.endsWith('.md')) continue
       const rowRel = `${db.path}/${e.name}`
+      // a cloud-only row (OneDrive Files On-Demand) is not read: that would download it, as rewriteLinks avoids too
+      if (await cloud.isCloudOnly(safeJoin(root, rowRel))) { skipped.push(rowRel); continue }
       const raw = await fs.readFile(safeJoin(root, rowRel), 'utf8').catch(() => null)
       if (raw === null || !raw.startsWith('---')) continue
-      const parsed = matter(raw)
+      const parsed = matter(raw, {}) // options: a fresh object, not gray-matter's cache shared by every equal text
       let rowChanged = false
       for (const id of fileCols) {
         const v = parsed.data[id]

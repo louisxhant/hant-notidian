@@ -96,6 +96,15 @@ describe('web server', () => {
     expect(leak.status).toBe(403)
   })
 
+  it('saves a text file sent without a base version (a copy kept after a failed save)', async () => {
+    writeFileSync(join(ws, 'bản sao.txt'), '')
+    // JSON turns an omitted base into null: that is not a version to compare with
+    await ok('files:writeText', ['bản sao.txt', 'chữ chưa lưu', null, false, { bom: false, crlf: false }])
+    expect(readFileSync(join(ws, 'bản sao.txt'), 'utf8')).toBe('chữ chưa lưu')
+    await ok('files:writeText', ['bản sao.txt', 'lần hai'])
+    expect(readFileSync(join(ws, 'bản sao.txt'), 'utf8')).toBe('lần hai')
+  })
+
   it('reads one byte range header', () => {
     expect(byteRange('bytes=0-', 10)).toEqual({ start: 0, end: 9 })
     expect(byteRange('bytes=-3', 10)).toEqual({ start: 7, end: 9 })

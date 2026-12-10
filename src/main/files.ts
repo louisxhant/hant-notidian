@@ -116,12 +116,14 @@ export async function readText(root: string, rel: string): Promise<TextFile | nu
  * when read), a file changed on disk since is not overwritten unless `force`. Pages go through writePage, which keeps
  * their frontmatter.
  */
-export async function writeText(root: string, rel: string, text: string, base?: number, force = false, format: TextFormat = {}): Promise<number> {
+export async function writeText(root: string, rel: string, text: string, base?: number | null, force?: boolean | null, format?: TextFormat | null): Promise<number> {
+  format ??= {}
   if (isPage(rel)) throw new Error('Trang được lưu bằng trình soạn trang')
   const target = await realInside(root, rel) // a link inside the workspace is written through, and stays a link
   const st = await fs.stat(target)
   if (!st.isFile()) throw new Error('Không phải tệp')
-  if (base !== undefined && !force && st.mtimeMs !== base) throw new ChangedOnDisk()
+  // over HTTP an omitted base arrives as null (JSON): only a number is a version to compare with
+  if (typeof base === 'number' && !force && st.mtimeMs !== base) throw new ChangedOnDisk()
   let out = format.crlf ? text.replace(/\r?\n/g, '\r\n') : text
   if (format.bom && !out.startsWith('\uFEFF')) out = '\uFEFF' + out
   const tmp = `${target}.${process.pid}.tmp`

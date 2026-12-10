@@ -6,6 +6,7 @@ import { listTree, readText, writeText, createFile, moveEntry, fileKind } from '
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
 import { renameEntry, rewriteLinks, relinkProps } from './pageOps'
 import matter from 'gray-matter'
+import { setCloudDeps } from './cloudfiles'
 import { OPENABLE } from './core'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'files-'))
@@ -146,6 +147,27 @@ describe('sidebar files', () => {
     expect(readFileSync(join(root, 'Sổ/r2.md'), 'utf8')).toBe('---\ntitle: Hai\n---\n') // untouched
     expect(await relinkProps(root, 'Dự án', 'Kho/Dự án')).toEqual(['Sổ/schema.json'])
     expect(JSON.parse(readFileSync(join(root, 'Sổ/schema.json'), 'utf8')).columns[2].relation.database).toBe('Kho/Dự án/Việc')
+  })
+  it('rewrites every row that names a moved file, even rows with identical text', async () => {
+    const root = workspace()
+    writeFileSync(join(root, 'Sổ/schema.json'), JSON.stringify({ name: 'Sổ', columns: [{ id: 'title', type: 'text' }, { id: 'tep', type: 'files' }] }))
+    const same = '---\ntitle: Mẫu\ntep:\n  - docs/a.pdf\n---\n'
+    writeFileSync(join(root, 'Sổ/r1.md'), same)
+    writeFileSync(join(root, 'Sổ/r2.md'), same)
+    expect((await relinkProps(root, 'docs/a.pdf', 'archive/a.pdf')).sort()).toEqual(['Sổ/r1.md', 'Sổ/r2.md'])
+    expect(matter(same, {}).data['tep']).toEqual(['docs/a.pdf']) // nothing leaked into the parse of the old text
+  })
+  it('does not read (download) cloud-only rows when fixing database paths', async () => {
+    const root = workspace()
+    writeFileSync(join(root, 'Sổ/schema.json'), JSON.stringify({ name: 'Sổ', columns: [{ id: 'tep', type: 'files' }] }))
+    writeFileSync(join(root, 'Sổ/r1.md'), '---\ntep: docs/a.pdf\n---\n')
+    const cloudRow = join(root, 'Sổ/r1.md')
+    setCloudDeps({ platform: 'win32', stat: async () => ({ size: 10, blocks: 0 }), syncRoots: async () => [root], listPlaceholders: async () => [cloudRow] })
+    try {
+      const skipped: string[] = []
+      expect(await relinkProps(root, 'docs/a.pdf', 'archive/a.pdf', undefined, skipped)).toEqual([])
+      expect(skipped).toEqual(['Sổ/r1.md'])
+    } finally { setCloudDeps(null) }
   })
   it('never moves into a folder that is a link out of the workspace', async () => {
     const root = workspace()
