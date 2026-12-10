@@ -1,10 +1,11 @@
 import { promises as fs } from 'fs'
 import { join, dirname, basename } from 'path'
 import matter from 'gray-matter'
-import { safeJoin } from './workspace'
+import { safeJoin, inAssets, holdsPages, ASSETS_ONLY } from './workspace'
 import { listDatabases } from './databases'
 import { findPage, relFromPage, resolveFromPage } from './linkpaths'
 import { cloudScan } from './cloudfiles'
+import { asList, normalizeFile } from './proptypes'
 
 /** Characters Windows refuses in a file name, plus control characters. */
 const BAD_NAME = /[\\/:*?"<>|\x00-\x1f]/
@@ -28,11 +29,23 @@ export function checkIcon(icon: string): string {
 /** Rename a page (.md) or a folder in place; returns the new relative path. */
 export async function renameEntry(root: string, rel: string, name: string): Promise<string> {
   const from = safeJoin(root, rel)
-  const isPage = rel.endsWith('.md')
-  const next = checkName(name.replace(/\.md$/i, '')) + (isPage ? '.md' : '')
+  const isDir = (await fs.stat(from)).isDirectory()
+  const isPage = !isDir && rel.endsWith('.md')
+  // a page keeps .md whatever is typed; a folder never ends in .md (it would pass for a page); any other file takes the
+  // name exactly as typed, extension included
+  // (typed without one, a file keeps its extension: "ảnh mới" for ảnh.png is ảnh mới.png, still an image)
+  // an extension looks like one: up to 15 letters or digits, at least one a letter ("v1.2" ends in no extension, .7z and
+  // .properties do); .tar.gz and the like count as one
+  const EXT = /(\.tar)?\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,15}$/
+  const ext = EXT.exec(basename(rel))?.[0] ?? ''
+  const typed = isPage || isDir || EXT.test(name) ? name : name + ext
+  const next = isPage ? checkName(name.replace(/\.md$/i, '')) + '.md' : isDir ? checkName(name.replace(/\.md$/i, '')) : checkName(typed)
   const parent = dirname(rel) === '.' ? '' : dirname(rel).replace(/\\/g, '/')
   const to = parent ? `${parent}/${next}` : next
   if (to === rel) return rel
+  // a page lists, links, databases and search skip "assets" folders: nothing that holds pages goes there
+  // (what already sits there keeps working: a page .md there is renamed as before, an attached README.MD is no page)
+  if (inAssets(to) && (isDir ? !inAssets(rel) && await holdsPages(root, rel) : to.endsWith('.md') && !rel.endsWith('.md'))) throw new Error(ASSETS_ONLY)
   const target = safeJoin(root, to)
   // a case-only rename on Windows finds the same file there; a different file must never be overwritten
   if (await exists(target)) {
@@ -151,11 +164,17 @@ export async function rewriteLinks(root: string, from: string, to: string, write
   const { now, pagesNow, back } = await linkContext(root, from, to)
   const changed: string[] = []
   const cloud = cloudScan(root)
+  const inside = (p: string) => p === to || p.startsWith(`${to}/`)
   for (const p of now) {
-    if (await cloud.isCloudOnly(safeJoin(root, p))) { skipped.push(p); continue }
-    const text = await fs.readFile(safeJoin(root, p), 'utf8')
-    const next = relinkText(text, p, back(p), from, to, pagesNow)
-    if (next !== text) { await write(p, next); changed.push(p) }
+    // a page that was itself moved is read even when cloud-only: the user moved it, and its own relative links
+    // would otherwise point at the wrong place from its new folder
+    if (!inside(p) && await cloud.isCloudOnly(safeJoin(root, p))) { skipped.push(p); continue }
+    // one file that cannot be read or written (read-only, busy) must not fail the rename/move, which already happened
+    try {
+      const text = await fs.readFile(safeJoin(root, p), 'utf8')
+      const next = relinkText(text, p, back(p), from, to, pagesNow)
+      if (next !== text) { await write(p, next); changed.push(p) }
+    } catch { skipped.push(p) }
   }
   return changed
 }
@@ -206,15 +225,99 @@ export function relinkText(text: string, p: string, old: string, from: string, t
       // images too: they move with a renamed folder
       // an optional link title ("…", '…' or (…)) is kept as written
       // the destination may hold backslash-escaped characters such as a\(1\).png
-      .replace(/(!?\[[^\]\n]*\]\()((?:\\.|[^)\s\\])+)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)\)/g, (all, head: string, raw: string, title: string) => {
-        const href = raw.replace(/\\(.)/g, '$1')
-        const target = resolveFromPage(old, href)
-        if (target === null || !moved(target)) return all
-        const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
-        const dest = `${relFromPage(p, remap(target))}${hash}`.replace(/[()]/g, (c) => `\\${c}`)
-        return `${head}${dest}${title})`
+      .replace(/(!?\[[^\]\n]*\]\()(<[^<>\n]+>|(?:\\.|[^()\s\\<]|\((?:\\.|[^()\s\\])*\))(?:\\.|[^()\s\\]|\((?:\\.|[^()\s\\])*\))*)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)\)/g, (all, head: string, raw: string, title: string) => {
+        const dest = fix(raw)
+        return dest === null ? all : `${head}${dest}${title})`
+      })
+      // reference definitions: [id]: dest "title", the whole line; never a footnote [^1]: … or prose such as [x]: a b.
+      // Only a line that starts a block (a definition cannot break into a paragraph) and whose label the page uses as
+      // [text][id], [id][] or [id]: a note such as "[Hạn]: 12/05/2026" that nothing refers to is not a link
+      .replace(/^( {0,3}\[(?!\^)([^\]\n]+)\]:[ \t]*)(<[^<>\n]+>|\S+)(?=(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$)/gm, (all, head: string, label: string, raw: string, at: number, whole: string) => {
+        if (!startsBlock(whole, at) || !usesLabel(whole, label)) return all
+        const dest = fix(raw)
+        return dest === null ? all : `${head}${dest}`
       }))
   }
+
+  /** The line at `at` starts a block: first line, or after a blank line, a heading or another definition. */
+  function startsBlock(whole: string, at: number): boolean {
+    if (at === 0) return true
+    const before = whole.slice(0, at - 1)
+    const prev = before.slice(before.lastIndexOf('\n') + 1)
+    return prev.trim() === '' || /^ {0,3}#/.test(prev) || /^ {0,3}\[[^\]\n]+\]:/.test(prev)
+  }
+  /** The page refers to this definition: [text][label], [label][] or [label] (labels match ignoring case). */
+  function usesLabel(whole: string, label: string): boolean {
+    const want = label.trim().toLowerCase()
+    for (const m of whole.matchAll(/\]\[([^\]\n]+)\]|\[([^\]\n]+)\](?:\[\])?(?![:(\[])/g)) if ((m[1] ?? m[2]).trim().toLowerCase() === want) return true
+    return false
+  }
+
+  /** A link destination as written (escaped, or in <angle brackets>) pointed from `p`; null keeps it as written. */
+  function fix(raw: string): string | null {
+    const angle = raw.startsWith('<')
+    // only ASCII punctuation is escaped in Markdown; a backslash left over (a Windows path such as assets\img.png)
+    // is not a link this rewrite understands: kept exactly as written
+    const href = angle ? raw.slice(1, -1) : raw.replace(/\\([!-/:-@[-`{-~])/g, '$1')
+    if (href.includes('\\')) return null
+    const target = resolveFromPage(old, href)
+    if (target === null) return null
+    const hash = /[?#]/.test(href) ? href.slice(href.search(/[?#]/)) : '' // ?query and #heading kept as written
+    // where the link must reach now: the target's new path when it moved too (a renamed folder), else where it is.
+    // A link that already reaches it from the page's place now is left exactly as written (no re-encoding, ./ kept):
+    // a page moved together with what it links to keeps its bytes
+    const now = moved(target) ? remap(target) : target
+    if (resolveFromPage(p, href) === now) return null
+    const dest = `${relFromPage(p, now)}${hash}`
+    return angle ? `<${dest}>` : dest.replace(/[()]/g, (c) => `\\${c}`)
+  }
+}
+
+/**
+ * Database values that name a path from the workspace root, after `from` was moved or renamed to `to`: "files" cells
+ * in rows (frontmatter, which link rewriting leaves alone) and the database a relation column points to. Returns the
+ * files it changed.
+ */
+export async function relinkProps(root: string, from: string, to: string, write: (rel: string, text: string) => Promise<void> = async (rel, text) => fs.writeFile(safeJoin(root, rel), text, 'utf8'), skipped: string[] = []): Promise<string[]> {
+  // a cell written by hand as ./assets/a.png or assets\a.png names the same file, as the app reads it
+  const norm = (x: string) => { try { return normalizeFile(x) } catch { return x } }
+  const under = (x: unknown): x is string => typeof x === 'string' && (norm(x) === from || norm(x).startsWith(`${from}/`))
+  const remap = (x: string) => to + norm(x).slice(from.length)
+  const changed: string[] = []
+  const cloud = cloudScan(root)
+  for (const db of await listDatabases(root).catch(() => [])) {
+    const schemaRel = `${db.path}/schema.json`
+    let schema: { columns?: { id: string; type: string; relation?: { database?: string } }[] }
+    try { schema = JSON.parse(await fs.readFile(safeJoin(root, schemaRel), 'utf8')) } catch { continue }
+    const cols = schema.columns ?? []
+    let schemaChanged = false
+    for (const c of cols) if (c.type === 'relation' && c.relation && under(c.relation.database)) { c.relation.database = remap(c.relation.database); schemaChanged = true }
+    if (schemaChanged) { await write(schemaRel, JSON.stringify(schema, null, 2) + '\n'); changed.push(schemaRel) }
+    const fileCols = cols.filter((c) => c.type === 'files').map((c) => c.id)
+    if (!fileCols.length) continue
+    for (const e of await fs.readdir(safeJoin(root, db.path), { withFileTypes: true }).catch(() => [])) {
+      if (!e.isFile() || !e.name.endsWith('.md')) continue
+      const rowRel = `${db.path}/${e.name}`
+      // a cloud-only row (OneDrive Files On-Demand) is not read: that would download it, as rewriteLinks avoids too;
+      // a row that was itself moved is, as in rewriteLinks
+      if (!(rowRel === to || rowRel.startsWith(`${to}/`)) && await cloud.isCloudOnly(safeJoin(root, rowRel))) { skipped.push(rowRel); continue }
+      const raw = await fs.readFile(safeJoin(root, rowRel), 'utf8').catch(() => null)
+      if (raw === null || !raw.startsWith('---')) continue
+      const parsed = matter(raw, {}) // options: a fresh object, not gray-matter's cache shared by every equal text
+      let rowChanged = false
+      for (const id of fileCols) {
+        const v = parsed.data[id]
+        if (Array.isArray(v) && v.some(under)) { parsed.data[id] = v.map((x) => (under(x) ? remap(x) : x)); rowChanged = true }
+        else if (typeof v === 'string' && v.includes(',')) {
+          // "a.png, b.png": the comma-separated form the app also accepts; each item is a path of its own
+          const items = asList(v)
+          if (items.some(under)) { parsed.data[id] = items.map((x) => (under(x) ? remap(x) : x)); rowChanged = true }
+        } else if (under(v)) { parsed.data[id] = remap(v); rowChanged = true }
+      }
+      if (rowChanged) { await write(rowRel, matter.stringify(parsed.content, parsed.data)); changed.push(rowRel) }
+    }
+  }
+  return changed
 }
 
 /** The page's title: its first line when that is a "# heading", Markdown escapes removed. */

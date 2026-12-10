@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { startServer, serverConfig, reviveArgs, changedPath, type WebServer } from './index'
+import { startServer, serverConfig, reviveArgs, changedPath, byteRange, type WebServer } from './index'
 import { CHANNELS } from '../preload/channels'
 
 let ws: string
@@ -61,17 +61,68 @@ describe('web server', () => {
     expect(threads[0].messages[0].who).toBe('đại ca')
   })
 
-  it('saves attachments sent as base64 and serves images only from the workspace', async () => {
+  it('saves attachments sent as base64 and serves workspace files, never hidden ones', async () => {
     const png = Buffer.from('89504e470d0a1a0a', 'hex')
     const a = await ok('attach:save', ['Chao.md', 'ảnh.png', { __bytes: png.toString('base64') }])
     const r = await fetch(`${srv.url()}/files/${a.path.split('/').map(encodeURIComponent).join('/')}`, { headers: { 'X-Notidian-Key': KEY } })
     expect(r.status).toBe(200)
     expect(r.headers.get('content-security-policy')).toContain('sandbox')
+    expect(r.headers.get('content-security-policy')).toContain("media-src 'self'") // audio/video play in the browser's own viewer
     expect(Buffer.from(await r.arrayBuffer())).toEqual(png)
     const md = await fetch(`${srv.url()}/files/Chao.md`, { headers: { 'X-Notidian-Key': KEY } })
-    expect(md.status).toBe(403)
+    expect(md.status).toBe(200) // any file opens; not an image/PDF/text: handed over as a download
+    expect(md.headers.get('content-disposition')).toMatch(/^attachment/)
+    const hidden = await fetch(`${srv.url()}/files/.workspace/config.json`, { headers: { 'X-Notidian-Key': KEY } })
+    expect(hidden.status).toBe(403)
     const out = await fetch(`${srv.url()}/files/..%2F..%2Fetc%2Fx.png`, { headers: { 'X-Notidian-Key': KEY } })
     expect(out.status).toBe(403)
+    // an attachments folder an export keeps hidden is served; a hidden file or a .git folder never is
+    mkdirSync(join(ws, '.attachments'))
+    mkdirSync(join(ws, '.git'))
+    writeFileSync(join(ws, '.attachments', 'h.png'), png)
+    writeFileSync(join(ws, '.env'), 'KEY=x')
+    writeFileSync(join(ws, '.git', 'x.png'), png)
+    const get = (p: string) => fetch(`${srv.url()}/files/${p}`, { headers: { 'X-Notidian-Key': KEY } }).then((x) => x.status)
+    expect(await get('.attachments/h.png')).toBe(200)
+    expect(await get('.env')).toBe(403)
+    expect(await get('.git/x.png')).toBe(403)
+  })
+
+  it('serves byte ranges (audio/video seek) and never follows a link out of the workspace', async () => {
+    writeFileSync(join(ws, 'clip.mp4'), '0123456789')
+    const r = await fetch(`${srv.url()}/files/clip.mp4`, { headers: { 'X-Notidian-Key': KEY, Range: 'bytes=2-5' } })
+    expect(r.status).toBe(206)
+    expect(r.headers.get('content-range')).toBe('bytes 2-5/10')
+    expect(await r.text()).toBe('2345')
+    const whole = await fetch(`${srv.url()}/files/clip.mp4`, { headers: { 'X-Notidian-Key': KEY } })
+    expect(whole.status).toBe(200)
+    expect(whole.headers.get('accept-ranges')).toBe('bytes')
+    const bad = await fetch(`${srv.url()}/files/clip.mp4`, { headers: { 'X-Notidian-Key': KEY, Range: 'bytes=20-' } })
+    expect(bad.status).toBe(416)
+    const outside = mkdtempSync(join(tmpdir(), 'nout-'))
+    writeFileSync(join(outside, 'secret.txt'), 'bí mật')
+    symlinkSync(join(outside, 'secret.txt'), join(ws, 'link.txt'))
+    const leak = await fetch(`${srv.url()}/files/link.txt`, { headers: { 'X-Notidian-Key': KEY } })
+    expect(leak.status).toBe(403)
+  })
+
+  it('saves a text file sent without a base version (a copy kept after a failed save)', async () => {
+    writeFileSync(join(ws, 'bản sao.txt'), '')
+    // JSON turns an omitted base into null: that is not a version to compare with
+    await ok('files:writeText', ['bản sao.txt', 'chữ chưa lưu', null, false, { bom: false, crlf: false }])
+    expect(readFileSync(join(ws, 'bản sao.txt'), 'utf8')).toBe('chữ chưa lưu')
+    await ok('files:writeText', ['bản sao.txt', 'lần hai'])
+    expect(readFileSync(join(ws, 'bản sao.txt'), 'utf8')).toBe('lần hai')
+  })
+
+  it('reads one byte range header', () => {
+    expect(byteRange('bytes=0-', 10)).toEqual({ start: 0, end: 9 })
+    expect(byteRange('bytes=-3', 10)).toEqual({ start: 7, end: 9 })
+    expect(byteRange('bytes=4-100', 10)).toEqual({ start: 4, end: 9 })
+    expect(byteRange('bytes=10-', 10)).toBe('bad')
+    expect(byteRange('bytes=0-1,4-5', 10)).toBeUndefined()
+    expect(byteRange(undefined, 10)).toBeUndefined()
+    expect(byteRange('bytes=0-', 0)).toBeUndefined() // an empty file: sent whole, not refused with 416
   })
 
   it('hands exports over as one-time downloads', async () => {
@@ -133,6 +184,33 @@ describe('web server', () => {
     await a.stop(); await b.stop()
   })
 
+  it('moving or renaming the attachments folder points new attachments at its new place', async () => {
+    mkdirSync(join(ws, 'assets'))
+    mkdirSync(join(ws, 'Kho'))
+    writeFileSync(join(ws, 'assets', 'x.png'), 'png')
+    expect(await ok('files:move', ['assets', 'Kho'])).toBe('Kho/assets')
+    expect((await ok('config:read')).attachments).toBe('Kho/assets/')
+    await ok('pages:rename', ['Kho', 'Lưu trữ'])
+    expect((await ok('config:read')).attachments).toBe('Lưu trữ/assets/')
+  })
+  it('an unreadable workspace config is never overwritten with defaults when the attachments folder moves', async () => {
+    mkdirSync(join(ws, 'assets'))
+    mkdirSync(join(ws, '.workspace'), { recursive: true })
+    writeFileSync(join(ws, '.workspace', 'config.json'), '{"linkStyle": "markdown",') // half-synced
+    expect(await ok('pages:rename', ['assets', 'tệp'])).toBe('tệp')
+    expect(readFileSync(join(ws, '.workspace', 'config.json'), 'utf8')).toBe('{"linkStyle": "markdown",')
+  })
+  it('runs two moves started together one after the other, so both rewrite every link (desktop calls handlers directly)', async () => {
+    mkdirSync(join(ws, 'A'))
+    mkdirSync(join(ws, 'C'))
+    mkdirSync(join(ws, 'X'))
+    mkdirSync(join(ws, 'Y'))
+    writeFileSync(join(ws, 'A', 'a.md'), '# A\n')
+    writeFileSync(join(ws, 'C', 'p.md'), '[a](../A/a.md)\n')
+    const h = srv.core.handlers
+    await Promise.all([h['files:move']('A', 'X'), h['files:move']('C', 'Y')])
+    expect(readFileSync(join(ws, 'Y', 'C', 'p.md'), 'utf8')).toBe('[a](../../X/A/a.md)\n')
+  })
   it('runs saves from several pages one at a time', async () => {
     const saves = await Promise.all(Array.from({ length: 12 }, (_, i) => call('pages:write', ['Chao.md', {}, `bản ${i}\n`])))
     expect(saves.map((r) => r.status)).toEqual(Array(12).fill(200))

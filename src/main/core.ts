@@ -1,21 +1,23 @@
 import { createHash } from 'crypto'
+import { keepRowCreatedTime } from './rowtimes'
 import { mkdirSync } from 'fs'
 import { promises as fsp } from 'fs'
 import { join, dirname, basename } from 'path'
 import { readKeymap, writeKeymap } from './keymapStore'
-import { readConfig, writeConfig, exportWorkspace, importFolder, type WorkspaceConfig } from './config'
+import { readConfig, writeConfig, normalizeConfig, exportWorkspace, importFolder, type WorkspaceConfig } from './config'
 import { listThreads, addThread, reply, setResolved } from './comments'
 import { SearchIndex, typeHits } from './search'
 import { snapshotBefore, listVersions, readVersion, restoreVersion, moveHistory } from './history'
 import { syncStatus, oneDriveInfo } from './syncstatus'
 import { startSyncWatch, type SyncWatch } from './syncwatch'
 import { saveAttachment, allPages, backlinks } from './attachments'
-import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, rewriteLinks, relinkPending, syncTitle } from './pageOps'
+import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, rewriteLinks, relinkPending, syncTitle, relinkProps } from './pageOps'
 import { addRecent, loadRecent, existingOnly, removeRecent } from './recent'
 import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
 import { journalPath } from './journal'
 import { safeJoin, listPages, readPage, writePage, createPage, readRaw } from './workspace'
+import { listTree, readText, writeText, createFile, moveEntry, realInside, type TextFormat } from './files'
 import { listDatabases, createDatabase, readDatabase, addRow, updateCell, pressButton, deleteRow, updateSchema, updateSettings, renameColumnKey, deleteDatabase, type Schema, type Column } from './databases'
 import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTemplates, saveRowTemplate, deleteRowTemplate } from './dbtools'
 import { createSnapshot, snapshotIfDue, listSnapshots, restoreSnapshot } from './snapshot'
@@ -69,7 +71,12 @@ export interface Core {
   close(): void
 }
 
-const OPENABLE = /\.(png|jpe?g|gif|webp|svg|pdf|txt|csv|zip|docx|xlsx|pptx)$/i
+/**
+ * What the desktop app hands to the system's app: documents, images, audio/video, archives, plain text. Anything else
+ * (programs, scripts, macro-capable documents such as .docm or the old .doc/.xls/.ppt and .rtf, disk images, shortcuts, files without an extension…) is refused: a synced
+ * workspace can bring files in from another machine, and they carry no Mark-of-the-Web, so Windows would not warn.
+ */
+export const OPENABLE = /\.(png|jpe?g|gif|webp|bmp|ico|heic|avif|tiff?|svg|pdf|epub|txt|csv|tsv|md|json|log|ya?ml|xml|docx|xlsx|pptx|odt|ods|odp|mp3|wav|ogg|oga|m4a|flac|aac|opus|mp4|m4v|webm|mov|mkv|avi|zip|7z|rar|gz|tar)$/i
 
 /** The workspace operations behind the page's `window.api`, shared by the Electron app and the web server. */
 export function createCore(host: Host): Core {
@@ -100,28 +107,56 @@ export function createCore(host: Host): Core {
   }
 
   /**
-   * Tell the sync watcher that these paths (pages, or folders: every page inside) were just changed by the app,
+   * Tell the sync watcher that these paths (pages, or folders: every page inside; pages that no longer exist after a
+   * rename too) were just changed by the app,
    * so it does not report them as edits from another machine.
    */
-  async function markOwn(rels: string[]): Promise<void> {
-    if (!watch || !root) return
+  async function markOwn(rels: string[], r: string | null = root): Promise<void> {
+    if (!watch || !root || root !== r) return
     const w = watch
     const all: string[] = []
     const walk = async (rel: string): Promise<void> => {
       const st = await fsp.stat(join(root!, rel)).catch(() => null)
       if (st?.isDirectory()) for (const n of await fsp.readdir(join(root!, rel))) await walk(`${rel}/${n}`)
-      else all.push(rel) // a page, or a path that no longer exists after a rename
+      else if (rel.endsWith('.md')) all.push(rel) // a page (the watcher looks at nothing else: a video is never read for this)
     }
     for (const r of rels) await walk(r)
     await Promise.all(all.map((r) => w.ownWrite(r, async () => undefined)))
   }
 
+  /**
+   * Renames, moves, trashing, the writes that touch the same pages and rows (title sync, cell edits, restores) and
+   * workspace switches run one at a time (the web server queues every write too): a second move must not walk the
+   * pages while the first one is rewriting their links, a cell edit must not land between a row's read and its rewrite,
+   * and no switch may happen halfway through a move.
+   */
+  let queue: Promise<unknown> = Promise.resolve()
+  const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = queue.then(fn, fn)
+    queue = run.catch(() => undefined)
+    return run
+  }
+
   /** Point links at a renamed page/folder/database to its new path; these writes are the app's own. */
-  async function relink(from: string, to: string): Promise<void> {
-    if (from === to) return
-    await moveHistory(need(), from, to).catch(() => undefined) // history must not block a rename
-    const r = need()
-    await rewriteLinks(r, from, to, (rel, text) => ownWrite(rel, () => fsp.writeFile(join(r, rel), text, 'utf8')))
+  async function relink(from: string, to: string, r: string = need()): Promise<void> {
+    if (from === to || r !== root) return // the workspace in which it moved, never the next one
+    await moveHistory(r, from, to).catch(() => undefined) // history must not block a rename
+    // temp file then rename, as every other page and row save: a crash or a lock mid-write leaves no cut-off page
+    // a database row keeps the created time its old file's birth time gave it (the rename gives it a new one)
+    const write = (rel: string, text: string) => ownWrite(rel, async () => {
+      const file = join(r, rel)
+      const tmp = `${file}.${process.pid}.tmp`
+      const out = await keepRowCreatedTime(file, text)
+      try { await fsp.writeFile(tmp, out, 'utf8'); await fsp.rename(tmp, file) } catch (e) { await fsp.rm(tmp, { force: true }); throw e }
+    })
+    await rewriteLinks(r, from, to, write)
+    await relinkProps(r, from, to, write).catch(() => []) // "files" cells and relation targets that name the old path
+    // the attachments folder (or a folder holding it) moved: new attachments go where the old ones now are
+    // only a config read whole (or none yet: the defaults): an unreadable file must never be overwritten with defaults
+    const cfg = join(r, '.workspace', 'config.json')
+    const c = await fsp.readFile(cfg, 'utf8').then((t) => normalizeConfig(JSON.parse(t)), (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? normalizeConfig({}) : null)).catch(() => null)
+    const att = c?.attachments.replace(/\/+$/, '')
+    if (c && att && (att === from || att.startsWith(`${from}/`))) await ownWrite('.workspace/config.json', () => writeConfig(r, { ...c, attachments: `${to}${att.slice(from.length)}/` })).catch(() => undefined)
   }
 
   /** Snapshots live in the local data folder, never inside the synced workspace. */
@@ -152,17 +187,19 @@ export function createCore(host: Host): Core {
       if (!/^https?:\/\//i.test(url)) throw new Error('Chỉ mở được liên kết http/https')
       return host.openExternal(url)
     },
-    'shell:openFile': (rel: string) => {
+    'shell:openFile': async (rel: string) => {
       // only open documents/images from the workspace, never programs or scripts
-      if (!OPENABLE.test(rel)) throw new Error('Không mở loại tệp này')
-      return host.openPath(safeJoin(need(), rel))
+      if (!OPENABLE.test(rel)) throw new Error('Không mở loại tệp này bằng ứng dụng ngoài')
+      const real = await realInside(need(), rel, true) // a link named x.png must not hand the system something else
+      if (!OPENABLE.test(real)) throw new Error('Không mở loại tệp này bằng ứng dụng ngoài')
+      return host.openPath(real)
     },
     'workspace:current': () => root,
     'workspace:recent': async () => (host.fixedWorkspace ? (root ? [root] : []) : existingOnly(await loadRecent(recentFile()))),
     'workspace:open': async (ws: string) => {
       fixed()
       if (!(await existingOnly([ws])).length) throw new Error('Thư mục không còn tồn tại')
-      await open(ws)
+      await exclusive(() => open(ws)) // after a move or rename still running in the current one
       return ws
     },
     'workspace:reveal': () => host.openPath(need()),
@@ -176,7 +213,7 @@ export function createCore(host: Host): Core {
       fixed()
       if (!oneDriveFolders().some((d) => d.toLowerCase() === parent.toLowerCase())) throw new Error('Chỉ tạo workspace mới trong thư mục OneDrive đã phát hiện')
       const ws = await createWorkspace(parent, name)
-      await open(ws)
+      await exclusive(() => open(ws)) // after a move or rename still running in the current one
       return ws
     },
     'workspace:move': async (parent?: string) => {
@@ -184,20 +221,20 @@ export function createCore(host: Host): Core {
       const to = parent ?? (await host.pickFolder('Chọn thư mục đích cho workspace'))
       if (!to) return null
       const ws = await copyWorkspace(need(), to)
-      await open(ws)
+      await exclusive(() => open(ws)) // after a move or rename still running in the current one
       return ws
     },
     'workspace:choose': async () => {
       fixed()
       const dir = await host.pickFolder('Chọn thư mục workspace (trong OneDrive)')
       if (!dir) return null
-      await open(dir)
+      await exclusive(() => open(dir))
       return dir
     },
     'shell:reveal': (rel: string) => host.showItem(safeJoin(need(), rel)),
-    'pages:delete': (rel: string) => ownWrite(rel, () => moveToTrash(need(), rel)),
+    'pages:delete': (rel: string) => exclusive(() => ownWrite(rel, () => moveToTrash(need(), rel))),
     'trash:list': () => listTrash(need()),
-    'trash:restore': (id: string) => restore(need(), id),
+    'trash:restore': (id: string) => exclusive(() => restore(need(), id)),
     'trash:purge': (id: string) => purge(need(), id),
     'journal:open': async () => {
       const rel = journalPath(new Date())
@@ -209,6 +246,22 @@ export function createCore(host: Host): Core {
       return rel
     },
     'pages:list': () => listPages(need()),
+    'files:list': (open?: string[] | null) => listTree(need(), '', undefined, Array.isArray(open) ? open : null),
+    'files:readText': (rel: string, since?: number | null) => readText(need(), rel, since),
+    // the workspace is fixed when the call arrives: a switch meanwhile must not send the text to the next one.
+    // No history snapshot: the history panel is for pages; the mtime check guards against overwriting.
+    'files:writeText': (rel: string, text: string, base?: number, force?: boolean, format?: TextFormat) => {
+      const r = need()
+      return ownWrite(rel, () => writeText(r, rel, text, base, force, format))
+    },
+    'files:create': (rel: string) => ownWrite(rel, () => createFile(need(), rel)),
+    'files:move': (rel: string, toDir: string) => exclusive(async () => {
+      const r = need()
+      const to = await moveEntry(r, rel, toDir)
+      await markOwn([rel, to], r)
+      await relink(rel, to, r).catch(() => undefined) // the move already happened: the page must follow it, links or not
+      return to
+    }),
     'pages:read': (rel: string) => readPage(need(), rel),
     'pages:write': async (rel: string, data: Record<string, unknown>, body: string) => {
       await snapshotBefore(need(), rel).catch(() => false) // history must never block saving
@@ -216,7 +269,7 @@ export function createCore(host: Host): Core {
     },
     'history:list': (rel: string) => listVersions(need(), rel),
     'history:read': (rel: string, id: string) => readVersion(need(), rel, id),
-    'history:restore': (rel: string, id: string) => ownWrite(rel, () => restoreVersion(need(), rel, id)),
+    'history:restore': (rel: string, id: string) => exclusive(() => ownWrite(rel, () => restoreVersion(need(), rel, id))),
     'sync:onedrive': () => oneDriveInfo(need()),
     'sync:status': () => syncStatus(need(), join(host.dataDir, 'index')),
     'pages:create': async (rel: string) => {
@@ -228,16 +281,17 @@ export function createCore(host: Host): Core {
     'conflicts:resolve': (c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged),
     'db:list': () => listDatabasesWithIcons(need()),
     'pages:relinkPending': (from: string, to: string, page: string, text: string) => relinkPending(need(), from, to, page, text),
-    'pages:syncTitle': async (rel: string) => {
-      const r = await ownWrite(rel, () => syncTitle(need(), rel))
-      if (r.renamed) { await markOwn([rel, r.path]); await relink(rel, r.path) }
+    'pages:syncTitle': (rel: string) => exclusive(async () => {
+      const ws = need()
+      const r = await ownWrite(rel, () => syncTitle(ws, rel))
+      if (r.renamed) { await markOwn([rel, r.path], ws); await relink(rel, r.path, ws) }
       return r
-    },
-    'pages:rename': async (rel: string, name: string) => { const to = await renameEntry(need(), rel, name); await markOwn([rel, to]); await relink(rel, to); return to },
+    }),
+    'pages:rename': (rel: string, name: string) => exclusive(async () => { const r = need(); const to = await renameEntry(r, rel, name); await markOwn([rel, to], r); await relink(rel, to, r).catch(() => undefined); return to }),
     'pages:duplicate': async (rel: string) => { const to = await duplicatePage(need(), rel); await markOwn([to]); return to },
     'pages:setIcon': (rel: string, icon: string) => ownWrite(rel, () => setPageIcon(need(), rel, icon)),
     'db:setIcon': (rel: string, icon: string) => setDatabaseIcon(need(), rel, icon),
-    'db:rename': async (rel: string, name: string) => { const to = await renameDatabase(need(), rel, name); await markOwn([rel, to]); await relink(rel, to); return to },
+    'db:rename': (rel: string, name: string) => exclusive(async () => { const r = need(); const to = await renameDatabase(r, rel, name); await markOwn([rel, to], r); await relink(rel, to, r); return to }),
     'folders:create': (rel: string) => createFolder(need(), rel),
     'db:create': (schema: Schema) => createDatabase(need(), schema),
     'db:read': (rel: string) => readDatabase(need(), rel),
@@ -245,7 +299,7 @@ export function createCore(host: Host): Core {
     'db:addRow': (rel: string, template?: string, extra?: Record<string, unknown>) => addRow(need(), rel, template, extra ?? {}),
     'db:settings': (rel: string, patch: Parameters<typeof updateSettings>[2]) => updateSettings(need(), rel, patch),
     'db:renameKey': (rel: string, from: string, to: string) => renameColumnKey(need(), rel, from, to),
-    'db:delete': (rel: string) => deleteDatabase(need(), rel),
+    'db:delete': (rel: string) => exclusive(() => deleteDatabase(need(), rel)),
     'db:validate': async (rel: string) => validateRows(await readDatabase(need(), rel)),
     'db:reveal': (rel: string) => host.openPath(safeJoin(need(), rel)),
     'db:templates': (rel: string) => listRowTemplates(need(), rel),
@@ -265,14 +319,14 @@ export function createCore(host: Host): Core {
       const made = await createDatabaseFromCsv(need(), name?.trim() || 'Nhập CSV', text)
       return { path: made.path, rows: made.rows, skipped: [] as string[], ambiguous: [] as string[], unmatched: [] as string[] }
     },
-    'db:updateCell': async (rel: string, id: string, col: string, v: unknown) => {
+    'db:updateCell': (rel: string, id: string, col: string, v: unknown) => exclusive(async () => {
       const naming = (await readConfig(need())).fileNaming
       const row = `${rel}/${id}.md`
       const next = await ownWrite(row, () => updateCell(need(), rel, id, col, v, naming))
       // a title edit can rename the row file: both names are the app's own change, not another machine's
       if (next !== id) await markOwn([row, `${rel}/${next}.md`])
       return next
-    },
+    }),
     'db:pressButton': async (rel: string, id: string, col: string) => pressButton(need(), rel, id, col, (await readConfig(need())).fileNaming),
     'db:deleteRow': (rel: string, id: string) => deleteRow(need(), rel, id),
     'search:query': async (q: string) => {

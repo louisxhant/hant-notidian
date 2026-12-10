@@ -11,6 +11,8 @@ import { Settings, loadAppearance, applyAppearance, type Appearance } from './Se
 import { SearchBox } from './SearchBox'
 import { DatabaseView } from './DatabaseView'
 import { ContextMenu, type MenuItem } from './ContextMenu'
+import { FileTree, homeOf, type FileNode, type Target } from './FileTree'
+import { TextFileView, type TextCtl } from './TextFileView'
 import { IconPicker } from './IconPicker'
 import { RowProps } from './RowProps'
 import { ConflictPanel, type Conflict } from './ConflictPanel'
@@ -25,36 +27,11 @@ import { describeSync, type Notice } from './syncNotice'
 import { isWeb } from './webapi'
 import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
-interface PageNode { name: string; path: string; isDir: boolean; icon?: string; cloudOnly?: boolean; children?: PageNode[] }
 interface Page { path: string; data: Record<string, unknown>; body: string; key?: string } // key: the path it was opened under, kept across a rename
-
-type Target = { kind: 'page' | 'folder' | 'db'; path: string; name: string; icon?: string }
-
-function Tree({ nodes, active, onOpen, onMenu }: { nodes: PageNode[]; active: string | null; onOpen: (p: string) => void; onMenu: (e: React.MouseEvent, t: Target) => void }) {
-  return (
-    <>
-      {nodes.map((n) =>
-        n.isDir ? (
-          <details key={n.path} open>
-            <summary className="node" onContextMenu={(e) => onMenu(e, { kind: 'folder', path: n.path, name: n.name })}>{n.name}</summary>
-            <div style={{ paddingLeft: 16 }}>
-              <Tree nodes={n.children ?? []} active={active} onOpen={onOpen} onMenu={onMenu} />
-            </div>
-          </details>
-        ) : (
-          <button key={n.path} className={'node' + (n.path === active ? ' active' : '')} onClick={() => onOpen(n.path)}
-            onContextMenu={(e) => onMenu(e, { kind: 'page', path: n.path, name: n.name, icon: n.icon })}>
-            <span className="nodeicon" aria-hidden="true">{n.icon ?? '📄'}</span>{n.name}{n.cloudOnly && <span className="cloudmark" title={tr('Chỉ có trên đám mây (OneDrive): mở để tải về')}>☁</span>}
-          </button>
-        )
-      )}
-    </>
-  )
-}
 
 const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
-type View = 'page' | 'db' | 'settings' | 'conflicts' | 'trash' | 'newdb' | 'onboarding'
+type View = 'page' | 'text' | 'db' | 'settings' | 'conflicts' | 'trash' | 'newdb' | 'onboarding'
 
 const pickOpts = (c: EditorOpts): EditorOpts => ({ markdownShortcuts: c.markdownShortcuts, autoClose: c.autoClose, linkPreview: c.linkPreview, spellcheck: c.spellcheck })
 
@@ -68,7 +45,19 @@ export function App() {
   const [settingsTab, setSettingsTab] = useState<'appearance' | 'sync' | undefined>(undefined)
   const [settingsVisit, setSettingsVisit] = useState(0) // remounts Settings so a requested tab applies
   const [switcher, setSwitcher] = useState(false)
-  const [tree, setTree] = useState<PageNode[]>([])
+  const [tree, setTree] = useState<FileNode[]>([])
+  const [openDirs, setOpenDirsState] = useState<Set<string>>(() => new Set()) // folders start collapsed
+  const openRef = useRef<Set<string>>(openDirs) // what the next tree load reads: set at once, not at the next render
+  const treeSeq = useRef(0)
+  /** Change the open folders; a folder just opened has its contents loaded. */
+  const setOpenDirs = (next: Set<string>) => {
+    const added = [...next].some((d) => !openRef.current.has(d))
+    openRef.current = next
+    setOpenDirsState(next)
+    if (added) void loadTree().catch(() => undefined)
+  }
+  const [textPath, setTextPath] = useState<string | null>(null) // open text file that is not a page
+  const textCtl = useRef<TextCtl | null>(null)
   const [page, setPage] = useState<Page | null>(null)
   const [status, setStatus] = useState('')
   const [conflicts, setConflicts] = useState<Conflict[]>([])
@@ -117,20 +106,37 @@ export function App() {
   const titleTimer = useRef<number | undefined>(undefined)
   const pending = useRef<{ path: string; data: Record<string, unknown>; md: string } | null>(null)
 
-  const refresh = useCallback(async () => {
-    setTree(await window.api.listPages())
+  /** The "Thư mục" tree, with the contents of the open folders only; an older answer never replaces a newer one. */
+  const loadTree = useCallback(async (): Promise<FileNode[]> => {
+    const seq = ++treeSeq.current
+    const t = await window.api.listFiles([...openRef.current])
+    if (seq === treeSeq.current) setTree(t)
+    return t
+  }, [])
+  const refresh = useCallback(async (): Promise<FileNode[]> => {
+    const t = await loadTree()
     setConflicts(await window.api.listConflicts())
     setDbs(await window.api.listDatabases())
     setInOneDrive((await window.api.oneDrive()).inOneDrive)
+    return t
   }, [])
 
   /** Write a not-yet-saved edit right now (used before switching page or workspace). */
+  const busy = useRef(false) // a rename or move runs: one at a time, and navigation waits
+  const inFollow = useRef(false)
+  const nav = useRef(0) // counts what the user opened (page, file, database, view): a late default must not replace it
+  const writing = useRef<Promise<void>>(Promise.resolve())
   const flush = useCallback(async () => {
+    await textCtl.current?.flush()
     window.clearTimeout(timer.current)
+    // a save still running (started by the debounce timer) must land before a rename/move or a switch goes ahead
+    await writing.current
     const p = pending.current
-    // while its page (or a folder above it) is being renamed, hold the edit: it is saved under the new path afterwards
+    // while a rename or move runs, hold the edit: it is saved afterwards, under the page's new path if it moved
     const m = moving.current
-    if (p && m && (p.path === m || p.path.startsWith(`${m}/`))) return
+    // (any page: one that links to what is moving gets its links rewritten on disk meanwhile, and this text, saved
+    // now, would bring the old links back; afterwards it gets the same rewrite through relinkPending)
+    if (p && m) return
     pending.current = null
     // an edit queued under a path that was just renamed belongs to the page's new path
     const r = renamed.current
@@ -139,7 +145,11 @@ export function App() {
       // the files got their links rewritten by the rename; this text, typed meanwhile, gets the same
       p.md = await window.api.relinkPending(r.from, r.to, p.path, p.md).catch(() => p.md)
     }
-    if (p) await window.api.writePage(p.path, p.data, p.md)
+    if (p) {
+      const w = window.api.writePage(p.path, p.data, p.md)
+      writing.current = w.then(() => undefined, () => undefined)
+      await w
+    }
   }, [])
 
   const loadPlaces = async () => {
@@ -157,28 +167,50 @@ export function App() {
     setNotices([])
     setPage(null)
     setOpenDb(null)
+    setTextPath(null)
+    setOpenDirs(new Set())
     setView('page')
     setSwitcher(false)
     await loadPlaces()
-    await refresh()
+    const since = nav.current
+    await openHome(await refresh(), since)
   }
-  const choose = async () => {
-    await flush() // save the old workspace's pending edit before the root changes
-    const r = await window.api.chooseWorkspace()
+  /**
+   * Save the old workspace's pending edits, then hold the open text file while the root changes: nothing typed now may
+   * be saved into the next workspace. `pick` gives the workspace to enter (null: none, the text file is editable again).
+   */
+  const leaveFor = async (pick: () => Promise<string | null>) => {
+    // a move or rename still running belongs to this workspace: its edits and links must land here, not in the next one
+    if (busy.current) throw new Error(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp'))
+    await flush()
+    textCtl.current?.pause()
+    let r: string | null = null
+    try { r = await pick() } finally { if (!r) textCtl.current?.moved('', null) }
     if (r) await enter(r)
+    return r
   }
+  const choose = () => leaveFor(() => window.api.chooseWorkspace()).then(() => undefined, (e: Error) => setStatus(e.message))
   const switchTo = async (ws: string) => {
     try {
-      await flush()
-      await enter(await window.api.openWorkspace(ws))
+      await leaveFor(() => window.api.openWorkspace(ws))
     } catch (e) {
       setStatus((e as Error).message)
     }
   }
   // set while the open page is a row of a database (path of that database)
   const [rowDb, setRowDb] = useState<string | null>(null)
+  /** A workspace with an index.md at its root opens on it; otherwise nothing is opened, as before. */
+  /** index.md at the root, unless the user opened something else while the workspace was loading. */
+  const openHome = async (t: FileNode[], since: number) => {
+    if (nav.current !== since) return
+    const home = homeOf(t)
+    if (home) await open(home).catch(() => undefined)
+  }
   const open = async (p: string, db: string | null = null) => {
+    if (busy.current && !inFollow.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
+    nav.current++
     await flush()
+    setTextPath(null)
     setOutline([])
     setPage(await window.api.readPage(p))
     // reopening a row of the same database (version restore, reload after a sync) keeps the row header
@@ -188,13 +220,18 @@ export function App() {
     setStatus('')
   }
   const openDatabase = async (path: string) => {
+    if (busy.current && !inFollow.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
+    nav.current++
     await flush()
     setPage(null)
+    setTextPath(null)
     setOpenDb(path)
     setView('db')
   }
   const addWorkspace = async () => {
+    if (busy.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
     await flush()
+    setTextPath(null)
     setSwitcher(false)
     setOnboardMode('add')
     setStatus('')
@@ -209,24 +246,25 @@ export function App() {
   }
   const moveWorkspace = async (parent?: string) => {
     try {
-      await flush()
-      const r = await window.api.moveWorkspace(parent)
-      if (r) { await enter(r); setStatus(tr('Đã sao chép workspace sang {path}. Bản cũ vẫn còn nguyên.', { path: r })) }
+      const r = await leaveFor(() => window.api.moveWorkspace(parent))
+      if (r) { setStatus(tr('Đã sao chép workspace sang {path}. Bản cũ vẫn còn nguyên.', { path: r })) }
     } catch (e) {
       setStatus((e as Error).message)
     }
   }
   const createWorkspace = async (parent: string, name: string) => {
     try {
-      await flush()
-      await enter(await window.api.createWorkspace(parent, name))
+      await leaveFor(() => window.api.createWorkspace(parent, name))
     } catch (e) {
       setStatus((e as Error).message)
     }
   }
   const go = async (v: View) => {
+    if (busy.current && !inFollow.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
+    nav.current++
     await flush()
     setPage(null)
+    setTextPath(null)
     setOpenDb(null)
     setView(v)
   }
@@ -241,20 +279,50 @@ export function App() {
     const rel = folder ? `${folder}/${name}.md` : `${name}.md`
     try {
       const made = await window.api.createPage(rel)
+      if (folder) reveal(folder)
       await refresh()
       await open(made)
     } catch (e) {
       setStatus((e as Error).message)
     }
   }
-  const journal = async () => {
-    try {
-      const rel = await window.api.openJournal()
-      await refresh()
-      await open(rel)
-    } catch (e) {
-      setStatus((e as Error).message)
-    }
+  /** Open a file of the "Thư mục" section: pages in the editor, other text in the text editor, the rest with the system/browser viewer. */
+  const openText = async (p: string) => {
+    if (busy.current && !inFollow.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
+    nav.current++
+    await flush()
+    setPage(null)
+    setOpenDb(null)
+    setTextPath(p)
+    setView('text')
+    setStatus('')
+  }
+  // a type the desktop app does not hand to other programs is shown in Explorer instead
+  const openExternal = (p: string) => {
+    window.api.openFile(p).catch((e) => {
+      setStatus(errText(e))
+      if (!web) window.api.reveal(p).catch(() => undefined)
+    })
+  }
+  const openNode = (n: FileNode) => {
+    // act: a failure (unsaved text that cannot be saved) is shown instead of the click doing nothing
+    if (n.kind === 'page') void act(() => open(n.path))
+    // text, or a file with no extension (README, LICENSE…): the text view checks and offers the system app otherwise
+    else if (n.kind === 'text' || !/\.[^./]+$/.test(n.name)) void act(() => openText(n.path))
+    else openExternal(n.path)
+  }
+  const toggleDir = (dir: string, open?: boolean) => {
+    const next = new Set(openRef.current)
+    if (open ?? !next.has(dir)) next.add(dir)
+    else next.delete(dir)
+    setOpenDirs(next)
+  }
+  /** Open a folder and every folder above it (after creating something inside it). */
+  const reveal = (dir: string) => {
+    const next = new Set(openRef.current)
+    const parts = dir.split('/').filter(Boolean)
+    for (let i = 1; i <= parts.length; i++) next.add(parts.slice(0, i).join('/'))
+    setOpenDirs(next)
   }
   const deletePage = async () => {
     if (!page || !window.confirm(tr('Chuyển “{path}” vào thùng rác?', { path: page.path }))) return
@@ -271,30 +339,110 @@ export function App() {
     e.stopPropagation()
     setMenu({ x: e.clientX, y: e.clientY, target })
   }
+  // IPC errors arrive as "Error invoking remote method 'x': Error: <message>"; show only the message
+  const errText = (err: unknown) => (err as Error).message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
   const act = async (fn: () => Promise<unknown>) => {
-    // IPC errors arrive as "Error invoking remote method 'x': Error: <message>"; show only the message
-    try { await fn() } catch (err) { setStatus((err as Error).message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')) }
+    try { await fn() } catch (err) { setStatus(errText(err)) }
   }
+  /** After a rename or move from `from` to `to`: whatever was open there stays open under its new path. */
+  const follow = async (from: string, to: string, shown: string | null) => {
+    const under = (p: string) => p === from || p.startsWith(`${from}/`)
+    const moved = (p: string) => to + p.slice(from.length)
+    setOpenDirs(new Set([...openRef.current].map((d) => (under(d) ? moved(d) : d))))
+    // what is open takes its new path at once, before anything that can fail or take long: an edit typed from now on
+    // is saved there, never at the old path (which would bring the file back)
+    let reopen: (() => Promise<void>) | null = null
+    if (openDb && under(openDb)) { const n = moved(openDb); setOpenDb(n); reopen = () => openDatabase(n) }
+    else if (page && under(page.path)) {
+      const n = moved(page.path)
+      const db = rowDb && under(rowDb) ? moved(rowDb) : rowDb
+      setPage((p) => (p ? { ...p, path: n, key: p.key ?? p.path } : p))
+      reopen = () => open(n, db)
+    } else if (textPath && under(textPath)) {
+      const next = moved(textPath)
+      // renamed to .md: it is a page now, edited in the page editor; the text view, frozen, holds nothing unsaved and
+      // stays frozen until it is gone
+      if (next.endsWith('.md')) reopen = () => open(next)
+      else {
+        // the text view takes the new path before it is remounted there: typing resumes, saved at the new path
+        textCtl.current?.moved(from, to)
+        setTextPath(next)
+      }
+    }
+    // a failed refresh (network, a folder that cannot be read) leaves the tree as it was, not the open page behind
+    try { await refresh() } catch (e) { setStatus(errText(e)) }
+    inFollow.current = true // these opens are the move's own, not the user's: let them through while it runs
+    try {
+      if (reopen) await reopen()
+      else if (page && shown !== null && (await window.api.readPage(page.path)).body !== shown) { setPage(null); await open(page.path, rowDb) } // its links were rewritten
+    } finally { inFollow.current = false }
+  }
+  /**
+   * One rename or move at a time, start to end: what is open stays put while it runs (navigation waits for it), a
+   * held edit follows the new path even when refreshing afterwards fails.
+   */
+  const relocate = async (from: string, run: () => Promise<string>, after?: (to: string) => void) => {
+    if (busy.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
+    busy.current = true
+    try {
+      await flush()
+      const shown = page ? (await window.api.readPage(page.path)).body : null
+      moving.current = from
+      let to: string | null = null
+      try {
+        try {
+          // what the text view still holds (typed while the flush above was writing) is saved where the file is now,
+          // while it is still a text file (renamed to .md it could no longer be saved as text)
+          await textCtl.current?.freeze()
+          to = await run()
+          renamed.current = { from, to } // edits typed during or just after it follow the page
+        } finally {
+          moving.current = null
+          if (!to) textCtl.current?.moved(from, null) // it failed: the text file is editable again where it is
+        }
+        after?.(to)
+        await follow(from, to, shown)
+      } finally {
+        if (to) textCtl.current?.moved(from, to)
+        // whatever failed (the move itself, or refreshing after it): an edit held meanwhile is saved now, under the new
+        // path with links rewritten when it moved; then a new page at the old name keeps its own path
+        try { await flush() } catch (e) { if (to) throw e } finally { renamed.current = null }
+      }
+    } finally {
+      busy.current = false
+    }
+  }
+  /** Drag and drop in the "Thư mục" section. */
+  const moveTo = (from: string, toDir: string) => act(() => relocate(from, () => window.api.moveEntry(from, toDir), () => { if (toDir) reveal(toDir) }))
+  const copyPath = (rel: string, full: boolean) => act(async () => {
+    const text = full && !web ? `${root}${root?.includes('\\') ? '\\' : '/'}${rel.split('/').join(root?.includes('\\') ? '\\' : '/')}` : rel
+    await navigator.clipboard.writeText(text)
+    setStatus(tr('Đã sao chép: {path}', { path: text }))
+  })
+  const newFile = (folder: string) => act(async () => {
+    const name = (await askText(tr('Tên tệp mới (kèm đuôi, ví dụ ghi-chu.txt)')))?.trim()
+    if (!name) return
+    // no extension: a new page, as "+ Trang mới"
+    if (!/\.[^./]+$/.test(name) || /\.md$/i.test(name)) {
+      const made = await window.api.createPage(folder ? `${folder}/${name.replace(/\.md$/i, '')}.md` : `${name.replace(/\.md$/i, '')}.md`)
+      if (folder) reveal(folder)
+      await refresh()
+      await open(made)
+      return
+    }
+    const made = await window.api.createFile(folder ? `${folder}/${name}` : name)
+    if (folder) reveal(folder)
+    const t = await refresh()
+    const find = (ns: FileNode[]): FileNode | undefined => ns.reduce<FileNode | undefined>((hit, n) => hit ?? (n.path === made ? n : n.children ? find(n.children) : undefined), undefined)
+    const node = find(t)
+    if (node) openNode(node)
+  })
   /** Rename keeps the open page/database open under its new path. */
   const renameTarget = (t: Target) => act(async () => {
+    if (busy.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
     const name = (await askText(tr('Tên mới'), t.name))?.trim()
     if (!name || name === t.name) return
-    await flush()
-    const shown = page ? (await window.api.readPage(page.path)).body : null
-    moving.current = t.path
-    let to: string
-    try {
-      to = t.kind === 'db' ? await window.api.renameDatabase(t.path, name) : await window.api.renameEntry(t.path, name)
-      renamed.current = { from: t.path, to } // edits typed during or just after the rename follow the page
-    } finally {
-      moving.current = null
-    }
-    await refresh()
-    if (openDb && (openDb === t.path || openDb.startsWith(`${t.path}/`))) await openDatabase(to + openDb.slice(t.path.length))
-    else if (page && (page.path === t.path || page.path.startsWith(`${t.path}/`))) await open(to + page.path.slice(t.path.length), rowDb && rowDb.startsWith(t.path) ? to + rowDb.slice(t.path.length) : rowDb)
-    else if (page && shown !== null && (await window.api.readPage(page.path)).body !== shown) { setPage(null); await open(page.path, rowDb) } // its links were rewritten
-    await flush()
-    renamed.current = null // the editor now uses the new path; a new page at the old name must keep its own
+    await relocate(t.path, () => (t.kind === 'db' ? window.api.renameDatabase(t.path, name) : window.api.renameEntry(t.path, name)))
   })
   const setIcon = (t: Target, icon: string) => act(async () => {
     await flush()
@@ -305,15 +453,23 @@ export function App() {
     if (t.kind === 'db' && openDb === t.path) setDbIconTick((n) => n + 1)
   })
   const trashTarget = (t: Target) => act(async () => {
+    if (busy.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
     if (t.kind === 'db') {
       if (!window.confirm(tr('Chuyển database “{name}” và mọi dòng của nó vào thùng rác?', { name: t.name }))) return
       if (page && page.path.startsWith(`${t.path}/`)) { window.clearTimeout(timer.current); pending.current = null; setPage(null); setRowDb(null) }
+      await writing.current
       await window.api.deleteDatabase(t.path)
       if (openDb === t.path) { setOpenDb(null); setView('page') }
     } else {
       if (!window.confirm(tr('Chuyển “{path}” vào thùng rác?', { path: t.path }))) return
       if (page && (page.path === t.path || page.path.startsWith(`${t.path}/`))) { window.clearTimeout(timer.current); pending.current = null; setPage(null); setRowDb(null) }
       if (openDb && openDb.startsWith(`${t.path}/`)) { setOpenDb(null); setView('page') }
+      if (textPath && (textPath === t.path || textPath.startsWith(`${t.path}/`))) {
+        textCtl.current?.discard()
+        await textCtl.current?.flush() // nothing left to save: waits for a write still running, so the file is not brought back
+        setTextPath(null); setView('page')
+      }
+      await writing.current // a page save still running must not bring the page back after it went to the trash
       await window.api.deletePage(t.path)
     }
     await refresh()
@@ -322,19 +478,28 @@ export function App() {
     const name = (await askText(tr('Tên thư mục mới')))?.trim()
     if (!name) return
     await window.api.createFolder(parent ? `${parent}/${name}` : name)
+    if (parent) reveal(parent)
     await refresh()
   })
   const menuItems = (t: Target | null): MenuItem[] => {
     if (!t) return [
       { label: tr('+ Trang mới'), onClick: () => void newPage() },
+      { label: tr('+ Tệp mới…'), onClick: () => void newFile('') },
       { label: tr('+ Thư mục mới'), onClick: () => void newFolder('') },
       { label: tr('+ Database mới'), onClick: () => void go('newdb') }
     ]
     const iconItem = { label: tr('Đổi icon…'), onClick: () => setIconFor({ x: menu?.x ?? 200, y: menu?.y ?? 200, target: t }) }
+    const pathItems: MenuItem[] = [
+      { label: tr('Sao chép đường dẫn'), onClick: () => void copyPath(t.path, true) },
+      ...(web ? [] : [{ label: tr('Sao chép đường dẫn tương đối'), onClick: () => void copyPath(t.path, false) }])
+    ]
     if (t.kind === 'folder') return [
-      { label: tr('+ Trang mới trong thư mục'), onClick: () => void newPage(t.path) },
+      { label: openDirs.has(t.path) ? tr('Thu gọn') : tr('Mở rộng'), onClick: () => toggleDir(t.path) },
+      { label: tr('+ Trang mới trong thư mục'), onClick: () => void newPage(t.path), separator: true },
+      { label: tr('+ Tệp mới…'), onClick: () => void newFile(t.path) },
       { label: tr('+ Thư mục con'), onClick: () => void newFolder(t.path) },
       { label: tr('Đổi tên…'), onClick: () => void renameTarget(t), separator: true },
+      ...pathItems,
       ...(web ? [] : [{ label: tr('Mở trong Explorer'), onClick: () => void window.api.reveal(t.path) }]),
       { label: tr('Chuyển vào thùng rác'), onClick: () => void trashTarget(t), danger: true, separator: true }
     ]
@@ -345,11 +510,20 @@ export function App() {
       ...(web ? [] : [{ label: tr('Mở thư mục'), onClick: () => void window.api.revealDatabase(t.path) }]),
       { label: tr('Chuyển vào thùng rác'), onClick: () => void trashTarget(t), danger: true, separator: true }
     ]
+    if (t.kind === 'file') return [
+      { label: tr('Mở'), onClick: () => openNode({ name: t.name, path: t.path, isDir: false, kind: t.text ? 'text' : 'file' }) },
+      ...(t.text || !/\.[^./]+$/.test(t.name) ? [{ label: tr('Mở bằng ứng dụng mặc định'), onClick: () => openExternal(t.path) }] : []),
+      { label: tr('Đổi tên…'), onClick: () => void renameTarget(t), separator: true },
+      ...pathItems,
+      ...(web ? [] : [{ label: tr('Mở trong Explorer'), onClick: () => void window.api.reveal(t.path) }]),
+      { label: tr('Chuyển vào thùng rác'), onClick: () => void trashTarget(t), danger: true, separator: true }
+    ]
     return [
       { label: tr('Mở'), onClick: () => void open(t.path) },
       { label: tr('Đổi tên…'), onClick: () => void renameTarget(t), separator: true },
       iconItem,
       { label: tr('Nhân bản'), onClick: () => void act(async () => { await flush(); const to = await window.api.duplicatePage(t.path); await refresh(); await open(to) }) },
+      ...pathItems,
       ...(web ? [] : [{ label: tr('Mở trong Explorer'), onClick: () => void window.api.reveal(t.path) }]),
       { label: tr('Chuyển vào thùng rác'), onClick: () => void trashTarget(t), danger: true, separator: true }
     ]
@@ -372,7 +546,7 @@ export function App() {
   const followTitle = useCallback((path: string) => {
     window.clearTimeout(titleTimer.current)
     titleTimer.current = window.setTimeout(async () => {
-      if (pending.current) return // still typing: the next save tries again
+      if (pending.current || busy.current) return // still typing, or a move runs: the next save tries again
       try {
         const r = await window.api.syncTitle(path)
         if (r.taken) setStatus(tr('Đã có trang cùng tên, giữ tên file cũ'))
@@ -410,7 +584,15 @@ export function App() {
   useEffect(() => {
     if (!root) return
     let queued: number | undefined // a bulk import raises one event per file: refresh once after them
+    let treeQueued: number | undefined
     const off = window.api.onSyncEvent((e) => {
+      textCtl.current?.changed() // the open text file may be among the changes: reloaded when nothing is unsaved
+      if (e.kind === 'files-changed') {
+        // a photo or a PDF came or went: the tree only, not the conflicts, databases and OneDrive status
+        window.clearTimeout(treeQueued)
+        treeQueued = window.setTimeout(() => void loadTree().catch(() => undefined), 500)
+        return
+      }
       const n = describeSync(e, pageRef.current?.path ?? null, pending.current !== null)
       window.clearTimeout(queued)
       queued = window.setTimeout(() => void refresh(), 500)
@@ -419,8 +601,8 @@ export function App() {
       setNotices((l) => [...l.slice(-3), { ...n, id }])
       window.setTimeout(() => setNotices((l) => l.filter((x) => x.id !== id)), n.warn ? 20000 : 8000)
     })
-    return () => { window.clearTimeout(queued); off() }
-  }, [root, refresh])
+    return () => { window.clearTimeout(queued); window.clearTimeout(treeQueued); off() }
+  }, [root, refresh, loadTree])
   useEffect(() => { window.api.whoami().then(setMe, () => undefined) }, [])
   useEffect(() => {
     setThreads([]); setFocusThread(null)
@@ -439,9 +621,10 @@ export function App() {
       setLinkStyle(cfg.linkStyle)
       setEditorOpts(pickOpts(cfg))
       setKeymap(await window.api.readKeymap())
-      await refresh()
+      const since = nav.current
+      await openHome(await refresh(), since)
     })
-  }, [refresh])
+  }, [refresh]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     applyAppearance(appearance)
@@ -515,37 +698,36 @@ export function App() {
           )}
         </div>
         <button onClick={() => setSearching(true)}>{tr('Tìm kiếm')} <span style={{ float: 'right', color: 'var(--muted)' }}>{keymap.search ? displayKey(keymap.search, isMac) : ''}</span></button>
-        <button onClick={journal}>{tr('Nhật ký hôm nay')}</button>
         <button onClick={() => void newPage()}>{tr('+ Trang mới')}</button>
-        <button onClick={() => go('newdb')}>{tr('+ Database mới')}</button>
+        <button onClick={() => void act(() => go('newdb'))}>{tr('+ Database mới')}</button>
         {conflicts.length > 0 && (
-          <button className="warnbtn" onClick={() => go('conflicts')}>
+          <button className="warnbtn" onClick={() => act(() => go('conflicts'))}>
             {tr('⚠ {n} xung đột cần xử lý', { n: conflicts.length })}
           </button>
         )}
-        <button onClick={refresh}>{tr('Làm mới')}</button>
+        <button onClick={() => void refresh()}>{tr('Làm mới')}</button>
         {dbs.length > 0 && <div className="ws">{tr('Database')}</div>}
         {dbs.map((d) => (
-          <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => openDatabase(d.path)}
+          <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => void act(() => openDatabase(d.path))}
             onContextMenu={(e) => showMenu(e, { kind: 'db', path: d.path, name: d.name, icon: d.icon })}>
             <span className="nodeicon" aria-hidden="true">{d.icon ?? '▦'}</span>{d.name}
           </button>
         ))}
-        <Tree nodes={tree} active={page?.path ?? null} onOpen={open} onMenu={showMenu} />
+        <FileTree nodes={tree} active={page?.path ?? textPath} openDirs={openDirs} onToggle={toggleDir} onOpen={openNode} onMenu={showMenu} onMove={(from, to) => void moveTo(from, to)} />
         <div className="side-gap" onContextMenu={(e) => showMenu(e, null)} />
         <div style={{ marginTop: 'auto' }} className="side-foot">
           {!web && inOneDrive !== null && (
             <div className="syncline" role="status">{inOneDrive ? tr('✓ Trong thư mục OneDrive') : tr('⚠ Không nằm trong OneDrive')}</div>
           )}
-          <button onClick={() => go('trash')}>{tr('Thùng rác')}</button>
-          <button onClick={() => { setSettingsTab(undefined); void go('settings') }}>{tr('Cài đặt')}</button>
+          <button onClick={() => void act(() => go('trash'))}>{tr('Thùng rác')}</button>
+          <button onClick={() => { setSettingsTab(undefined); void act(() => go('settings')) }}>{tr('Cài đặt')}</button>
         </div>
       </nav>}
       {side.open && <div className="resizer" role="separator" aria-orientation="vertical" aria-label={tr('Kéo để đổi độ rộng')} title={tr('Kéo để đổi độ rộng, bấm đúp để về mặc định')} aria-valuenow={side.width} aria-valuemin={side.min} aria-valuemax={side.max} tabIndex={0} onPointerDown={side.startDrag} onKeyDown={side.onKey} onDoubleClick={side.reset} />}
       <main className="main">
         {!side.open && <button className="ghost panelopen" title={`${tr('Hiện thanh bên')} (Ctrl+\\)`} aria-label={`${tr('Hiện thanh bên')} (Ctrl+\\)`} onClick={() => side.setOpen(true)}>»</button>}
         {view === 'settings' ? (
-          <Settings key={settingsVisit} initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} lang={lang} onLang={changeLang} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle); setEditorOpts(pickOpts(c)) }} onDataChanged={refresh} onOpenConflicts={() => go('conflicts')} />
+          <Settings key={settingsVisit} initialTab={settingsTab} onMove={async () => { setOnboardMode('move'); setStatus(''); await loadPlaces(); setView('onboarding') }} keymap={keymap} onKeymap={setKeymap} appearance={appearance} onAppearance={setAppearance} lang={lang} onLang={changeLang} onConfig={(c) => { setDebounceMs(c.saveDebounceMs); setLinkStyle(c.linkStyle); setEditorOpts(pickOpts(c)) }} onDataChanged={refresh} onOpenConflicts={() => act(() => go('conflicts'))} />
         ) : view === 'onboarding' ? (
           <>
           {status && <p role="alert" className="status">{status}</p>}
@@ -566,6 +748,11 @@ export function App() {
           <NewDatabase onCreate={createDb} onCancel={() => setView('page')} onImported={async (p) => { await refresh(); await openDatabase(p) }} />
         ) : view === 'trash' ? (
           <TrashView onChanged={refresh} />
+        ) : view === 'text' && textPath ? (
+          <>
+            <TextFileView key={textPath} path={textPath} debounceMs={debounceMs} register={(c) => { textCtl.current = c }} onOpenExternal={() => openExternal(textPath)} />
+            {status && <p role="alert" className="status">{status}</p>}
+          </>
         ) : view === 'db' && openDb ? (
           <DatabaseView key={`${openDb}#${dbIconTick}`} path={openDb} onIcon={(x, y, icon) => setIconFor({ x, y, target: { kind: 'db', path: openDb, name: openDb, icon } })} onDeleted={() => { setOpenDb(null); setView('page'); void refresh() }} onOpenRow={(id) => void open(`${openDb}/${id}.md`, openDb)} />
         ) : page ? (
@@ -630,7 +817,7 @@ export function App() {
         {notices.map((n) => (
           <div key={n.id} className={'toast' + (n.warn ? ' warn' : '')}>
             <span>{n.text}</span>
-            {n.action === 'conflicts' && <button onClick={() => { setNotices([]); void go('conflicts') }}>Xem</button>}
+            {n.action === 'conflicts' && <button onClick={() => { setNotices([]); void act(() => go('conflicts')) }}>Xem</button>}
             {n.action === 'settings' && <button onClick={() => { setNotices([]); setSettingsTab('sync'); setSettingsVisit((v) => v + 1); void go('settings') }}>{tr('Mở cài đặt')}</button>}
             {n.action === 'reload' && <button onClick={() => reload(n.path!)}>{tr('Tải lại')}</button>}
             <button aria-label={tr('Đóng thông báo')} onClick={() => setNotices((l) => l.filter((x) => x.id !== n.id))}>✕</button>
@@ -645,8 +832,8 @@ export function App() {
           pagesOnly={!!picker}
           onOpen={(p, kind) => {
             setSearching(false)
-            if (picker) { picker(p); setPicker(null) } else if (kind === 'db') void openDatabase(p)
-            else void open(p)
+            if (picker) { picker(p); setPicker(null) } else if (kind === 'db') void act(() => openDatabase(p))
+            else void act(() => open(p))
           }}
         />
       )}

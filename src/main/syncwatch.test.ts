@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { mkdtempSync, writeFileSync, mkdirSync } from 'fs'
+import { mkdtempSync, renameSync, writeFileSync, mkdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { diffStatus, startSyncWatch, type SyncEvent, type SyncWatch } from './syncwatch'
@@ -50,6 +50,36 @@ describe('startSyncWatch', () => {
     await until(() => events.some((e) => e.kind === 'page-changed'))
     await new Promise((r) => setTimeout(r, 300))
     expect(events.filter((e) => e.kind === 'page-changed')).toEqual([{ kind: 'page-changed', path: 'Dự án/Khác.md' }])
+  })
+
+  it('tells the tree when a file that is not a page arrives, once for a batch, never for hidden folders', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sw-'))
+    mkdirSync(join(root, 'assets'))
+    mkdirSync(join(root, '.workspace'))
+    const events: SyncEvent[] = []
+    w = startSyncWatch(root, { indexDir: '', onEvent: (e) => events.push(e), status: async () => st(), debounceMs: 60 })
+    await new Promise((r) => setTimeout(r, 100))
+    writeFileSync(join(root, '.workspace', 'x.json'), '{}')
+    await new Promise((r) => setTimeout(r, 200))
+    expect(events.filter((e) => e.kind === 'files-changed')).toEqual([])
+    writeFileSync(join(root, 'assets', 'a.png'), 'a')
+    writeFileSync(join(root, 'assets', 'b.png'), 'b')
+    await until(() => events.some((e) => e.kind === 'files-changed'))
+    await new Promise((r) => setTimeout(r, 200))
+    expect(events.filter((e) => e.kind === 'files-changed')).toEqual([{ kind: 'files-changed' }])
+  })
+
+  it('the app’s own saves (temp file then rename, a text file written) raise no files-changed', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sw-'))
+    const events: SyncEvent[] = []
+    w = startSyncWatch(root, { indexDir: '', onEvent: (e) => events.push(e), status: async () => st(), debounceMs: 60 })
+    await new Promise((r) => setTimeout(r, 100))
+    await w.ownWrite('a.md', async () => { writeFileSync(join(root, 'a.md.4242.tmp'), 'x'); renameSync(join(root, 'a.md.4242.tmp'), join(root, 'a.md')) })
+    await w.ownWrite('ghi.txt', async () => { writeFileSync(join(root, 'ghi.txt.4242.tmp'), 'y'); renameSync(join(root, 'ghi.txt.4242.tmp'), join(root, 'ghi.txt')) })
+    await new Promise((r) => setTimeout(r, 400))
+    expect(events.filter((e) => e.kind === 'files-changed')).toEqual([])
+    writeFileSync(join(root, 'ghi.txt'), 'từ máy khác')
+    await until(() => events.some((e) => e.kind === 'files-changed'))
   })
 
   it('reports another machine’s change that lands right after the app’s save', async () => {
