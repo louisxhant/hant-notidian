@@ -136,6 +136,17 @@ kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side
 .ProseMirror pre code { background:transparent; padding:0 }
 .ProseMirror a { color:var(--accent) }
 .ProseMirror a:hover { color:var(--accent-strong) }
+.ProseMirror .bareurl { color:var(--accent); text-decoration:underline; text-underline-offset:2px }
+.ProseMirror .bareurl:hover { color:var(--accent-strong) }
+.linkedit { position:fixed; z-index:30; width:min(360px, 92vw); background:var(--bg); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px var(--shadow); padding:12px; display:flex; flex-direction:column; gap:10px }
+.linkedit label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted) }
+.linkedit input { font:inherit; font-size:14px; color:var(--text); padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg) }
+.linkedit input:focus { outline:none; border-color:var(--accent) }
+.linkeditbtns { display:flex; gap:6px; align-items:center }
+.linkeditbtns span { flex:1 }
+.linkeditbtns button { padding:5px 12px; border:1px solid var(--line); background:var(--bg); color:var(--text); border-radius:8px; font:inherit; cursor:pointer; min-height:32px }
+.linkeditbtns button.primary { background:var(--accent); color:var(--on-accent); border-color:var(--accent) }
+.linkeditbtns button.danger { color:var(--danger) }
 .ProseMirror img { max-width:100%; height:auto; border-radius:8px }
 .ProseMirror img.ProseMirror-selectednode { outline:2px solid var(--accent) }
 /* Markdown tables (GFM): a wide table scrolls sideways inside the page instead of widening it */

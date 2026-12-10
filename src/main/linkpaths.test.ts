@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeRel, resolveFromPage, relFromPage, findPage, extractLinks, wikiLinkAt, wikiLinkRangeAt } from './linkpaths'
+import { normalizeRel, resolveFromPage, relFromPage, findPage, extractLinks, wikiLinkAt, wikiLinkRangeAt, findUrls, urlRangeAt } from './linkpaths'
 
 describe('normalizeRel / resolveFromPage', () => {
   it('collapses dots and refuses to escape the root', () => {
@@ -68,5 +68,14 @@ describe('extractLinks / wikiLinkAt', () => {
   it('gives where the wiki link under an offset starts and ends', () => {
     expect(wikiLinkRangeAt('a [[Trang|tên]] b', 4)).toEqual({ name: 'Trang', start: 2, end: 15 })
     expect(wikiLinkRangeAt('a b', 1)).toBeNull()
+  })
+})
+
+describe('plain-text web addresses', () => {
+  it('finds them without trailing punctuation or an unmatched bracket', () => {
+    const t = 'BOX: https://takenaka.box.com/s/kxo9 xem (http://a.vn/x_(y)). Hết'
+    expect(findUrls(t).map((u) => u.url)).toEqual(['https://takenaka.box.com/s/kxo9', 'http://a.vn/x_(y)'])
+    expect(urlRangeAt(t, 10)).toEqual({ url: 'https://takenaka.box.com/s/kxo9', start: 5, end: 36 })
+    expect(urlRangeAt(t, 2)).toBeNull()
   })
 })

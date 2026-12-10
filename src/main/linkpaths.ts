@@ -74,3 +74,21 @@ export function wikiLinkRangeAt(text: string, offset: number): { name: string; s
   }
   return null
 }
+
+/** Web addresses written as plain text ("BOX: https://…"), with where each starts and ends (end exclusive). */
+export function findUrls(text: string): { url: string; start: number; end: number }[] {
+  const out: { url: string; start: number; end: number }[] = []
+  for (const m of text.matchAll(/\bhttps?:\/\/[^\s<>"'`\]\[]+/gi)) {
+    // punctuation that ends a sentence is not part of the address, nor an unmatched closing bracket
+    let url = m[0].replace(/[.,;:!?]+$/, '')
+    while (url.endsWith(')') && (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)) url = url.slice(0, -1).replace(/[.,;:!?]+$/, '')
+    const start = m.index ?? 0
+    out.push({ url, start, end: start + url.length })
+  }
+  return out
+}
+
+/** The plain-text web address under a text offset. */
+export function urlRangeAt(text: string, offset: number): { url: string; start: number; end: number } | null {
+  return findUrls(text).find((u) => offset >= u.start && offset <= u.end) ?? null
+}

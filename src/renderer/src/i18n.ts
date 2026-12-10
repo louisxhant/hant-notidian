@@ -9,6 +9,10 @@ export const LANGS: { id: Lang; label: string }[] = [{ id: 'vi', label: 'Tiếng
 type Dict = Record<string, string>
 
 export const EN: Dict = {
+  'Sửa liên kết': 'Edit link',
+  'Chữ hiển thị': 'Text',
+  'Tên trang': 'Page name',
+  'Gỡ liên kết': 'Remove link',
   'Icon của cột {n}': 'Icon of column {n}',
   'Chữ dài xuống dòng trong ô, hoặc giữ một dòng': 'Wrap long text in cells, or keep one line',
   'Thêm thuộc tính': 'Add a property',
@@ -621,6 +625,10 @@ export const EN: Dict = {
 }
 
 export const JA: Dict = {
+  'Sửa liên kết': 'リンクを編集',
+  'Chữ hiển thị': '表示テキスト',
+  'Tên trang': 'ページ名',
+  'Gỡ liên kết': 'リンクを解除',
   'Icon của cột {n}': '列 {n} のアイコン',
   'Chữ dài xuống dòng trong ô, hoặc giữ một dòng': 'セル内で長い文字列を折り返す／1行に保つ',
   'Thêm thuộc tính': 'プロパティを追加',
