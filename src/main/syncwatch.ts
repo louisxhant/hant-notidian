@@ -11,7 +11,7 @@ export type SyncEvent =
   | { kind: 'cloud-only'; files: string[] }
   | { kind: 'downloaded'; files: string[] }
   | { kind: 'long-path'; paths: string[] }
-  | { kind: 'page-changed'; path: string }
+  | { kind: 'page-changed'; path: string; live?: boolean } // live: HKB changed it (hant-notidian#86), reload at once
   /** A file that is not a page (a photo, a PDF…) appeared, changed or went away: the folder tree is out of date. */
   | { kind: 'files-changed' }
 

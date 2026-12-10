@@ -69,13 +69,13 @@ beforeEach(() => {
 const read = (rel: string) => readFileSync(join(ws, rel), 'utf8')
 
 describe('HKB mirror', () => {
-  it('writes HKB documents as pages and tasks as a database Notidian can read', async () => {
+  it('writes tasks as a database Notidian can read, and no HKB document to disk (hant-notidian#86)', async () => {
     const h = fakeHkb()
     h.add({ title: 'Viết docs', status: 'doing', due: '2026-12-20', categories: ['web'], body: 'Chi tiết\n' })
     const m = createMirror(ws, stateFile, h.api, { log: () => {} })
     const r = await m.sync()
-    expect(r.pulled).toBe(3)
-    expect(read('HKB/knowledge/index.md')).toBe('# Mục lục\n')
+    expect(r.pulled).toBe(1)
+    expect(existsSync(join(ws, 'HKB/knowledge'))).toBe(false)
     const db = await readDatabase(ws, 'HKB/Tasks')
     expect(db.schema.name).toBe('Tasks')
     expect(db.rows).toHaveLength(1)
@@ -83,59 +83,6 @@ describe('HKB mirror', () => {
     expect(db.rows[0].values['hkb_id']).toBe(1)
     // a second round with nothing changed does nothing
     expect(await m.sync()).toEqual({ pulled: 0, pushed: 0, conflicts: 0 })
-  })
-
-  it('sends a page edit back with the version it was based on', async () => {
-    const h = fakeHkb()
-    const m = createMirror(ws, stateFile, h.api, { log: () => {} })
-    await m.sync()
-    writeFileSync(join(ws, 'HKB/knowledge/index.md'), '---\nicon: 📚\n---\n# Mục lục mới\n')
-    const r = await m.sync()
-    expect(r.pushed).toBe(1)
-    expect(h.docs.get('knowledge/index.md')).toBe('# Mục lục mới\n') // frontmatter stays local
-    expect((h.calls[0].arg as { expected: string }).expected).toBe(ver('# Mục lục\n'))
-  })
-
-  it('keeps the Notidian edit as a conflict copy when HKB changed too, and pulls remote changes', async () => {
-    const h = fakeHkb()
-    const m = createMirror(ws, stateFile, h.api, { log: () => {} })
-    await m.sync()
-    h.docs.set('knowledge/index.md', '# Mục lục (AI sửa)\n')
-    writeFileSync(join(ws, 'HKB/knowledge/index.md'), '# Mục lục (đại ca sửa)\n')
-    const r = await m.sync()
-    expect(r.conflicts).toBe(1)
-    expect(read('HKB/knowledge/index.md')).toBe('# Mục lục (AI sửa)\n')
-    expect(read('HKB/knowledge/index-NOTIDIAN.md')).toBe('# Mục lục (đại ca sửa)\n')
-    // the copy is not turned into a new HKB document
-    await m.sync()
-    expect([...h.docs.keys()]).not.toContain('knowledge/index-NOTIDIAN.md')
-    // an HKB change with no local edit just arrives
-    h.docs.set('knowledge/index.md', '# v3\n')
-    await m.sync()
-    expect(read('HKB/knowledge/index.md')).toBe('# v3\n')
-  })
-
-  it('never writes the journal: the edit is kept as a copy and HKB text comes back', async () => {
-    const h = fakeHkb()
-    const m = createMirror(ws, stateFile, h.api, { log: () => {} })
-    await m.sync()
-    writeFileSync(join(ws, 'HKB/knowledge/journal.md'), '# sửa tay\n')
-    await m.sync()
-    expect(h.calls.filter((c) => c.kind === 'doc')).toHaveLength(0)
-    expect(read('HKB/knowledge/journal.md')).toBe('# Nhật ký\n')
-    expect(read('HKB/knowledge/journal-NOTIDIAN.md')).toBe('# sửa tay\n')
-  })
-
-  it('creates an HKB document for a new page under HKB/', async () => {
-    const h = fakeHkb()
-    const m = createMirror(ws, stateFile, h.api, { log: () => {} })
-    await m.sync()
-    writeFileSync(join(ws, 'HKB/knowledge/new-note.md'), '# Ghi chú mới\n')
-    await m.sync()
-    expect(h.docs.get('knowledge/new-note.md')).toBe('# Ghi chú mới\n')
-    expect(read('HKB/knowledge/new-note.md')).toBe('# Ghi chú mới\n') // not removed as "gone from HKB"
-    await m.sync()
-    expect(read('HKB/knowledge/new-note.md')).toBe('# Ghi chú mới\n')
   })
 
   it('sends only the cells changed in Notidian, so HKB changes to other fields stay', async () => {
@@ -211,20 +158,6 @@ describe('HKB mirror keeps what belongs to Notidian', () => {
     expect(data).toMatchObject({ title: 'Đổi từ HKB', id: 'page-abc', icon: '🔥', ghi_chu: 'riêng', hkb_id: 1 })
   })
 
-  it('keeps a page icon when HKB text arrives', async () => {
-    const h = fakeHkb()
-    const m = createMirror(ws, stateFile, h.api, { log: () => {} })
-    await m.sync()
-    writeFileSync(join(ws, 'HKB/knowledge/index.md'), '---\nicon: 📚\n---\n# Mục lục\n')
-    await m.sync()
-    h.docs.set('knowledge/index.md', '# Mục lục v2\n')
-    await m.sync()
-    const page = matter(read('HKB/knowledge/index.md'))
-    expect(page.data).toEqual({ icon: '📚' })
-    expect(page.content).toContain('# Mục lục v2')
-    expect(h.docs.get('knowledge/index.md')).toBe('# Mục lục v2\n') // no echo back to HKB
-  })
-
   it('does not overwrite a row edited while its change was being sent', async () => {
     const h = fakeHkb()
     const id = h.add({ title: 'A' })
@@ -248,20 +181,6 @@ describe('HKB mirror keeps what belongs to Notidian', () => {
     const last = h.calls.filter((c) => c.kind === 'task').pop()!.arg as { changes: Record<string, unknown> }
     expect(last.changes).toEqual({ priority: 'urgent' })
   })
-  it('keeps an earlier conflict copy when the same page conflicts again', async () => {
-    const h = fakeHkb()
-    const m = createMirror(ws, stateFile, h.api, { log: () => {} })
-    await m.sync()
-    writeFileSync(join(ws, 'HKB/knowledge/journal.md'), '# lần 1\n')
-    await m.sync()
-    writeFileSync(join(ws, 'HKB/knowledge/journal.md'), '# lần 2\n')
-    await m.sync()
-    expect(read('HKB/knowledge/journal-NOTIDIAN.md')).toBe('# lần 1\n')
-    expect(read('HKB/knowledge/journal-NOTIDIAN-2.md')).toBe('# lần 2\n')
-    const { listConflicts } = await import('../main/conflicts')
-    expect((await listConflicts(ws)).map((c) => c.copy).sort()).toEqual(['HKB/knowledge/journal-NOTIDIAN-2.md', 'HKB/knowledge/journal-NOTIDIAN.md'])
-  })
-
   it('does not let the HKB # cell change which task a row is', async () => {
     const h = fakeHkb()
     const a = h.add({ title: 'A' })

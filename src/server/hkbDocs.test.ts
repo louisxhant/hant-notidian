@@ -1,0 +1,162 @@
+import { describe, it, expect, afterEach } from 'vitest'
+import { createHash } from 'crypto'
+import { createDocs, docPath, slugName, HKB_CHANGED, type DocsApi, type Change, type HkbDocs } from './hkbDocs'
+import { Refused } from './hkb'
+
+const ver = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12)
+const tick = () => new Promise((ok) => setTimeout(ok, 5))
+async function until(ok: () => boolean, ms = 2000) {
+  const end = Date.now() + ms
+  while (!ok()) {
+    if (Date.now() > end) throw new Error('timed out')
+    await tick()
+  }
+}
+
+/** HKB with a change feed, as kb_notes_api.py answers it (louisxhant/hant-copy#102). */
+function fakeHkb() {
+  const docs = new Map<string, string>([['knowledge/index.md', '# Mục lục\n'], ['knowledge/journal.md', '# Nhật ký\n']])
+  const log: Change[] = []
+  let epoch = 'a'
+  let fail = 0
+  const waiting: (() => void)[] = []
+  const wake = () => waiting.splice(0).forEach((f) => f())
+  const put = (path: string, body: string | null) => {
+    if (body === null) docs.delete(path)
+    else docs.set(path, body)
+    log.push({ path, version: body === null ? null : ver(body) })
+    wake()
+  }
+  const cursor = () => `${epoch}${log.length}`
+  const api: DocsApi = {
+    async index() {
+      if (fail > 0) { fail--; throw new Error('mạng lỗi') }
+      return {
+        docs: [...docs].map(([path, body]) => ({ path, version: ver(body) })),
+        tasks: [], types: [], statuses: [], priorities: [],
+        readonly: ['knowledge/journal.md']
+      }
+    },
+    async fetch(paths) {
+      return { docs: paths.filter((p) => docs.has(p)).map((path) => ({ path, body: docs.get(path)!, version: ver(docs.get(path)!) })), tasks: [] }
+    },
+    async saveDoc(path, body, expected) {
+      if (path === 'knowledge/journal.md') throw new Refused(403, 'journal')
+      const cur = docs.get(path)
+      if (cur !== undefined && ver(cur) !== expected) return { conflict: true, version: ver(cur) }
+      if (cur === undefined && expected !== null) return { conflict: true, version: undefined }
+      put(path, body)
+      return { version: ver(body) }
+    },
+    async changes(after, waitS) {
+      const bad = () => after === null || !after.startsWith(epoch) || Number(after.slice(epoch.length)) > log.length
+      if (bad()) return { cursor: cursor(), reset: after !== null }
+      const from = Number(after!.slice(epoch.length))
+      if (from === log.length && waitS > 0) await new Promise<void>((ok) => { waiting.push(ok); setTimeout(ok, 50) })
+      if (bad()) return { cursor: cursor(), reset: true }
+      return { cursor: cursor(), docs: log.slice(from) }
+    }
+  }
+  return { api, docs, put, restore: () => { epoch = 'b'; wake() }, failNext: (n: number) => { fail = n } }
+}
+
+let store: HkbDocs | undefined
+afterEach(() => store?.stop())
+
+describe('HKB documents read in place', () => {
+  it('reads every document once, with its version and whether HKB lets Notes write it', async () => {
+    const h = fakeHkb()
+    store = createDocs(h.api, { log: () => {} })
+    store.start()
+    await store.ready()
+    expect(store.list()).toEqual(['knowledge/index.md', 'knowledge/journal.md'])
+    expect(store.get('knowledge/index.md')).toEqual({ body: '# Mục lục\n', version: ver('# Mục lục\n'), readonly: false })
+    expect(store.get('knowledge/journal.md')?.readonly).toBe(true)
+  })
+
+  it('follows HKB changes, new documents and deletions, and says which page changed', async () => {
+    const h = fakeHkb()
+    const seen: string[] = []
+    store = createDocs(h.api, { log: () => {}, onChange: (p) => seen.push(p) })
+    store.start()
+    await store.ready()
+    seen.length = 0
+    h.put('knowledge/index.md', '# Mục lục v2\n')
+    h.put('knowledge/new.md', '# Mới\n')
+    await until(() => store!.get('knowledge/new.md') !== undefined && store!.get('knowledge/index.md')?.body === '# Mục lục v2\n')
+    h.put('knowledge/new.md', null)
+    await until(() => store!.get('knowledge/new.md') === undefined)
+    expect(seen).toEqual(['knowledge/index.md', 'knowledge/new.md', 'knowledge/new.md'])
+  })
+
+  it('reads everything again when HKB says the cursor no longer holds (a restored database)', async () => {
+    const h = fakeHkb()
+    store = createDocs(h.api, { log: () => {} })
+    store.start()
+    await store.ready()
+    h.docs.delete('knowledge/index.md') // gone without a feed entry, as after a restore
+    h.docs.set('knowledge/other.md', '# Khác\n')
+    h.restore()
+    await until(() => store!.get('knowledge/other.md') !== undefined)
+    expect(store.list()).toEqual(['knowledge/journal.md', 'knowledge/other.md'])
+  })
+
+  it('opens without documents when HKB cannot be reached, and catches up once it can', async () => {
+    const h = fakeHkb()
+    h.failNext(1)
+    store = createDocs(h.api, { log: () => {}, retryMs: 10 })
+    store.start()
+    await store.ready()
+    await until(() => store!.list().length === 2)
+  })
+
+  it('saves over the version the page was opened at and keeps the new version', async () => {
+    const h = fakeHkb()
+    store = createDocs(h.api, { log: () => {} })
+    store.start()
+    await store.ready()
+    const v = await store.save('knowledge/index.md', '# Sửa\n', ver('# Mục lục\n'))
+    expect(v).toBe(ver('# Sửa\n'))
+    expect(h.docs.get('knowledge/index.md')).toBe('# Sửa\n')
+    expect(store.get('knowledge/index.md')?.version).toBe(v)
+  })
+
+  it('overwrites nothing when HKB changed the document since the page was opened', async () => {
+    const h = fakeHkb()
+    store = createDocs(h.api, { log: () => {} })
+    store.start()
+    await store.ready()
+    const opened = store.get('knowledge/index.md')!.version
+    h.docs.set('knowledge/index.md', '# AI sửa\n')
+    await expect(store.save('knowledge/index.md', '# Đại ca sửa\n', opened)).rejects.toThrow(HKB_CHANGED)
+    expect(h.docs.get('knowledge/index.md')).toBe('# AI sửa\n')
+  })
+
+  it('never sends a save of the journal, and refuses to create over an existing document', async () => {
+    const h = fakeHkb()
+    store = createDocs(h.api, { log: () => {} })
+    store.start()
+    await store.ready()
+    await expect(store.save('knowledge/journal.md', '# sửa tay\n', null)).rejects.toThrow('chỉ đọc')
+    await expect(store.create('knowledge/index.md', '# x\n')).rejects.toThrow('Đã có')
+    expect(await store.create('knowledge/new.md', '# Mới\n')).toBe(ver('# Mới\n'))
+    expect(store.get('knowledge/new.md')?.body).toBe('# Mới\n')
+  })
+})
+
+describe('docPath and slugName', () => {
+  it('names HKB documents only for pages under HKB/, not the Tasks database or old conflicts', () => {
+    expect(docPath('HKB/knowledge/index.md')).toBe('knowledge/index.md')
+    expect(docPath('HKB/AGENTS.md')).toBe('AGENTS.md')
+    expect(docPath('HKB/Tasks/task-1.md')).toBeNull()
+    expect(docPath('HKB/Xung đột/a.md')).toBeNull()
+    expect(docPath('Notes/a.md')).toBeNull()
+    expect(docPath('HKB/knowledge')).toBeNull()
+  })
+
+  it('turns a typed title into a name HKB accepts', () => {
+    expect(slugName('Ghi chú Đà Nẵng')).toBe('ghi-chu-da-nang')
+    expect(slugName('---')).toBe('trang-moi')
+    expect(slugName('Plan.md')).toBe('plan')
+  })
+})

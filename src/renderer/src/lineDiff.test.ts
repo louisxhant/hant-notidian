@@ -59,7 +59,7 @@ describe('line comparison', () => {
 
 describe('long blocks of differences', () => {
   it('show rows from both versions when cut short', async () => {
-    const { clipRows } = await import('./ConflictPanel')
+    const { clipRows } = await import('./DiffView')
     const lines = [...Array.from({ length: 3000 }, () => ({ kind: '-' })), ...Array.from({ length: 3000 }, () => ({ kind: '+' }))]
     const shown = clipRows(lines, 2000)
     expect(shown.filter((l) => l.kind === '-')).toHaveLength(1000)

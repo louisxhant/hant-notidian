@@ -25,4 +25,11 @@ describe('describeSync', () => {
     expect(describeSync({ kind: 'long-path', paths: ['x'] }, null, false)!.action).toBe('settings')
     expect(describeSync({ kind: 'conflicts-cleared' }, null, false)!.text).toMatch(/hết xung đột/)
   })
+  it('says nothing when HKB changed the open page and it reloads, and warns when it has unsaved edits (hant-notidian#86)', () => {
+    expect(describeSync({ kind: 'page-changed', path: 'HKB/a.md', live: true }, 'HKB/a.md', false)).toBeNull()
+    const n = describeSync({ kind: 'page-changed', path: 'HKB/a.md', live: true }, 'HKB/a.md', true)!
+    expect(n).toMatchObject({ warn: true, path: 'HKB/a.md' })
+    expect(n.action).toBeUndefined()
+    expect(n.text).toMatch(/chọn giữ bản nào/)
+  })
 })

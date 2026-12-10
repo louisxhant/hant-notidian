@@ -215,9 +215,11 @@ export interface EditorOpts { markdownShortcuts: boolean; autoClose: boolean; li
 export const DEFAULT_OPTS: EditorOpts = { markdownShortcuts: true, autoClose: true, linkPreview: true, spellcheck: true }
 const PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}', '"': '"' }
 
-export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OPTS, threads, onThread, onComment, onNewDatabase, onOpenDatabase, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
+export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap, opts = DEFAULT_OPTS, threads, onThread, onComment, onNewDatabase, onOpenDatabase, onChange, onSelect, onOutline, onEditor, onNavigate, onPickPage, onMessage }: {
   initial: string
   pagePath: string
+  /** Shown, not edited: an HKB document HKB writes itself (journal). */
+  readOnly?: boolean
   linkStyle: 'wiki' | 'markdown'
   opts?: EditorOpts
   keymap?: Keymap
@@ -310,6 +312,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
   const editor = useEditor({
     extensions: makeExtensions(pagePath, (id) => props.current.onThread?.(id), () => props.current.keymap ?? DEFAULT_KEYMAP, () => ({ pagePath: props.current.pagePath, open: (p) => props.current.onOpenDatabase?.(p) })),
     content: initial,
+    editable: !readOnly,
     enableInputRules: opts.markdownShortcuts,
     onCreate: ({ editor: e }) => {
       onEditor?.(e)
