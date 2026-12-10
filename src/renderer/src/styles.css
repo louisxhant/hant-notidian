@@ -611,3 +611,20 @@ textarea.wraptext:hover, textarea.wraptext:focus { border-color:var(--line); bac
 .coleditor li.col.dropbefore { box-shadow:0 -3px 0 0 var(--accent) }
 .coleditor li.col.dropafter { box-shadow:0 3px 0 0 var(--accent) }
 .coleditor ul:has(li.dragging) { cursor:grabbing; user-select:none }
+
+/* ---- sidebar "Thư mục" section: collapsed folders, any file, drag to move (#81) ---- */
+.filetree { display:flex; flex-direction:column; gap:1px }
+.filetree .sectiontitle { padding:6px 10px 2px; border-radius:6px }
+.filetree .node { display:flex; align-items:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.filetree .node .nodeicon { flex:none }
+.filetree .caret { flex:none; width:14px; color:var(--muted); font-size:11px }
+.filetree .node.file { padding-left:22px }
+.filetree .treekids { padding-left:14px }
+.filetree .treeempty { color:var(--muted); font-size:12px; padding:2px 10px 2px 22px }
+.filetree .dropover, .filetree .dropover > .node { background:var(--hover); outline:1px dashed var(--accent); outline-offset:-1px; border-radius:6px }
+.filetree [draggable=true] { -webkit-user-drag:element }
+/* text file that is not a page: plain text editor */
+.doc.textfile { display:flex; flex-direction:column; height:100%; max-width:none }
+.textfile .textfile-name { font:12px 'JetBrains Mono', ui-monospace, monospace; color:var(--muted); margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.textfile textarea { flex:1; min-height:60vh; width:100%; resize:none; border:1px solid var(--line); border-radius:8px; padding:12px; font:13px/1.55 'JetBrains Mono', ui-monospace, monospace; background:transparent; color:var(--text); tab-size:4 }
+.textfile textarea:focus { outline:2px solid var(--accent); outline-offset:-1px }

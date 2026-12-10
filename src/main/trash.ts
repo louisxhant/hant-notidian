@@ -1,5 +1,5 @@
 import { promises as fs } from 'fs'
-import { join, dirname, basename, relative } from 'path'
+import { join, dirname, basename, relative, extname } from 'path'
 import { safeJoin } from './workspace'
 
 export interface TrashEntry {
@@ -45,7 +45,8 @@ export async function restore(root: string, id: string): Promise<string> {
   const meta = JSON.parse(await fs.readFile(join(dir(root), `${id}.json`), 'utf8')) as { original: string }
   let target = safeJoin(root, meta.original)
   await fs.mkdir(dirname(target), { recursive: true })
-  const ext = /\.md$/.test(target) ? '.md' : '' // a trashed database is a folder: no extension
+  // a file keeps its extension after the suffix (ảnh(khôi phục).png); a trashed folder or database has none
+  const ext = (await fs.stat(join(dir(root), id)).catch(() => null))?.isFile() ? extname(target) : ''
   const base = target.slice(0, target.length - ext.length)
   for (let i = 0; await fs.access(target).then(() => true, () => false); i++) {
     target = `${base}(khôi phục${i ? ' ' + (i + 1) : ''})${ext}`

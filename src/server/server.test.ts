@@ -61,7 +61,7 @@ describe('web server', () => {
     expect(threads[0].messages[0].who).toBe('đại ca')
   })
 
-  it('saves attachments sent as base64 and serves images only from the workspace', async () => {
+  it('saves attachments sent as base64 and serves workspace files, never hidden ones', async () => {
     const png = Buffer.from('89504e470d0a1a0a', 'hex')
     const a = await ok('attach:save', ['Chao.md', 'ảnh.png', { __bytes: png.toString('base64') }])
     const r = await fetch(`${srv.url()}/files/${a.path.split('/').map(encodeURIComponent).join('/')}`, { headers: { 'X-Notidian-Key': KEY } })
@@ -69,7 +69,10 @@ describe('web server', () => {
     expect(r.headers.get('content-security-policy')).toContain('sandbox')
     expect(Buffer.from(await r.arrayBuffer())).toEqual(png)
     const md = await fetch(`${srv.url()}/files/Chao.md`, { headers: { 'X-Notidian-Key': KEY } })
-    expect(md.status).toBe(403)
+    expect(md.status).toBe(200) // any file opens; not an image/PDF/text: handed over as a download
+    expect(md.headers.get('content-disposition')).toMatch(/^attachment/)
+    const hidden = await fetch(`${srv.url()}/files/.workspace/config.json`, { headers: { 'X-Notidian-Key': KEY } })
+    expect(hidden.status).toBe(403)
     const out = await fetch(`${srv.url()}/files/..%2F..%2Fetc%2Fx.png`, { headers: { 'X-Notidian-Key': KEY } })
     expect(out.status).toBe(403)
   })

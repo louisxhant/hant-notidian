@@ -11,7 +11,6 @@ import { homedir, userInfo } from 'os'
 import { extname, join, resolve, sep } from 'path'
 import { createCore, type Core, type Host } from '../main/core'
 import { safeJoin } from '../main/workspace'
-import { isImage } from '../main/attachments'
 import { createMirror, httpApi, MIRROR, type Mirror } from './hkb'
 
 export interface ServerConfig {
@@ -53,15 +52,18 @@ const TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.woff2': 'font/woff2',
   '.woff': 'font/woff', '.ttf': 'font/ttf', '.ico': 'image/x-icon', '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8',
-  '.csv': 'text/csv; charset=utf-8', '.zip': 'application/zip', '.md': 'text/markdown; charset=utf-8'
+  '.csv': 'text/csv; charset=utf-8', '.zip': 'application/zip', '.md': 'text/markdown; charset=utf-8',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime'
 }
-/** Workspace files the page may load or download (the same list the desktop app opens). */
-const SERVABLE = /\.(png|jpe?g|gif|webp|svg|pdf|txt|csv|zip|docx|xlsx|pptx)$/i
+/** Workspace files the page may load or download: any file outside hidden folders (.workspace, .git…). */
+const SERVABLE = (rel: string) => !rel.split('/').some((p) => !p || p.startsWith('.'))
+/** Shown in the browser's own viewer; every other file is downloaded (sandboxed either way). */
+const INLINE = /\.(png|jpe?g|gif|webp|svg|pdf|txt|mp3|wav|ogg|m4a|mp4|webm|mov)$/i
 const DOWNLOAD_TTL = 10 * 60_000
 /** Channels that only read: every other channel may change the workspace, and other open pages are told. */
 const READS = new Set([
   'workspace:current', 'workspace:recent', 'workspace:locations', 'workspace:oneDriveFolders', 'links:pages', 'links:backlinks',
-  'pages:list', 'pages:read', 'pages:readRaw', 'trash:list', 'history:list', 'history:read', 'sync:onedrive', 'sync:status',
+  'pages:list', 'files:list', 'files:readText', 'pages:read', 'pages:readRaw', 'trash:list', 'history:list', 'history:read', 'sync:onedrive', 'sync:status',
   'conflicts:list', 'db:list', 'db:read', 'db:validate', 'db:templates', 'db:exportCsv', 'search:query', 'keymap:read',
   'config:read', 'snapshot:list', 'export:run', 'comments:who', 'comments:list', 'shell:openExternal', 'shell:openFile',
   'shell:reveal', 'workspace:reveal', 'db:reveal', 'snapshot:reveal'
@@ -273,10 +275,10 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     }
     if (path.startsWith('/files/')) {
       const rel = path.slice(7)
-      if (!SERVABLE.test(rel)) return send(res, 403, { error: 'Không mở loại tệp này' })
+      if (!SERVABLE(rel)) return send(res, 403, { error: 'Không mở loại tệp này' })
       let abs: string
       try { abs = safeJoin(cfg.workspace, rel) } catch { return send(res, 403, { error: 'Forbidden' }) }
-      return serveFile(res, abs, { workspace: true, ...(isImage(rel) || /\.(pdf|txt)$/i.test(rel) ? {} : { download: rel.split('/').pop()! }) })
+      return serveFile(res, abs, { workspace: true, ...(INLINE.test(rel) ? {} : { download: rel.split('/').pop()! }) })
     }
     const dl = /^\/download\/([\w-]+)\//.exec(path)
     if (dl) {

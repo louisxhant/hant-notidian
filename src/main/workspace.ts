@@ -38,7 +38,7 @@ export function safeJoin(root: string, rel: string): string {
  * Name and icon of a page for the sidebar. Pages named by id (page-xxxx.md) show the title stored in
  * their frontmatter; any page may carry an `icon`.
  */
-async function pageMeta(root: string, rel: string, stem: string, cloud: CloudScan): Promise<{ name: string; icon?: string; cloudOnly?: boolean }> {
+export async function pageMeta(root: string, rel: string, stem: string, cloud: CloudScan): Promise<{ name: string; icon?: string; cloudOnly?: boolean }> {
   try {
     // a cloud-only page shows its file name: reading its frontmatter would download it
     if (await cloud.isCloudOnly(join(root, rel))) return { name: stem, cloudOnly: true }

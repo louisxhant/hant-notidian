@@ -1,0 +1,107 @@
+import { promises as fs } from 'fs'
+import { join, dirname, basename } from 'path'
+import { safeJoin, pageMeta } from './workspace'
+import { checkName } from './pageOps'
+import { cloudScan, type CloudScan } from './cloudfiles'
+
+/** How the sidebar opens a file: a page in the editor, other text in the text editor, anything else with the system/browser viewer. */
+export type FileKind = 'page' | 'text' | 'file'
+
+export interface FileNode {
+  name: string
+  path: string // relative to workspace root, '/' separated
+  isDir: boolean
+  kind?: FileKind // files only
+  icon?: string
+  cloudOnly?: boolean
+  children?: FileNode[]
+}
+
+/** Extensions read as plain text (anything else without one of these is sniffed when opened). */
+const TEXT_EXT = /\.(txt|text|csv|tsv|json|jsonc|ya?ml|toml|ini|cfg|conf|log|xml|html?|css|scss|less|js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|c|h|cpp|hpp|cs|php|sh|bash|zsh|ps1|bat|cmd|sql|tex|rst|org|env)$/i
+/** Largest file the text editor opens. */
+export const TEXT_MAX = 2 * 1024 * 1024
+
+export function fileKind(name: string): FileKind {
+  if (/\.md$/i.test(name)) return 'page'
+  return TEXT_EXT.test(name) ? 'text' : 'file'
+}
+
+/**
+ * Every folder and file of the workspace for the "Thư mục" section, not only pages. Hidden entries (".workspace",
+ * ".git"…) and databases (shown in their own section) are left out.
+ */
+export async function listTree(root: string, dir = '', cloud: CloudScan = cloudScan(join(root, dir))): Promise<FileNode[]> {
+  const entries = await fs.readdir(dir ? safeJoin(root, dir) : root, { withFileTypes: true })
+  const nodes: FileNode[] = []
+  for (const e of entries) {
+    if (e.name.startsWith('.') || e.name.endsWith('.tmp')) continue // hidden, or an atomic write in progress
+    const rel = dir ? `${dir}/${e.name}` : e.name
+    if (e.isDirectory()) {
+      if (await fs.access(join(root, rel, 'schema.json')).then(() => true, () => false)) continue
+      nodes.push({ name: e.name, path: rel, isDir: true, children: await listTree(root, rel, cloud) })
+    } else if (e.isFile()) {
+      const kind = fileKind(e.name)
+      if (kind === 'page') nodes.push({ ...(await pageMeta(root, rel, e.name.replace(/\.md$/i, ''), cloud)), path: rel, isDir: false, kind })
+      else nodes.push({ name: e.name, path: rel, isDir: false, kind, ...((await cloud.isCloudOnly(join(root, rel))) ? { cloudOnly: true } : {}) })
+    }
+  }
+  return nodes.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, 'vi'))
+}
+
+/** The file as text, or null when it is not text (holds NUL bytes, is not UTF-8) or is too large for the editor. */
+export async function readText(root: string, rel: string): Promise<string | null> {
+  const file = safeJoin(root, rel)
+  const st = await fs.stat(file)
+  if (!st.isFile() || st.size > TEXT_MAX) return null
+  const buf = await fs.readFile(file)
+  if (buf.includes(0)) return null
+  const text = buf.toString('utf8')
+  if (text.includes('�') && !buf.includes(Buffer.from('�', 'utf8'))) return null // not UTF-8
+  return text
+}
+
+/** Save a text file as written (atomic: temp file then rename). Pages go through writePage, which keeps their frontmatter. */
+export async function writeText(root: string, rel: string, text: string): Promise<void> {
+  if (/\.md$/i.test(rel)) throw new Error('Trang được lưu bằng trình soạn trang')
+  const target = safeJoin(root, rel)
+  if (!(await fs.stat(target)).isFile()) throw new Error('Không phải tệp')
+  const tmp = `${target}.${process.pid}.tmp`
+  await fs.writeFile(tmp, text, 'utf8')
+  await fs.rename(tmp, target)
+}
+
+/** A new empty file (any extension); a name without extension becomes a page via createPage, not here. */
+export async function createFile(root: string, rel: string): Promise<string> {
+  const parts = rel.split('/')
+  const name = checkName(parts.pop() ?? '')
+  const to = [...parts, name].filter(Boolean).join('/')
+  const full = safeJoin(root, to)
+  if (await fs.access(full).then(() => true, () => false)) throw new Error('Đã có tệp hoặc thư mục cùng tên')
+  await fs.mkdir(dirname(full), { recursive: true })
+  await fs.writeFile(full, '', { flag: 'wx' })
+  return to
+}
+
+/**
+ * Move a file or folder into the folder `toDir` ('' = workspace root); returns its new path. Refuses a folder dropped
+ * into itself or one of its subfolders, a database folder as target, and a name already taken there.
+ */
+export async function moveEntry(root: string, rel: string, toDir: string): Promise<string> {
+  const clean = (p: string) => p.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  const from = clean(rel)
+  const dest = clean(toDir)
+  if (!from) throw new Error('Không di chuyển được thư mục gốc')
+  const src = safeJoin(root, from)
+  if (dest === from || dest.startsWith(`${from}/`)) throw new Error('Không thể chuyển thư mục vào chính nó hoặc thư mục con của nó')
+  const destAbs = dest ? safeJoin(root, dest) : root
+  const st = await fs.stat(destAbs).catch(() => null)
+  if (!st?.isDirectory()) throw new Error('Thư mục đích không tồn tại')
+  if (await fs.access(join(destAbs, 'schema.json')).then(() => true, () => false)) throw new Error('Không chuyển được vào thư mục của database')
+  const name = basename(src)
+  const to = dest ? `${dest}/${name}` : name
+  if (to === from) return from
+  if (await fs.access(safeJoin(root, to)).then(() => true, () => false)) throw new Error(`Đã có “${name}” trong thư mục đích`)
+  await fs.rename(src, safeJoin(root, to))
+  return to
+}

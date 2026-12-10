@@ -86,7 +86,6 @@ export const EN: Dict = {
   'Mở thành trang': 'Open as page',
   'Mở dòng {id} thành trang': 'Open row {id} as a page',
   'Tìm kiếm': 'Search',
-  'Nhật ký hôm nay': "Today's journal",
   '+ Trang mới': '+ New page',
   '+ Database mới': '+ New database',
   '⚠ {n} xung đột cần xử lý': '⚠ {n} conflicts to resolve',
@@ -593,7 +592,20 @@ export const EN: Dict = {
   'Tên, cách nhau bằng dấu phẩy': 'Names, separated by commas',
   'Xem trên bản đồ': 'Show on map',
   'bỏ qua liên kết vì nhiều dòng trùng tên: {list}': 'links skipped because several rows share the title: {list}',
-  'bỏ qua liên kết không tìm thấy: {list}': 'links skipped because no row matches: {list}'
+  'bỏ qua liên kết không tìm thấy: {list}': 'links skipped because no row matches: {list}',
+  'Thả vào đây để chuyển ra thư mục gốc': 'Drop here to move to the workspace root',
+  'Thư mục': 'Folders',
+  'Đang mở…': 'Opening…',
+  'Tệp này không phải văn bản hoặc quá lớn để sửa trong app.': 'This file is not text, or is too large to edit in the app.',
+  'Mở bằng ứng dụng mặc định': 'Open with the default app',
+  'Nội dung tệp {name}': 'Contents of {name}',
+  'Đã sao chép: {path}': 'Copied: {path}',
+  'Tên tệp mới (kèm đuôi, ví dụ ghi-chu.txt)': 'New file name (with extension, e.g. notes.txt)',
+  '+ Tệp mới…': '+ New file…',
+  'Sao chép đường dẫn': 'Copy path',
+  'Sao chép đường dẫn tương đối': 'Copy relative path',
+  'Thu gọn': 'Collapse',
+  'Mở rộng': 'Expand'
 }
 
 export const JA: Dict = {
@@ -673,7 +685,6 @@ export const JA: Dict = {
   'Mở thành trang': 'ページとして開く',
   'Mở dòng {id} thành trang': '行 {id} をページとして開く',
   'Tìm kiếm': '検索',
-  'Nhật ký hôm nay': '今日のジャーナル',
   '+ Trang mới': '+ 新しいページ',
   '+ Database mới': '+ 新しいデータベース',
   '⚠ {n} xung đột cần xử lý': '⚠ 解決が必要な競合 {n} 件',
@@ -1177,7 +1188,20 @@ export const JA: Dict = {
   'Tên, cách nhau bằng dấu phẩy': '名前（カンマ区切り）',
   'Xem trên bản đồ': '地図で見る',
   'bỏ qua liên kết vì nhiều dòng trùng tên: {list}': '同名の行が複数あるためリンクを省略: {list}',
-  'bỏ qua liên kết không tìm thấy: {list}': '見つからないリンクを省略: {list}'
+  'bỏ qua liên kết không tìm thấy: {list}': '見つからないリンクを省略: {list}',
+  'Thả vào đây để chuyển ra thư mục gốc': 'ここにドロップしてルートへ移動',
+  'Thư mục': 'フォルダー',
+  'Đang mở…': '開いています…',
+  'Tệp này không phải văn bản hoặc quá lớn để sửa trong app.': 'このファイルはテキストではないか、アプリで編集するには大きすぎます。',
+  'Mở bằng ứng dụng mặc định': '既定のアプリで開く',
+  'Nội dung tệp {name}': '{name} の内容',
+  'Đã sao chép: {path}': 'コピーしました: {path}',
+  'Tên tệp mới (kèm đuôi, ví dụ ghi-chu.txt)': '新しいファイル名（拡張子付き、例: memo.txt）',
+  '+ Tệp mới…': '+ 新しいファイル…',
+  'Sao chép đường dẫn': 'パスをコピー',
+  'Sao chép đường dẫn tương đối': '相対パスをコピー',
+  'Thu gọn': '折りたたむ',
+  'Mở rộng': '展開'
 }
 
 const DICTS: Record<Lang, Dict> = { vi: {}, en: EN, ja: JA }

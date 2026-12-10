@@ -14,11 +14,17 @@ import type { Snapshot } from '../main/snapshot'
 import type { Scope, ExportFormat } from '../main/exporter'
 import type { ImportResult } from '../main/importer'
 import type { SyncEvent } from '../main/syncwatch'
+import type { FileNode } from '../main/files'
 
 const api = {
   currentWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:current'),
   chooseWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:choose'),
   listPages: () => ipcRenderer.invoke('pages:list'),
+  listFiles: (): Promise<FileNode[]> => ipcRenderer.invoke('files:list'),
+  readText: (rel: string): Promise<string | null> => ipcRenderer.invoke('files:readText', rel),
+  writeText: (rel: string, text: string): Promise<void> => ipcRenderer.invoke('files:writeText', rel, text),
+  createFile: (rel: string): Promise<string> => ipcRenderer.invoke('files:create', rel),
+  moveEntry: (rel: string, toDir: string): Promise<string> => ipcRenderer.invoke('files:move', rel, toDir),
   readPage: (rel: string) => ipcRenderer.invoke('pages:read', rel),
   writePage: (rel: string, data: Record<string, unknown>, body: string): Promise<void> => ipcRenderer.invoke('pages:write', rel, data, body),
   readRaw: (rel: string): Promise<string> => ipcRenderer.invoke('pages:readRaw', rel),
