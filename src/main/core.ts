@@ -203,6 +203,10 @@ export function createCore(host: Host): Core {
     },
     'files:kind': (rel: string) => entryKind(need(), rel),
     'workspace:current': () => root,
+    // HKB as a knowledge base (hant-notidian#102): the desktop app replaces these; on the web HKB is always there
+    'hkb:status': () => ({ available: false, state: 'off', origin: '', persistent: false }),
+    'hkb:login': () => { throw new Error('Đăng nhập HKB chỉ có trên bản desktop') },
+    'hkb:logout': () => ({ available: false, state: 'off', origin: '', persistent: false }),
     'workspace:recent': async () => (host.fixedWorkspace ? (root ? [root] : []) : existingOnly(await loadRecent(recentFile()))),
     'workspace:open': async (ws: string) => {
       fixed()

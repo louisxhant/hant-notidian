@@ -3,10 +3,12 @@ import { promises as fsp } from 'fs'
 import { userInfo } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
-import { app, BrowserWindow, dialog, ipcMain, shell, protocol, net } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, protocol, net, safeStorage } from 'electron'
 import { isImage } from './attachments'
 import { safeJoin } from './workspace'
 import { createCore, type Host } from './core'
+import { tokenStore } from './hkbAuth'
+import { hkbConnection } from './hkbDesktop'
 
 // Pasted/attached images are shown through this scheme (the page itself cannot load file:// URLs).
 protocol.registerSchemesAsPrivileged([{ scheme: 'notidian-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
@@ -43,6 +45,15 @@ const host: Host = {
   }
 }
 const core = createCore(host)
+// HKB as a knowledge base (hant-notidian#102): the sign-in is kept encrypted in this machine's data folder
+const hkb = hkbConnection(core, host, tokenStore(join(host.dataDir, 'hkb-signin.bin'), {
+  available: () => safeStorage.isEncryptionAvailable(),
+  encrypt: (t) => safeStorage.encryptString(t),
+  decrypt: (d) => safeStorage.decryptString(d)
+}), process.env['NOTIDIAN_HKB_ORIGIN'] ? { origin: process.env['NOTIDIAN_HKB_ORIGIN'] } : {})
+core.handlers['hkb:status'] = () => hkb.status()
+core.handlers['hkb:login'] = () => hkb.login()
+core.handlers['hkb:logout'] = () => hkb.logout()
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -84,11 +95,20 @@ app.whenReady().then(async () => {
       return new Response('Not found', { status: 404 })
     }
   })
-  for (const [channel, fn] of Object.entries(core.handlers)) ipcMain.handle(channel, (_e, ...args) => fn(...args))
+  await hkb.resume()
+  // looked up on every call: connecting HKB lays its handlers over the workspace ones (and disconnecting takes them off)
+  for (const channel of Object.keys(core.handlers)) {
+    ipcMain.handle(channel, (_e, ...args) => {
+      const fn = core.handlers[channel]
+      if (!fn) throw new Error(`Không có lệnh ${channel}`)
+      return fn(...args)
+    })
+  }
   createWindow()
 })
 
 app.on('window-all-closed', () => {
+  hkb.close()
   core.close()
   app.quit()
 })

@@ -18,9 +18,15 @@ import type { SyncEvent } from '../main/syncwatch'
 /** An HKB document opened on the web (hant-notidian#86): its version, and whether HKB lets it be edited. */
 export interface HkbInfo { version: string; readonly: boolean }
 import type { FileNode, TextFile, TextFormat, Unchanged } from '../main/files'
+import type { HkbStatus } from '../main/hkbDesktop'
 
 const api = {
   currentWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:current'),
+  /** HKB connected as a knowledge base (desktop, hant-notidian#102). */
+  hkbStatus: (): Promise<HkbStatus> => ipcRenderer.invoke('hkb:status'),
+  /** Opens HKB's login page in the browser and waits for the sign-in. */
+  hkbLogin: (): Promise<HkbStatus> => ipcRenderer.invoke('hkb:login'),
+  hkbLogout: (): Promise<HkbStatus> => ipcRenderer.invoke('hkb:logout'),
   chooseWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:choose'),
   listPages: () => ipcRenderer.invoke('pages:list'),
   listFiles: (open?: string[]): Promise<FileNode[]> => ipcRenderer.invoke('files:list', open),

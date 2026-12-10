@@ -9,6 +9,15 @@ export const LANGS: { id: Lang; label: string }[] = [{ id: 'vi', label: 'Tiếng
 type Dict = Record<string, string>
 
 export const EN: Dict = {
+  'Knowledge base': 'Knowledge base',
+  'Đã kết nối HKB ({host}). Tài liệu và Tasks nằm trong thư mục HKB ở thanh bên, đọc và ghi thẳng trên HKB.': 'Connected to HKB ({host}). Its documents and Tasks are in the HKB folder of the sidebar, read and written directly in HKB.',
+  'Chọn hoặc tạo workspace ở trên để thấy thư mục HKB.': 'Choose or create a workspace above to see the HKB folder.',
+  'Ngắt kết nối HKB': 'Disconnect HKB',
+  'Đang chờ đăng nhập trên trình duyệt…': 'Waiting for you to sign in in the browser…',
+  'Thêm HKB để mở tài liệu và Tasks của HKB ngay trong Notidian. Bạn đăng nhập trên trang web của HKB; app chỉ giữ token đã mã hoá trên máy này, không lưu mật khẩu và không chép dữ liệu HKB vào workspace.': 'Add HKB to open its documents and Tasks right in Notidian. You sign in on HKB’s web page; the app only keeps an encrypted token on this computer, never your password, and copies no HKB data into the workspace.',
+  'Phiên HKB đã hết, hãy đăng nhập lại.': 'Your HKB session has ended, please sign in again.',
+  'Đăng nhập HKB ({host}) trên web…': 'Sign in to HKB ({host}) on the web…',
+  'Máy này không mã hoá được token: lần mở app sau cần đăng nhập lại.': 'This computer cannot encrypt the token: you will need to sign in again next time the app opens.',
   'Không tìm thấy “{path}” trong workspace': '“{path}” was not found in the workspace',
   'Mở liên kết': 'Open link',
   'Mở trang': 'Open page',
@@ -691,6 +700,15 @@ export const EN: Dict = {
 }
 
 export const JA: Dict = {
+  'Knowledge base': 'ナレッジベース',
+  'Đã kết nối HKB ({host}). Tài liệu và Tasks nằm trong thư mục HKB ở thanh bên, đọc và ghi thẳng trên HKB.': 'HKB（{host}）に接続しました。ドキュメントとTasksはサイドバーのHKBフォルダーにあり、HKB上で直接読み書きします。',
+  'Chọn hoặc tạo workspace ở trên để thấy thư mục HKB.': 'HKBフォルダーを表示するには、上でワークスペースを選択または作成してください。',
+  'Ngắt kết nối HKB': 'HKBとの接続を解除',
+  'Đang chờ đăng nhập trên trình duyệt…': 'ブラウザーでのサインインを待っています…',
+  'Thêm HKB để mở tài liệu và Tasks của HKB ngay trong Notidian. Bạn đăng nhập trên trang web của HKB; app chỉ giữ token đã mã hoá trên máy này, không lưu mật khẩu và không chép dữ liệu HKB vào workspace.': 'HKBを追加すると、HKBのドキュメントとTasksをNotidianで直接開けます。サインインはHKBのWebページで行い、アプリはこのPCに暗号化したトークンだけを保持します。パスワードは保存せず、HKBのデータをワークスペースにコピーしません。',
+  'Phiên HKB đã hết, hãy đăng nhập lại.': 'HKBのセッションが切れました。もう一度サインインしてください。',
+  'Đăng nhập HKB ({host}) trên web…': 'WebでHKB（{host}）にサインイン…',
+  'Máy này không mã hoá được token: lần mở app sau cần đăng nhập lại.': 'このPCではトークンを暗号化できません。次回アプリを開くときに再度サインインが必要です。',
   'Không tìm thấy “{path}” trong workspace': 'ワークスペースに「{path}」が見つかりません',
   'Mở liên kết': 'リンクを開く',
   'Mở trang': 'ページを開く',

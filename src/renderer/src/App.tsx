@@ -844,6 +844,7 @@ export function App() {
             onOpen={switchTo}
             onCreate={(parent, name) => (onboardMode === 'move' ? void moveWorkspace(parent) : void createWorkspace(parent, name))}
             onCancel={() => setView('page')}
+            onHkbChanged={() => { void refresh(); void loadTree().catch(() => undefined) }}
           />
           </>
         ) : view === 'conflicts' ? (
