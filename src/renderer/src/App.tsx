@@ -41,6 +41,8 @@ const pickOpts = (c: EditorOpts): EditorOpts => ({ markdownShortcuts: c.markdown
 export function App() {
   const web = isWeb()
   const [root, setRoot] = useState<string | null>(null)
+  const rootNow = useRef(root)
+  rootNow.current = root
   const [recent, setRecent] = useState<string[]>([])
   const [places, setPlaces] = useState<Location[]>([])
   const [oneDrives, setOneDrives] = useState<string[]>([])
@@ -303,8 +305,9 @@ export function App() {
     // the browser wait (minutes) happens first, with nothing paused; only the switch itself leaves this workspace
     const ws = await window.api.hkbAdd(url)
     await loadPlaces() // it is in the switcher already
-    // the owner went on elsewhere meanwhile: no switch under their hands, they open it from the switcher
-    if (viewNow.current !== 'onboarding') { setStatus(tr('Đã thêm HKB vào danh sách workspace.')); return }
+    // the owner went on elsewhere meanwhile: no switch under their hands, they open it from the switcher (on the
+    // first-run screen, with no workspace yet, there is nowhere else to be)
+    if (rootNow.current && viewNow.current !== 'onboarding') { setStatus(tr('Đã thêm HKB vào danh sách workspace.')); return }
     try {
       await leaveFor(() => window.api.openWorkspace(ws))
     } catch (e) {
