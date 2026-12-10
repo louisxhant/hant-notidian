@@ -133,7 +133,12 @@ export function App() {
   /** An HKB document HKB changed while it had an edit here: nothing is saved over it until the user chooses. */
   const [clash, setClash] = useState<{ path: string; hkb: string; mine: string } | null>(null)
   const clashRef = useRef(clash)
+  /** The text the open page's editor shows, as last read or saved: what a live reload compares HKB's text with. */
+  const shown = useRef<{ path: string; body: string } | null>(null)
+  const saves = useRef(0) // counts saves started: a live reload that a save overtook is dropped
   clashRef.current = clash
+  // a page opened or reloaded: its editor starts from this text
+  useEffect(() => { shown.current = page ? { path: page.path, body: page.body } : null }, [page?.path, page?.key])
   const flush = useCallback(async () => {
     await textCtl.current?.flush()
     window.clearTimeout(timer.current)
@@ -156,17 +161,19 @@ export function App() {
     if (p) {
       // an HKB document whose clash is not settled: the edit waits for the user's choice
       if (clashRef.current?.path === p.path) { pending.current = p; throw new Error(tr('HKB vừa có bản mới của trang này: chọn giữ bản nào ở thanh phía trên.')) }
+      saves.current++
       const w = window.api.writePage(p.path, p.data, p.md, hkbBase.current.get(p.path))
       writing.current = w.then(() => undefined, () => undefined)
       try {
         const r = await w
         if (r && r.hkb) hkbBase.current.set(p.path, r.hkb.version)
+        if (pageRef.current?.path === p.path) shown.current = { path: p.path, body: p.md }
       } catch (e) {
         if (!String((e as Error).message).includes('HKB_CHANGED')) throw e
         // HKB holds another version: keep the edit, show both, overwrite nothing
         if (!pending.current) pending.current = p
         const now = await window.api.readPage(p.path).catch(() => null)
-        setClash({ path: p.path, hkb: now?.body ?? '', mine: p.md })
+        setClash({ path: p.path, hkb: now?.body ?? '', mine: pending.current.md })
         throw new Error(tr('HKB vừa có bản mới của trang này: chọn giữ bản nào ở thanh phía trên.'))
       }
     }
@@ -553,14 +560,22 @@ export function App() {
 
   /** An HKB document changed in HKB while open here with nothing unsaved: take HKB's text (hant-notidian#86). */
   const liveReload = async (path: string) => {
+    const started = saves.current
     await writing.current
     if (pending.current || pageRef.current?.path !== path) return
-    const read = await window.api.readPage(path).catch(() => null)
-    // typing may have started, or another page been opened, while HKB answered
-    if (!read || pending.current || pageRef.current?.path !== path) return
+    const read = await window.api.readPage(path).catch((e: Error) => e)
+    // typing may have started, a save run, or another page been opened, while HKB answered
+    if (pending.current || saves.current !== started || pageRef.current?.path !== path) return
+    if (read instanceof Error) { setStatus(tr('Lỗi đọc: {error}', { error: read.message })); return }
     if (read.hkb) hkbBase.current.set(path, read.hkb.version)
-    if (read.body === pageRef.current.body) return
+    if (shown.current?.path === path && read.body === shown.current.body) return // the editor shows this text already
+    shown.current = { path, body: read.body }
     setPage({ ...read, key: `${path}@${read.hkb?.version ?? Date.now()}` }) // a new key: the editor shows the new text
+  }
+  /** HKB changed a document again while its clash is open: the bar compares with what HKB holds now. */
+  const refreshClash = async (path: string) => {
+    const read = await window.api.readPage(path).catch(() => null)
+    if (read && clashRef.current?.path === path) setClash({ ...clashRef.current, hkb: read.body })
   }
   /** The clash on an HKB document settled: take HKB's version, or save this one over it. */
   const settleClash = async (keep: 'hkb' | 'mine') => {
@@ -572,8 +587,13 @@ export function App() {
       if (pending.current?.path === c.path) { window.clearTimeout(timer.current); pending.current = null }
       setClash(null)
       if (read.hkb) hkbBase.current.set(c.path, read.hkb.version)
-      if (pageRef.current?.path === c.path) setPage({ ...read, key: `${c.path}@${read.hkb?.version ?? Date.now()}` })
+      if (pageRef.current?.path === c.path) { shown.current = { path: c.path, body: read.body }; setPage({ ...read, key: `${c.path}@${read.hkb?.version ?? Date.now()}` }) }
       return
+    }
+    // HKB changed it again since the bar showed it: overwrite only what the owner has seen
+    if (read.body !== c.hkb) {
+      setClash({ ...c, hkb: read.body })
+      throw new Error(tr('HKB lại vừa đổi trang này: xem lại chỗ khác nhau rồi chọn.'))
     }
     // over the version HKB holds now: what changed there since is replaced by this text (HKB keeps it in its history)
     if (read.hkb) hkbBase.current.set(c.path, read.hkb.version)
@@ -586,6 +606,8 @@ export function App() {
 
   /** Load the version another machine wrote; edits typed since the notice must not be saved over it. */
   const reload = (path: string) => {
+    // the page with an open clash stays: its edit is saved nowhere else
+    if (clashRef.current) { setStatus(tr('HKB vừa có bản mới của trang này: chọn giữ bản nào ở thanh phía trên.')); return }
     if (pending.current?.path === path) {
       if (!window.confirm(tr('Bạn có chỗ chưa lưu. Tải lại sẽ bỏ phần đó và lấy bản từ máy khác. Tiếp tục?'))) return
       window.clearTimeout(timer.current)
@@ -621,6 +643,7 @@ export function App() {
       setStatus(tr('Đang soạn…'))
       window.clearTimeout(timer.current)
       pending.current = { path: page.path, data: page.data, md }
+      if (clashRef.current?.path === page.path) setClash({ ...clashRef.current, mine: md }) // the bar's diff follows the typing
       timer.current = window.setTimeout(async () => {
         try {
           await flush()
@@ -649,7 +672,10 @@ export function App() {
         return
       }
       // HKB changed the open document and nothing here is unsaved: show HKB's text at once
-      if (e.kind === 'page-changed' && e.live && e.path === pageRef.current?.path && pending.current === null && !clashRef.current) void liveReload(e.path)
+      if (e.kind === 'page-changed' && e.live && e.path === pageRef.current?.path) {
+        if (clashRef.current?.path === e.path) void refreshClash(e.path)
+        else if (pending.current === null && !clashRef.current) void liveReload(e.path)
+      }
       const n = describeSync(e, pageRef.current?.path ?? null, pending.current !== null)
       window.clearTimeout(queued)
       queued = window.setTimeout(() => void refresh(), 500)
@@ -839,7 +865,7 @@ export function App() {
                   <button onClick={() => void act(() => settleClash('mine'))}>{tr('Ghi đè bằng bản của tôi')}</button>
                   <details>
                     <summary>{tr('Xem chỗ khác nhau')}</summary>
-                    <DiffView a={clash.hkb} b={pending.current?.path === page.path ? pending.current.md : clash.mine} onlyA={tr('chỉ có ở bản HKB')} onlyB={tr('chỉ có ở bản của bạn')} rest={tr('mở trang trên HKB để xem hết')} />
+                    <DiffView a={clash.hkb} b={clash.mine} onlyA={tr('chỉ có ở bản HKB')} onlyB={tr('chỉ có ở bản của bạn')} rest={tr('mở trang trên HKB để xem hết')} />
                   </details>
                 </div>
               )}

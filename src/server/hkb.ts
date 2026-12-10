@@ -120,7 +120,7 @@ export function tasksSchema(ix: Index, categories: string[]): Record<string, unk
   }
 }
 
-const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+export const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 
 /** A frontmatter value as HKB stores it (gray-matter reads `2026-12-09` as a Date). */
 function plain(v: unknown): unknown {
@@ -155,7 +155,7 @@ interface TaskState { version: number; hash: string; file: string; values: Recor
 interface State { docs: Record<string, DocState>; tasks: Record<string, TaskState> }
 
 /** Text of a page without frontmatter (Notidian may add an icon). */
-const bodyOf = (text: string) => (text.startsWith('---') ? matter(text).content : text)
+export const bodyOf = (text: string) => (text.startsWith('---') ? matter(text).content : text)
 const rowText = (values: Record<string, unknown>, body: string) => matter.stringify(body, values)
 
 async function readText(abs: string): Promise<string | null> {

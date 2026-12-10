@@ -146,8 +146,8 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
   }
   // documents copied under HKB/ before hant-notidian#86 leave the workspace (kept in the data folder) before it opens
   if (cfg.hkb) {
-    const moved = await moveOldCopies(cfg.workspace, cfg.dataDir).catch((e) => { console.error(`[hkb] không chuyển được bản sao cũ: ${(e as Error).message}`); return null })
-    if (moved) console.log(`[hkb] bản sao tài liệu HKB cũ đã chuyển vào ${moved}`)
+    const moved = await moveOldCopies(cfg.workspace, cfg.dataDir, httpApi(cfg.hkb)).catch((e) => { console.error(`[hkb] không chuyển được bản sao cũ: ${(e as Error).message}`); return null })
+    if (moved) console.log(`[hkb] bản sao tài liệu HKB cũ đã chuyển vào ${moved.to}; đã gửi về HKB: ${moved.pushed.length}; để lại trong HKB/Xung đột: ${moved.kept.join(', ') || 'không có'}`)
   }
   const core = createCore(host)
   await core.open(cfg.workspace, { remember: false })

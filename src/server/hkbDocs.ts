@@ -7,7 +7,7 @@
  * A save carries the version the page was opened at: when HKB holds another one, nothing is overwritten
  * (`HKB_CHANGED`), and the page lets the owner choose.
  */
-import type { HkbApi, Index } from './hkb'
+import { Refused, type HkbApi, type Index } from './hkb'
 
 export const HKB_CHANGED = 'HKB_CHANGED'
 
@@ -42,8 +42,11 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
   const changed = (p: string) => opts.onChange?.(p)
   const cache = new Map<string, { body: string; version: string }>()
   let readonly = new Set<string>()
+  /** Saves in flight, by path: what the feed fetches meanwhile may be older than what the save puts in the cache. */
+  const saving = new Map<string, number>()
   let cursor: string | null = null
   let stopped = true
+  let run = 0 // the loop that may go on: a start after a stop never leaves two loops polling
   let firstDone!: () => void
   const first = new Promise<void>((ok) => { firstDone = ok })
 
@@ -51,21 +54,32 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
   const apply = async (docs: Change[]) => {
     const want: string[] = []
     for (const d of docs) {
-      if (d.version === null) { if (cache.delete(d.path)) changed(d.path); continue }
+      if (d.version === null) { if (!saving.has(d.path) && cache.delete(d.path)) changed(d.path); continue }
       if (cache.get(d.path)?.version !== d.version) want.push(d.path)
     }
     for (let i = 0; i < want.length; i += BATCH) {
-      const got = await api.fetch(want.slice(i, i + BATCH), [])
+      const batch = want.slice(i, i + BATCH)
+      const asked = new Map(batch.map((p) => [p, cache.get(p)?.version]))
+      const got = await api.fetch(batch, [])
+      // a save of this server's landed while HKB answered (or is still on its way): its version is the newer one, and
+      // whatever HKB changed after it is reported by the next poll. So the page that saved never hears its own save.
+      const moved = (p: string) => saving.has(p) || cache.get(p)?.version !== asked.get(p)
       const seen = new Set<string>()
       for (const d of got.docs) {
         seen.add(d.path)
-        if (cache.get(d.path)?.version === d.version) continue
+        if (moved(d.path) || cache.get(d.path)?.version === d.version) continue
         cache.set(d.path, { body: d.body, version: d.version })
         changed(d.path)
       }
       // deleted between the feed and the fetch
-      for (const p of want.slice(i, i + BATCH)) if (!seen.has(p) && cache.delete(p)) changed(p)
+      for (const p of batch) if (!seen.has(p) && !moved(p) && cache.delete(p)) changed(p)
     }
+  }
+  /** What HKB holds now for one document, after a save it refused. */
+  const refresh = async (path: string) => {
+    const got = (await api.fetch([path], [])).docs.find((d) => d.path === path)
+    if (got && cache.get(path)?.version !== got.version) { cache.set(path, { body: got.body, version: got.version }); changed(path) }
+    if (!got && cache.delete(path)) changed(path)
   }
   /** Everything again, from HKB's index: at start, and when the feed cannot say what changed (restored DB). */
   const reload = async () => {
@@ -76,9 +90,10 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
     await apply([...gone, ...ix.docs])
   }
 
-  const loop = async () => {
+  const loop = async (me: number) => {
     let delay = opts.retryMs ?? 2000
-    while (!stopped) {
+    const live = () => !stopped && run === me
+    while (live()) {
       try {
         if (cursor === null) {
           // the cursor first, then the index: what changes in between is reported by the next poll
@@ -87,7 +102,7 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
           firstDone()
         } else {
           const r = await api.changes(cursor, WAIT_S)
-          if (stopped) break
+          if (!live()) break
           if (r.reset) { cursor = r.cursor; await reload() } else { await apply(r.docs ?? []); cursor = r.cursor }
         }
         delay = opts.retryMs ?? 2000
@@ -111,19 +126,33 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
     start() {
       if (!stopped) return
       stopped = false
-      void loop()
+      void loop(++run)
     },
     stop() { stopped = true },
     list: () => [...cache.keys()].sort(),
     get: doc,
     async save(path, body, base) {
       if (readonly.has(path)) throw new Error(`${path} chỉ đọc: HKB tự ghi tài liệu này`)
-      const now = cache.get(path)
-      if (!now) throw new Error(`Không có tài liệu HKB ${path}`)
-      const r = await api.saveDoc(path, body, base ?? now.version)
-      if (r.conflict) throw new Error(`${HKB_CHANGED}: HKB vừa có bản mới của ${path}`)
-      cache.set(path, { body, version: r.version! })
-      return r.version!
+      if (!cache.has(path)) throw new Error(`${path} không còn trên HKB (đã bị xoá hoặc đổi tên ở đó): chép phần cần giữ sang trang khác`)
+      // without the version the page was read at, nothing says what this text replaces: never guess
+      if (!base) throw new Error(`${HKB_CHANGED}: không biết bản ${path} đang sửa dựa trên version nào`)
+      saving.set(path, (saving.get(path) ?? 0) + 1)
+      try {
+        const r = await api.saveDoc(path, body, base)
+        if (r.conflict) {
+          await refresh(path).catch(() => undefined) // the page then shows what HKB holds now
+          throw new Error(`${HKB_CHANGED}: HKB vừa có bản mới của ${path}`)
+        }
+        cache.set(path, { body, version: r.version! })
+        return r.version!
+      } catch (e) {
+        if (e instanceof Refused && e.status === 403) { readonly.add(path); throw new Error(`${path} chỉ đọc: HKB tự ghi tài liệu này`) }
+        throw e
+      } finally {
+        const n = (saving.get(path) ?? 1) - 1
+        if (n > 0) saving.set(path, n)
+        else saving.delete(path)
+      }
     },
     async create(path, body) {
       if (cache.has(path)) throw new Error(`Đã có tài liệu HKB ${path}`)

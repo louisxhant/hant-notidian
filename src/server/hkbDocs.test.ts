@@ -144,6 +144,64 @@ describe('HKB documents read in place', () => {
   })
 })
 
+describe('HKB documents: saves and the feed at the same time', () => {
+  it('needs the version the page was read at, and shows what HKB holds after it refused a save', async () => {
+    const h = fakeHkb()
+    const seen: string[] = []
+    store = createDocs(h.api, { log: () => {}, onChange: (p) => seen.push(p) })
+    store.start()
+    await store.ready()
+    await expect(store.save('knowledge/index.md', '# x\n', null)).rejects.toThrow(HKB_CHANGED)
+    expect(h.docs.get('knowledge/index.md')).toBe('# Mục lục\n')
+    const opened = store.get('knowledge/index.md')!.version
+    h.docs.set('knowledge/index.md', '# AI sửa\n') // no feed entry yet
+    await expect(store.save('knowledge/index.md', '# Đại ca sửa\n', opened)).rejects.toThrow(HKB_CHANGED)
+    expect(store.get('knowledge/index.md')?.body).toBe('# AI sửa\n')
+    expect(seen).toContain('knowledge/index.md')
+  })
+
+  it('never lets a fetch that raced a save put an older version back, nor tells the page its own save', async () => {
+    const h = fakeHkb()
+    const seen: string[] = []
+    let gate: (() => void) | null = null
+    const api: DocsApi = {
+      ...h.api,
+      // the feed's fetch answers with what HKB held before the save, after the save landed
+      async fetch(paths, ids) {
+        const r = await h.api.fetch(paths, ids)
+        if (gate === null && paths.includes('knowledge/index.md') && store?.get('knowledge/index.md')) await new Promise<void>((ok) => { gate = ok })
+        return r
+      }
+    }
+    store = createDocs(api, { log: () => {}, onChange: (p) => seen.push(p) })
+    store.start()
+    await store.ready()
+    h.put('knowledge/index.md', '# HKB v2\n') // reported by the feed; its fetch waits
+    await until(() => gate !== null)
+    seen.length = 0
+    const v3 = await store.save('knowledge/index.md', '# Notes v3\n', ver('# HKB v2\n'))
+    gate!()
+    await tick(); await tick()
+    expect(store.get('knowledge/index.md')).toMatchObject({ body: '# Notes v3\n', version: v3 })
+    await new Promise((ok) => setTimeout(ok, 120)) // the next polls report the save itself
+    expect(store.get('knowledge/index.md')?.version).toBe(v3)
+    expect(seen).toEqual([])
+  })
+
+  it('keeps one loop when started again after a stop', async () => {
+    const h = fakeHkb()
+    let polls = 0
+    store = createDocs({ ...h.api, changes: (a, w) => { polls++; return h.api.changes(a, w) } }, { log: () => {} })
+    store.start()
+    await store.ready()
+    store.stop()
+    store.start()
+    polls = 0
+    await new Promise((ok) => setTimeout(ok, 220))
+    expect(polls).toBeLessThanOrEqual(6) // one loop polls about every 50 ms here; two would double it
+  })
+})
+
 describe('docPath and slugName', () => {
   it('names HKB documents only for pages under HKB/, not the Tasks database or old conflicts', () => {
     expect(docPath('HKB/knowledge/index.md')).toBe('knowledge/index.md')

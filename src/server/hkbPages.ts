@@ -10,6 +10,7 @@ import type { TypedHit } from '../main/search'
 import { foldD } from '../main/search'
 import { extractLinks, findPage, resolveFromPage } from '../main/linkpaths'
 import { docPath, slugName, type HkbDocs } from './hkbDocs'
+import { Refused, bodyOf, sha, type HkbApi } from './hkb'
 
 type Handler = (...args: any[]) => unknown
 
@@ -61,6 +62,21 @@ export function withDocs<T extends TreeNode>(tree: T[], paths: string[], open: s
   return out
 }
 
+/** Where `word` (folded) starts in `text`, as an index into `text` itself: folding can change the length (NFD). */
+function foldedAt(text: string, word: string): number {
+  let folded = ''
+  const from: number[] = []
+  for (let i = 0; i < text.length; ) {
+    const ch = String.fromCodePoint(text.codePointAt(i)!)
+    const f = fold(ch)
+    for (let k = 0; k < f.length; k++) from.push(i)
+    folded += f
+    i += ch.length
+  }
+  const at = folded.indexOf(word)
+  return at < 0 ? -1 : from[at]
+}
+
 /** Search HKB documents the way the workspace index matches: every word, accents ignored. */
 export function searchDocs(docs: HkbDocs, q: string): TypedHit[] {
   const words = fold(q).split(/\s+/).filter(Boolean)
@@ -71,7 +87,7 @@ export function searchDocs(docs: HkbDocs, q: string): TypedHit[] {
     if (!d) continue
     const hay = fold(`${p}\n${d.body}`)
     if (!words.every((w) => hay.includes(w))) continue
-    const at = fold(d.body).indexOf(words[0])
+    const at = foldedAt(d.body, words[0])
     const snippet = at < 0 ? '' : d.body.slice(Math.max(0, at - 60), at + 100).replace(/\s+/g, ' ').trim()
     const rel = `HKB/${p}`
     out.push({ path: rel, title: titleOf(d.body, p), snippet, kind: 'page', where: rel.slice(0, rel.lastIndexOf('/')) })
@@ -116,8 +132,19 @@ export function hkbHandlers(orig: Record<string, Handler>, docs: HkbDocs): Recor
       return orig['files:create'](rel, ...rest)
     },
     'files:move': (rel: unknown, toDir: unknown, ...rest: unknown[]) => {
-      if (inDocs(rel) || inDocs(toDir) || toDir === 'HKB') throw NOT_HERE('chuyển chỗ')
+      if (inDocs(rel) || rel === 'HKB' || inDocs(toDir) || toDir === 'HKB') throw NOT_HERE('chuyển chỗ')
       return orig['files:move'](rel, toDir, ...rest)
+    },
+    // HKB folders come from its documents' paths: a folder made on disk there would hold nothing HKB knows
+    'folders:create': (rel: unknown, ...rest: unknown[]) => {
+      if (inDocs(rel)) throw NOT_HERE('tạo thư mục')
+      return orig['folders:create'](rel, ...rest)
+    },
+    // export reads pages from disk, where HKB documents are not
+    'export:run': (scope: unknown, ...rest: unknown[]) => {
+      const rel = (scope as { rel?: unknown } | null)?.rel
+      if (inDocs(rel) || rel === 'HKB') throw NOT_HERE('xuất')
+      return orig['export:run'](scope, ...rest)
     },
     'pages:read': pass('pages:read', (p) => {
       const d = need(p)
@@ -130,6 +157,7 @@ export function hkbHandlers(orig: Record<string, Handler>, docs: HkbDocs): Recor
       if (!inDocs(rel)) return orig['pages:create'](rel, ...rest)
       await docs.ready()
       const dir = rel.slice(4, rel.lastIndexOf('/') + 1) // '' or 'knowledge/'
+      if (dir.split('/').slice(0, -1).some((part) => part === '' || part === '.' || part === '..')) throw new Error(`Tên trang không hợp lệ: ${rel}`)
       const typed = stem(rel)
       const base = slugName(typed)
       let path = `${dir}${base}.md`
@@ -179,15 +207,77 @@ export function hkbHandlers(orig: Record<string, Handler>, docs: HkbDocs): Recor
 }
 
 /**
- * Before hant-notidian#86 the documents were copied under `HKB/`: those copies (and `-NOTIDIAN` conflict copies)
- * are moved out of the workspace into the data folder, so nothing is lost and nothing is shown twice. The Tasks
- * database and the old task conflicts stay.
+ * Before hant-notidian#86 the documents were copied under `HKB/`. At the first start without that copy, they leave the
+ * workspace for the data folder (`hkb-old-<time>/`), so nothing is shown twice and nothing is lost:
+ * - a copy edited here that the old mirror had not sent yet goes to HKB, over the version it was based on, when HKB
+ *   still holds that version;
+ * - an edit HKB cannot take that way (HKB changed too, or refused it) and the old `-NOTIDIAN` conflict copies stay in
+ *   view, in `HKB/Xung đột/`, for the owner to settle;
+ * - when HKB cannot be reached nothing moves; the next start tries again.
+ * The Tasks database and the old task conflicts stay where they are.
  */
-export async function moveOldCopies(workspace: string, dataDir: string, now = new Date()): Promise<string | null> {
+export interface Moved { to: string; pushed: string[]; kept: string[] }
+type MoveApi = Pick<HkbApi, 'fetch' | 'saveDoc'>
+
+export async function moveOldCopies(workspace: string, dataDir: string, api: MoveApi, now = new Date()): Promise<Moved | null> {
   const from = join(workspace, 'HKB')
   const entries = await fs.readdir(from, { withFileTypes: true }).catch(() => [])
   const moving = entries.filter((e) => e.name !== 'Tasks' && e.name !== 'Xung đột')
   if (!moving.length) return null
+  // the old mirror's record of each copy, set aside first: the mirror now rewrites its state without it
+  const aside = join(dataDir, 'hkb-docs-state.json')
+  const readJson = (f: string) => fs.readFile(f, 'utf8').then((t) => JSON.parse(t) as unknown, () => null)
+  let synced = (await readJson(aside)) as Record<string, { version: string; hash: string }> | null
+  if (!synced) {
+    synced = ((await readJson(join(dataDir, 'hkb-state.json'))) as { docs?: Record<string, { version: string; hash: string }> } | null)?.docs ?? {}
+    await fs.writeFile(aside, JSON.stringify(synced))
+  }
+  const files: string[] = [] // paths under HKB/
+  const walk = async (rel: string) => {
+    for (const e of await fs.readdir(join(from, rel), { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory()) await walk(r)
+      else if (e.isFile() && r.endsWith('.md')) files.push(r)
+    }
+  }
+  for (const e of moving) {
+    if (e.isDirectory()) await walk(e.name)
+    else if (e.isFile() && e.name.endsWith('.md')) files.push(e.name)
+  }
+  const kept: string[] = []
+  const pushed: string[] = []
+  const edited: { path: string; body: string; base: string }[] = []
+  for (const path of files) {
+    if (/-NOTIDIAN(-\d+)?\.md$/.test(path)) { kept.push(path); continue }
+    const text = await fs.readFile(join(from, path), 'utf8')
+    const st = synced[path]
+    if (st && st.version && st.hash === sha(text)) continue // the copy as HKB sent it
+    edited.push({ path, body: bodyOf(text), base: st?.version ?? '' })
+  }
+  try {
+    const hkb = new Map<string, { body: string; version: string }>()
+    for (let i = 0; i < edited.length; i += 200) for (const d of (await api.fetch(edited.slice(i, i + 200).map((x) => x.path), [])).docs) hkb.set(d.path, d)
+    for (const x of edited) {
+      const there = hkb.get(x.path)
+      if (there && there.body === x.body) continue // HKB has this text already
+      if (!there || !x.base || there.version !== x.base) { kept.push(x.path); continue }
+      const r = await api.saveDoc(x.path, x.body, x.base).catch((e) => { if (e instanceof Refused) return { conflict: true }; throw e })
+      if (r.conflict) kept.push(x.path)
+      else pushed.push(x.path)
+    }
+  } catch (e) {
+    console.error(`[hkb] chưa chuyển bản sao tài liệu cũ: không hỏi được HKB (${(e as Error).message}); lần khởi động sau thử lại`)
+    return null
+  }
+  // what needs the owner stays in view, beside the old task conflicts
+  for (const path of kept) {
+    const dir = join(from, 'Xung đột')
+    await fs.mkdir(dir, { recursive: true })
+    const base = path.replace(/\.md$/, '').replace(/\//g, ' - ')
+    let name = `${base}.md`
+    for (let i = 2; await fs.access(join(dir, name)).then(() => true, () => false); i++) name = `${base}-${i}.md`
+    await fs.copyFile(join(from, path), join(dir, name))
+  }
   const to = join(dataDir, `hkb-old-${now.toISOString().replace(/[-:]/g, '').slice(0, 15)}`)
   await fs.mkdir(to, { recursive: true })
   for (const e of moving) {
@@ -199,5 +289,6 @@ export async function moveOldCopies(workspace: string, dataDir: string, now = ne
       await fs.rm(src, { recursive: true, force: true })
     })
   }
-  return to
+  await fs.rm(aside, { force: true })
+  return { to, pushed, kept }
 }
