@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Column, Database, DbView } from '../../main/databases'
 import { sortRows, filterRows, searchRows, groupRows, nextSort, isActive, isGroupable, type Filter, type Sort } from '../../main/dbquery'
 import { PropValue } from './PropValue'
-import { titleMaps } from '../../main/proptypes'
+import { titleMaps, valueText } from '../../main/proptypes'
 import { addOptionTo } from './OptionPicker'
 import { Icon } from './Icon'
 import { FilterMenu, describeFilter } from './DbFilter'
@@ -15,7 +15,7 @@ import { isWeb } from './webapi'
 const views = (): [DbView, string, string][] => [['table', tr('Bảng'), 'table'], ['kanban', 'Kanban', 'kanban'], ['calendar', tr('Lịch'), 'calendar']]
 type Menu = null | 'sort' | 'group' | 'cols' | 'new' | `filter:${string}`
 // the row actions (Open, Delete) scale with the font size and language, so their column is sized in em
-const ROWBTNS_W = '11em'
+const ROWBTNS_W = '6em'
 const MIN_W = 60
 
 /** Starting width of a table column, by what it holds (a column can then be dragged wider or narrower). */
@@ -118,16 +118,33 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
 
   const addOption = (c: Column, o: string) => addOptionTo(path, columns, c, o)
 
+  // the first visible text column is the row's title (Notion's "Name")
+  const titleId = visible.find((c) => c.type === 'text')?.id
   const cell = (c: Column, r: Database['rows'][number]) => {
     const track = (p: Promise<string>) => {
       saving.current.set(r.id, p)
       return p.finally(() => { if (saving.current.get(r.id) === p) saving.current.delete(r.id) })
     }
-    return (
+    // an ID is a link that opens the row as a page (as in Notion)
+    if (c.type === 'id' && onOpenRow) {
+      const text = valueText(c, r.values[c.id]) || r.id
+      return <button className="idlink" title={tr('Mở thành trang')} aria-label={tr('Mở dòng {id} thành trang', { id: text })} onClick={() => void openRow(r.id)}>{text}</button>
+    }
+    const value = (
       <PropValue col={c} value={r.values[c.id]} db={db} label={`${c.name} – ${r.id}`} wrap={wrap}
         onAddOption={(o) => addOption(c, o)} onEditProp={(x, y) => setPropMenu({ x, y, col: c })}
         onSave={(val) => run(() => track(window.api.updateCell(path, r.id, c.id, val)))}
         onPress={() => run(() => track(window.api.pressButton(path, r.id, c.id)))} />
+    )
+    // the title cell shows "Open" while the row is hovered, so a row opens without scrolling sideways
+    if (c.id !== titleId || !onOpenRow) return value
+    return (
+      <div className="titlecell">
+        {value}
+        <button className="rowopen" onClick={() => void openRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>
+          <Icon name="open" size={12} /> {tr('Mở')}
+        </button>
+      </div>
     )
   }
 
@@ -135,13 +152,15 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   // a cloud-only row (OneDrive Files On-Demand) is not read until opened: its file name and a marker, no cells to edit
   const cloudCells = (r: Database['rows'][number]) => (
     <td colSpan={Math.max(visible.length, 1)} className="cloudrow">
-      <span title={tr('Tệp chỉ có trên đám mây: mở dòng để tải tệp này về')}>☁ {r.id}</span> <span className="cloudhint">{tr('Chỉ trên đám mây – mở để tải')}</span>
+      {onOpenRow
+        ? <button className="idlink" title={tr('Tệp chỉ có trên đám mây: mở dòng để tải tệp này về')} onClick={() => void openRow(r.id)}>☁ {r.id}</button>
+        : <span title={tr('Tệp chỉ có trên đám mây: mở dòng để tải tệp này về')}>☁ {r.id}</span>} <span className="cloudhint">{tr('Chỉ trên đám mây – mở để tải')}</span>
     </td>
   )
   const body = (list: typeof rows, group = '') => list.map((r) => (
     <tr key={`${group}/${r.id}`}>
       {r.cloudOnly ? cloudCells(r) : visible.map((c) => <td key={c.id} className={`t-${c.type}`}>{cell(c, r)}</td>)}
-      <td className="rowbtns">{onOpenRow && <button onClick={() => void openRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>↗ {tr('Mở')}</button>}<button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button></td>
+      <td className="rowbtns">{onOpenRow && !titleId && !visible.some((c) => c.type === 'id') && !r.cloudOnly && <button onClick={() => void openRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>↗ {tr('Mở')}</button>}<button onClick={() => run(() => window.api.deleteRow(path, r.id))} aria-label={tr('Xoá dòng {id}', { id: r.id })}>{tr('Xoá')}</button></td>
     </tr>
   ))
 

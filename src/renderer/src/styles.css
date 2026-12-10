@@ -588,3 +588,15 @@ textarea.wraptext:hover, textarea.wraptext:focus { border-color:var(--line); bac
 .optpop .optedit { display:flex; align-items:center; gap:8px; margin:0; padding:8px 12px; border:0; border-top:1px solid var(--line); background:transparent; color:var(--text); font:inherit; text-align:left; cursor:pointer }
 .optpop .optedit:hover { background:var(--hover) }
 .dbview table.dbtable td.rowbtns { white-space:normal; text-overflow:clip }
+
+/* ---- open a row from its title cell (hover) or its ID link (#77) ---- */
+.dbview .titlecell { position:relative; display:flex; align-items:center; min-width:0 }
+.dbview .titlecell > :first-child { flex:1; min-width:0 }
+.dbview table.dbtable .titlecell .rowopen { position:absolute; right:4px; top:50%; transform:translateY(-50%); display:inline-flex; align-items:center; gap:4px;
+  min-height:24px; padding:2px 8px; font-size:12px; font-weight:500; color:var(--muted); background:var(--bg); border:1px solid var(--line); border-radius:6px;
+  box-shadow:0 1px 3px var(--shadow); opacity:0; pointer-events:none; transition:opacity .12s }
+.dbview table.dbtable tr:hover .titlecell .rowopen, .dbview table.dbtable .titlecell .rowopen:focus-visible { opacity:1; pointer-events:auto }
+.dbview table.dbtable .titlecell .rowopen:hover { background:var(--hover); color:var(--text) }
+.dbview table.dbtable button.idlink { border:0; background:transparent; padding:6px; min-height:34px; color:var(--text); font:inherit; text-decoration:underline;
+  text-decoration-color:var(--line); text-underline-offset:3px; cursor:pointer; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left }
+.dbview table.dbtable button.idlink:hover { color:var(--accent); text-decoration-color:currentColor; background:transparent }
