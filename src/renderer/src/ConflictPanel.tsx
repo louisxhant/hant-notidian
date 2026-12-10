@@ -5,6 +5,20 @@ import { compareLines } from './lineDiff'
 /** Rows shown per block of differences: a whole file shown as replaced would otherwise be 100k rows. */
 const MAX_ROWS = 2000
 
+/** The rows of a block shown when it is longer than MAX_ROWS: half from each version, in order, so a block of lines
+ * replaced whole still shows what the other machine wrote, not only what it replaced. */
+export function clipRows<T extends { kind: string }>(lines: T[], max = MAX_ROWS): T[] {
+  if (lines.length <= max) return lines
+  const half = Math.floor(max / 2)
+  let removed = 0
+  let other = 0
+  const out: T[] = []
+  for (const l of lines) {
+    if (l.kind === '-' ? removed++ < half : other++ < max - half) out.push(l)
+  }
+  return out
+}
+
 export interface Conflict { original: string; copy: string; machine: string }
 
 export function ConflictPanel({ conflicts, onDone }: { conflicts: Conflict[]; onDone: () => void }) {
@@ -63,10 +77,11 @@ export function ConflictPanel({ conflicts, onDone }: { conflicts: Conflict[]; on
               </p>
               {diff.hunks.map((h, k) => {
                 const first = h.lines.find((l) => l.a !== undefined)?.a
+                const rows = clipRows(h.lines)
                 return (
                   <div className="hunk" key={k}>
                     <div className="hunk-head">{first !== undefined ? tr('Từ dòng {n}', { n: first }) : tr('Cuối tệp')}</div>
-                    {h.lines.slice(0, MAX_ROWS).map((l, i) => (
+                    {rows.map((l, i) => (
                       <div key={i} className={`dl${l.kind === '-' ? ' del' : l.kind === '+' ? ' add' : ''}`}>
                         <span className="ln">{l.a ?? ''}</span>
                         <span className="ln">{l.b ?? ''}</span>
@@ -74,7 +89,7 @@ export function ConflictPanel({ conflicts, onDone }: { conflicts: Conflict[]; on
                         <span className="tx">{l.text || ' '}</span>
                       </div>
                     ))}
-                    {h.lines.length > MAX_ROWS && <div className="hunk-head">{tr('… còn {n} dòng nữa: xem ở hai khung bên dưới', { n: h.lines.length - MAX_ROWS })}</div>}
+                    {rows.length < h.lines.length && <div className="hunk-head">{tr('… còn {n} dòng nữa: xem ở hai khung bên dưới', { n: h.lines.length - rows.length })}</div>}
                   </div>
                 )
               })}

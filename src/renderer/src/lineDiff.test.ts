@@ -56,3 +56,14 @@ describe('line comparison', () => {
     expect(compareLines(other, big).rough).toBe(true)
   })
 })
+
+describe('long blocks of differences', () => {
+  it('show rows from both versions when cut short', async () => {
+    const { clipRows } = await import('./ConflictPanel')
+    const lines = [...Array.from({ length: 3000 }, () => ({ kind: '-' })), ...Array.from({ length: 3000 }, () => ({ kind: '+' }))]
+    const shown = clipRows(lines, 2000)
+    expect(shown.filter((l) => l.kind === '-')).toHaveLength(1000)
+    expect(shown.filter((l) => l.kind === '+')).toHaveLength(1000)
+    expect(clipRows(lines.slice(0, 10), 2000)).toHaveLength(10)
+  })
+})
