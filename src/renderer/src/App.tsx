@@ -577,7 +577,7 @@ export function App() {
   /** HKB changed a document again while its clash is open: the bar compares with what HKB holds now. */
   const refreshClash = async (path: string) => {
     const read = await window.api.readPage(path).catch(() => null)
-    if (read && clashRef.current?.path === path) setClash({ ...clashRef.current, hkb: read.body })
+    if (read) setClash((cur) => (cur?.path === path ? { ...cur, hkb: read.body } : cur))
   }
   /** The clash on an HKB document settled: take HKB's version, or save this one over it. */
   const settleClash = async (keep: 'hkb' | 'mine') => {
@@ -594,7 +594,7 @@ export function App() {
     }
     // HKB changed it again since the bar showed it, or the bar could not show it yet: overwrite only what the owner has seen
     if (c.hkb === null || read.body !== c.hkb) {
-      setClash({ ...c, hkb: read.body })
+      setClash((cur) => (cur?.path === c.path ? { ...cur, hkb: read.body } : cur)) // typing meanwhile, or a choice made, stays
       throw new Error(c.hkb === null ? tr('Đã đọc được bản HKB: xem chỗ khác nhau rồi chọn.') : tr('HKB lại vừa đổi trang này: xem lại chỗ khác nhau rồi chọn.'))
     }
     // over the version HKB holds now: what changed there since is replaced by this text (HKB keeps it in its history)
