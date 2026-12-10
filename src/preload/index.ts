@@ -27,6 +27,10 @@ const api = {
   /** Opens HKB's login page in the browser and waits for the sign-in. */
   hkbLogin: (): Promise<HkbStatus> => ipcRenderer.invoke('hkb:login'),
   hkbLogout: (): Promise<HkbStatus> => ipcRenderer.invoke('hkb:logout'),
+  /** Signs in to the HKB at this address in the browser, then opens its workspace (made the first time). */
+  hkbAdd: (url: string): Promise<string> => ipcRenderer.invoke('hkb:add', url),
+  /** Stops a sign-in waiting in the browser. */
+  hkbCancel: (): Promise<HkbStatus> => ipcRenderer.invoke('hkb:cancel'),
   chooseWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:choose'),
   listPages: () => ipcRenderer.invoke('pages:list'),
   listFiles: (open?: string[]): Promise<FileNode[]> => ipcRenderer.invoke('files:list', open),
@@ -96,7 +100,7 @@ const api = {
   recentWorkspaces: (): Promise<string[]> => ipcRenderer.invoke('workspace:recent'),
   openWorkspace: (ws: string): Promise<string> => ipcRenderer.invoke('workspace:open', ws),
   revealWorkspace: (): Promise<string> => ipcRenderer.invoke('workspace:reveal'),
-  workspaceLocations: (): Promise<{ path: string; inOneDrive: boolean }[]> => ipcRenderer.invoke('workspace:locations'),
+  workspaceLocations: (): Promise<{ path: string; inOneDrive: boolean; hkb?: string }[]> => ipcRenderer.invoke('workspace:locations'),
   removeWorkspace: (ws: string): Promise<void> => ipcRenderer.invoke('workspace:remove', ws),
   oneDriveFolders: (): Promise<string[]> => ipcRenderer.invoke('workspace:oneDriveFolders'),
   createWorkspace: (parent: string, name: string): Promise<string> => ipcRenderer.invoke('workspace:create', parent, name),

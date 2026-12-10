@@ -4,6 +4,8 @@ export const CHANNELS = {
   hkbStatus: 'hkb:status',
   hkbLogin: 'hkb:login',
   hkbLogout: 'hkb:logout',
+  hkbAdd: 'hkb:add',
+  hkbCancel: 'hkb:cancel',
   chooseWorkspace: 'workspace:choose',
   listPages: 'pages:list',
   listFiles: 'files:list',

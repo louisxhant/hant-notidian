@@ -3,7 +3,7 @@ import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { existsSync } from 'fs'
-import { pushRecent, addRecent, loadRecent, existingOnly, removeRecent } from './recent'
+import { pushRecent, addRecent, appendRecent, loadRecent, existingOnly, removeRecent } from './recent'
 
 describe('recent workspaces', () => {
   it('puts newest first and dedupes ignoring case', () => {
@@ -35,5 +35,16 @@ describe('recent workspaces', () => {
     await addRecent(f, 'khác')
     expect(await removeRecent(f, ws.toUpperCase())).toEqual(['khác'])
     expect(existsSync(ws)).toBe(true)
+  })
+
+  it('appends at the end; a full list gives up its last other entry; changes at once lose nothing', async () => {
+    const f = join(mkdtempSync(join(tmpdir(), 'nt-rec-')), 'recent.json')
+    for (let i = 8; i >= 1; i--) await addRecent(f, `w${i}`)
+    expect(await appendRecent(f, 'hkb')).toEqual(['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'hkb'])
+    expect(await appendRecent(f, 'HKB')).toHaveLength(8) // already there
+    await Promise.all([appendRecent(f, 'other'), addRecent(f, 'w5')])
+    const list = await loadRecent(f)
+    expect(list[0]).toBe('w5')
+    expect(list).toContain('other')
   })
 })
