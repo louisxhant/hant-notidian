@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Column, ColumnType } from '../../main/databases'
-import { newColumnId } from '../../main/dbquery'
+import { newColumnId, hiddenInList, hiddenInPage, setHidden } from '../../main/dbquery'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { IconPicker } from './IconPicker'
 import { ColumnEditor, TYPE_GLYPHS, typeLabel, typeGroups, retype } from './ColumnEditor'
@@ -16,7 +16,9 @@ type Mode = 'menu' | 'icon' | 'edit' | 'busy' | 'done'
  * Notion's property menu (right-click a column header, or click a property name in a row page):
  * rename, edit, icon, hide, duplicate, delete. Every change saves the database schema.
  */
-export function PropertyMenu({ x, y, col, columns, path, onChanged, onError, onClose }: {
+export function PropertyMenu({ x, y, col, columns, path, onChanged, onError, onClose, where = 'list' }: {
+  /** Opened from the table (list) or from a row page: that place's hide / show comes first. */
+  where?: 'list' | 'page'
   x: number
   y: number
   col: Column
@@ -40,17 +42,22 @@ export function PropertyMenu({ x, y, col, columns, path, onChanged, onError, onC
   }
   const patch = (p: Partial<Column>) => save(columns.map((c) => (c.id === col.id ? { ...c, ...p } : c)))
   const run = (fn: () => Promise<unknown>) => { setMode('busy'); void fn().finally(() => setMode('done')) }
+  // hiding in the table and in the row page are two separate settings
+  const toggle = (place: 'list' | 'page') => () => run(() => save(columns.map((c) => (c.id === col.id ? setHidden(c, place, !(place === 'list' ? hiddenInList(c) : hiddenInPage(c))) : c))))
+  const listItem: MenuItem = { label: hiddenInList(col) ? tr('Hiện trên danh sách') : tr('Ẩn trên danh sách'), onClick: toggle('list') }
+  const pageItem: MenuItem = { label: hiddenInPage(col) ? tr('Hiện trong trang chi tiết') : tr('Ẩn trong trang chi tiết'), onClick: toggle('page') }
+  const hideItems = (first: 'list' | 'page'): MenuItem[] => (first === 'list' ? [{ ...listItem, separator: true }, pageItem] : [{ ...pageItem, separator: true }, listItem])
 
   const items: MenuItem[] = [
     { label: tr('Đổi tên…'), onClick: () => run(async () => { const n = (await askText(tr('Tên thuộc tính'), col.name))?.trim(); if (n && n !== col.name) await patch({ name: n }) }) },
     { label: tr('Sửa thuộc tính…'), onClick: () => setMode('edit') },
     { label: tr('Đổi icon…'), onClick: () => setMode('icon') },
-    { label: col.hidden ? tr('Hiện thuộc tính') : tr('Ẩn thuộc tính'), separator: true, onClick: () => run(() => patch({ hidden: col.hidden ? undefined : true })) },
+    ...hideItems(where),
     {
       label: tr('Nhân bản thuộc tính'),
       onClick: () => run(async () => {
         const name = tr('{name} (bản sao)', { name: col.name })
-        const copy: Column = { ...structuredClone(col), id: newColumnId(name, columns.map((c) => c.id)), name, hidden: undefined }
+        const copy: Column = { ...structuredClone(col), id: newColumnId(name, columns.map((c) => c.id)), name, hidden: undefined, hiddenInPage: undefined }
         const i = columns.findIndex((c) => c.id === col.id)
         await save([...columns.slice(0, i + 1), copy, ...columns.slice(i + 1)])
       })

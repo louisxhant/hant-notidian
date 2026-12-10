@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sortRows, filterRows, newColumnId, nextSort, dateGroup, optionCounts, dateGroupCounts, searchRows, groupRows } from './dbquery'
+import { sortRows, filterRows, newColumnId, nextSort, dateGroup, optionCounts, dateGroupCounts, searchRows, groupRows, sortRowsBy, nextSorts, initialQuery, cleanQuery, sameQuery, hiddenInList, hiddenInPage, setHidden } from './dbquery'
 import type { Column, Row } from './databases'
 
 const cols: Column[] = [
@@ -106,5 +106,42 @@ describe('newColumnId', () => {
     expect(newColumnId('???', [])).toBe('cot')
     expect(newColumnId('Điểm', [])).toBe('diem') // capital Đ too
     expect(searchRows(rows, cols, 'DI CHO').length).toBe(1)
+  })
+})
+
+describe('several sorts, saved queries, two hidden flags', () => {
+  it('sorts by the first column, then the next one on ties', () => {
+    const r: Row[] = [
+      { id: 'a', values: { st: 'Xong', pts: 1 } },
+      { id: 'b', values: { st: 'Đang làm', pts: 3 } },
+      { id: 'c', values: { st: 'Xong', pts: 5 } },
+      { id: 'd', values: { st: 'Đang làm', pts: 2 } }
+    ]
+    expect(ids(sortRowsBy(r, cols, [{ column: 'st', dir: 'asc' }, { column: 'pts', dir: 'desc' }]))).toEqual(['b', 'd', 'c', 'a'])
+    expect(ids(sortRowsBy(r, cols, []))).toEqual(['a', 'b', 'c', 'd'])
+  })
+  it('cycles one header among several sorts', () => {
+    const s = [{ column: 'st', dir: 'asc' as const }]
+    expect(nextSorts(s, 'pts')).toEqual([{ column: 'st', dir: 'asc' }, { column: 'pts', dir: 'asc' }])
+    expect(nextSorts(s, 'st')).toEqual([{ column: 'st', dir: 'desc' }])
+    expect(nextSorts([{ column: 'st', dir: 'desc' }], 'st')).toEqual([])
+  })
+  it('opens with what the user saved, else the default, dropping columns that are gone', () => {
+    const def = { sorts: [{ column: 'pts', dir: 'desc' }], filters: [{ column: 'done', values: ['true'] }] }
+    expect(initialQuery(undefined, def, cols)).toEqual(def)
+    expect(initialQuery({ sorts: [], filters: [] }, def, cols)).toEqual({ sorts: [], filters: [] })
+    expect(initialQuery(undefined, undefined, cols)).toEqual({ sorts: [], filters: [] })
+    expect(cleanQuery({ sorts: [{ column: 'x', dir: 'asc' }, { column: 'pts', dir: 'up' }], filters: [{ column: 'title' }] }, cols)).toEqual({ sorts: [], filters: [] })
+    expect(sameQuery({ filters: [{ column: 'a', text: '1' }, { column: 'b', text: '2' }] }, { sorts: [], filters: [{ column: 'b', text: '2' }, { column: 'a', text: '1' }] })).toBe(true)
+  })
+  it('keeps hiding in the table and in the row page apart, reading old databases as before', () => {
+    const old: Column = { id: 'x', name: 'X', type: 'text', hidden: true }
+    expect([hiddenInList(old), hiddenInPage(old)]).toEqual([true, true])
+    const shownInList = setHidden(old, 'list', false)
+    expect([hiddenInList(shownInList), hiddenInPage(shownInList)]).toEqual([false, true])
+    expect(shownInList).toEqual({ id: 'x', name: 'X', type: 'text', hiddenInPage: true })
+    const both = setHidden(setHidden(shownInList, 'list', true), 'page', true)
+    expect(both).toEqual(old)
+    expect(setHidden(setHidden(old, 'list', false), 'page', false)).toEqual({ id: 'x', name: 'X', type: 'text' })
   })
 })

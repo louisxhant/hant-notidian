@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Column, ColumnType } from '../../main/databases'
-import { newColumnId } from '../../main/dbquery'
+import { newColumnId, hiddenInList, hiddenInPage, setHidden } from '../../main/dbquery'
 import { OPTION_COLORS, COLOR_LABELS } from '../../main/optionColors'
 import { AGGREGATES, STATUS_DEFAULT, STATUS_GROUPS, dependsOnRollup, hasOptions, isReadOnly, type Aggregate, type StatusGroup } from '../../main/proptypes'
 import { FORMULA_FUNCTIONS } from '../../main/formula'
@@ -251,7 +251,8 @@ export function ColumnEditor({ initial, onSave, onCancel, saveLabel, focus }: {
               <input aria-label={tr('Giá trị mặc định của cột {n}', { n: i + 1 })} placeholder={tr('Mặc định')} value={c.default ?? ''} disabled={isReadOnly(c) || c.type === 'relation' || c.type === 'files'}
                 onChange={(e) => set(i, { default: e.target.value || undefined })} />
               <div className="colbtns">
-                <label className="colhide"><input type="checkbox" aria-label={tr('Ẩn cột {n}', { n: i + 1 })} checked={!!c.hidden} onChange={(e) => set(i, { hidden: e.target.checked || undefined })} /> {tr('Ẩn')}</label>
+                <label className="colhide" title={tr('Ẩn trên danh sách (bảng, Kanban, database trong trang)')}><input type="checkbox" aria-label={tr('Ẩn cột {n} trên danh sách', { n: i + 1 })} checked={hiddenInList(c)} onChange={(e) => setCols(cols.map((x, j) => (j === i ? setHidden(x, 'list', e.target.checked) : x)))} /> {tr('Ẩn ở danh sách')}</label>
+                <label className="colhide" title={tr('Ẩn trong trang chi tiết của dòng')}><input type="checkbox" aria-label={tr('Ẩn cột {n} trong trang chi tiết', { n: i + 1 })} checked={hiddenInPage(c)} onChange={(e) => setCols(cols.map((x, j) => (j === i ? setHidden(x, 'page', e.target.checked) : x)))} /> {tr('Ẩn ở trang')}</label>
                 {!focus && <>
                 <button className="danger" aria-label={tr('Xoá cột {n}', { n: i + 1 })} onClick={() => setCols(cols.filter((_, j) => j !== i))}>{tr('Xoá')}</button>
                 </>}

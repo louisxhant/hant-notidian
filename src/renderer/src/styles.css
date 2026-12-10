@@ -616,7 +616,16 @@ textarea.wraptext:hover, textarea.wraptext:focus { border-color:var(--line); bac
 
 /* ---- open a row from its title cell (hover) or its ID link (#77) ---- */
 .dbview .titlecell { position:relative; display:flex; align-items:center; min-width:0 }
-.dbview .titlecell > :first-child { flex:1; min-width:0 }
+.dbview .titlecell > :not(.rowicon):not(.rowopen) { flex:1; min-width:0 }
+.rowicon { flex:none; display:inline-block; width:1.4em; text-align:center; margin-right:2px }
+.rowicon.none { opacity:.35; filter:grayscale(1) }
+.dbview .titlecell > .rowicon { margin-left:4px }
+.card .rowicon { width:auto; margin-right:4px }
+.inline-db td .rowicon { width:1.3em }
+.sortpop { min-width:300px }
+.sortpop .sortrow select { flex:1; min-width:0 }
+.dbview th sup.sortn { font-size:9px; color:var(--muted) }
+.chips .defaultnote { margin:0 }
 .dbview table.dbtable .titlecell .rowopen { position:absolute; right:4px; top:50%; transform:translateY(-50%); display:inline-flex; align-items:center; gap:4px;
   min-height:24px; padding:2px 8px; font-size:12px; font-weight:500; color:var(--muted); background:var(--bg); border:1px solid var(--line); border-radius:6px;
   box-shadow:0 1px 3px var(--shadow); opacity:0; pointer-events:none; transition:opacity .12s }

@@ -454,6 +454,8 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
         return true
       },
       handleDOMEvents: {
+        // the "/" menu closes when the page loses focus (a click outside it)
+        blur: () => { if (menuRef.current) setMenu(null); return false },
         // right-click on a link: change its text and address
         contextmenu: (view, ev) => {
           const e = editorRef.current
@@ -524,6 +526,8 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
     },
     onSelectionUpdate: ({ editor: e }) => {
       const { from, to, empty } = e.state.selection
+      // a click elsewhere in the page moves the cursor out of the "/" text: close the menu
+      if (menuRef.current && (!empty || slashQuery(e.state.selection.$from.parent.textContent) === null)) setMenu(null)
       onSelect?.(empty ? '' : e.state.doc.textBetween(from, to, ' '))
       const table = tableAt(e)
       if (empty && !e.isActive('callout') && table === null) return setBar(null)
