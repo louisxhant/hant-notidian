@@ -5,8 +5,9 @@ import { compareLines } from './lineDiff'
 /** Rows shown per block of differences: a whole file shown as replaced would otherwise be 100k rows. */
 const MAX_ROWS = 2000
 
-/** The rows of a block shown when it is longer than MAX_ROWS, in order: up to half from each version (what one leaves
- * unused goes to the other), so a block of lines replaced whole still shows what the other machine wrote. */
+/** The rows of a block shown when it is longer than MAX_ROWS, in order: up to half for removed lines, the rest for the
+ * others (added and context lines), and what one share leaves unused goes to the other; so a block of lines replaced
+ * whole still shows what the other machine wrote. */
 export function clipRows<T extends { kind: string }>(lines: T[], max = MAX_ROWS): T[] {
   if (lines.length <= max) return lines
   // what one side leaves unused goes to the other: a block of added lines alone still shows `max` rows
