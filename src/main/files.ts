@@ -1,5 +1,5 @@
 import { promises as fs } from 'fs'
-import { join, dirname, basename } from 'path'
+import { join, dirname, basename, relative, resolve, isAbsolute } from 'path'
 import { safeJoin, pageMeta } from './workspace'
 import { checkName } from './pageOps'
 import { cloudScan, type CloudScan } from './cloudfiles'
@@ -38,7 +38,7 @@ export async function listTree(root: string, dir = '', cloud: CloudScan = cloudS
   const entries = await fs.readdir(dir ? safeJoin(root, dir) : root, { withFileTypes: true })
   const nodes: FileNode[] = []
   for (const e of entries) {
-    if (e.name.startsWith('.') || e.name.endsWith('.tmp')) continue // hidden, or an atomic write in progress
+    if (e.name.startsWith('.') || /\.\d+\.tmp$/.test(e.name)) continue // hidden, or the app's atomic write in progress (name.<pid>.tmp)
     const rel = dir ? `${dir}/${e.name}` : e.name
     if (e.isDirectory()) {
       if (await fs.access(join(root, rel, 'schema.json')).then(() => true, () => false)) continue
@@ -56,7 +56,11 @@ export async function listTree(root: string, dir = '', cloud: CloudScan = cloudS
  * A text file as read. `mtime` lets a save notice that the file changed on disk meanwhile (sync from another machine);
  * `bom` and `crlf` record how it was written, so a save gives back the same bytes (the editor shows plain `\n` text).
  */
-export interface TextFile { text: string; mtime: number; bom: boolean; crlf: boolean }
+export interface TextFile {
+  text: string; mtime: number; bom: boolean; crlf: boolean
+  /** Shown but not editable in the app (its bytes could not be written back as they are), with the reason. */
+  readOnly?: string
+}
 /** How to write a text file back: the BOM and line endings it had. */
 export interface TextFormat { bom?: boolean; crlf?: boolean }
 
@@ -65,11 +69,23 @@ export class ChangedOnDisk extends Error {
   constructor() { super('CHANGED_ON_DISK: tệp đã được sửa ở nơi khác (máy khác hoặc ứng dụng khác)') }
 }
 
+/**
+ * The real file behind `rel` (links followed), which must lie inside the workspace: a link in a synced folder must not
+ * reach a file outside it. Throws otherwise.
+ */
+export async function realInside(root: string, rel: string): Promise<string> {
+  const file = safeJoin(root, rel)
+  const [real, top] = await Promise.all([fs.realpath(file), fs.realpath(root).catch(() => resolve(root))])
+  const r = relative(top, real)
+  if (!r || r.startsWith('..') || isAbsolute(r)) throw new Error('Đường dẫn nằm ngoài workspace')
+  return real
+}
+
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }) // keep the BOM in the text: it is noted and written back
 
 /** The file as text, or null when it is not text (NUL bytes, not valid UTF-8) or is too large for the editor. */
 export async function readText(root: string, rel: string): Promise<TextFile | null> {
-  const file = safeJoin(root, rel)
+  const file = await realInside(root, rel)
   const st = await fs.stat(file)
   if (!st.isFile() || st.size > TEXT_MAX) return null
   const buf = await fs.readFile(file)
@@ -78,8 +94,16 @@ export async function readText(root: string, rel: string): Promise<TextFile | nu
     let text = utf8.decode(buf)
     const bom = text.startsWith('\uFEFF')
     if (bom) text = text.slice(1)
-    const crlf = text.includes('\r\n') && (text.match(/\r\n/g)!.length * 2 > (text.match(/\n/g)?.length ?? 0)) // mostly CRLF
-    return { text: crlf ? text.replace(/\r\n/g, '\n') : text, mtime: st.mtimeMs, bom, crlf }
+    // the editor gives back plain \n lines: only a file with one kind of line ending can be written back unchanged
+    const crlfs = text.match(/\r\n/g)?.length ?? 0
+    const lfs = (text.match(/\n/g)?.length ?? 0) - crlfs
+    const crs = (text.match(/\r/g)?.length ?? 0) - crlfs
+    const crlf = crlfs > 0 && lfs === 0 && crs === 0
+    const mixed = crs > 0 || (crlfs > 0 && lfs > 0)
+    return {
+      text: text.replace(/\r\n?/g, '\n'), mtime: st.mtimeMs, bom, crlf,
+      ...(mixed ? { readOnly: 'Tệp có kiểu xuống dòng lẫn lộn (CRLF/LF/CR): chỉ xem trong app, sửa bằng ứng dụng khác để giữ nguyên tệp.' } : {})
+    }
   } catch {
     return null // not UTF-8: saving it as text would replace the bytes it holds
   }
@@ -92,15 +116,21 @@ export async function readText(root: string, rel: string): Promise<TextFile | nu
  */
 export async function writeText(root: string, rel: string, text: string, base?: number, force = false, format: TextFormat = {}): Promise<number> {
   if (isPage(rel)) throw new Error('Trang được lưu bằng trình soạn trang')
-  const target = safeJoin(root, rel)
+  const target = await realInside(root, rel) // a link inside the workspace is written through, and stays a link
   const st = await fs.stat(target)
   if (!st.isFile()) throw new Error('Không phải tệp')
   if (base !== undefined && !force && st.mtimeMs !== base) throw new ChangedOnDisk()
   let out = format.crlf ? text.replace(/\r?\n/g, '\r\n') : text
   if (format.bom && !out.startsWith('\uFEFF')) out = '\uFEFF' + out
   const tmp = `${target}.${process.pid}.tmp`
-  await fs.writeFile(tmp, out, 'utf8')
-  await fs.rename(tmp, target)
+  try {
+    await fs.writeFile(tmp, out, { encoding: 'utf8', mode: st.mode & 0o7777 })
+    await fs.chmod(tmp, st.mode & 0o7777) // the umask must not take away what the file had (an executable script stays one)
+    await fs.rename(tmp, target)
+  } catch (e) {
+    await fs.rm(tmp, { force: true }).catch(() => undefined) // no hidden temp file left to sync
+    throw e
+  }
   return (await fs.stat(target)).mtimeMs
 }
 

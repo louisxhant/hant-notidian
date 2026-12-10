@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync } from 'fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, chmodSync, statSync, symlinkSync, readdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { listTree, readText, writeText, createFile, moveEntry, fileKind } from './files'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
-import { renameEntry } from './pageOps'
+import { renameEntry, rewriteLinks } from './pageOps'
 import { OPENABLE } from './core'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'files-'))
@@ -76,6 +76,58 @@ describe('sidebar files', () => {
   it('never names a folder .md (it would pass for a page)', async () => {
     const root = workspace()
     expect(await renameEntry(root, 'Dự án', 'Ghi chú.md')).toBe('Ghi chú')
+  })
+  it('keeps a file\'s permissions when saving it and leaves no temp file', async () => {
+    const root = workspace()
+    const file = join(root, 'Dự án/deploy.sh')
+    writeFileSync(file, 'echo 1\n')
+    chmodSync(file, 0o750)
+    const f = (await readText(root, 'Dự án/deploy.sh'))!
+    await writeText(root, 'Dự án/deploy.sh', 'echo 2\n', f.mtime)
+    expect(statSync(file).mode & 0o777).toBe(0o750)
+    expect(readdirSync(join(root, 'Dự án')).filter((n) => n.endsWith('.tmp'))).toEqual([])
+  })
+  it('never reads or writes through a link that leaves the workspace', async () => {
+    const root = workspace()
+    const outside = mkdtempSync(join(tmpdir(), 'out-'))
+    writeFileSync(join(outside, 'secret.txt'), 'bí mật')
+    symlinkSync(join(outside, 'secret.txt'), join(root, 'link.txt'))
+    await expect(readText(root, 'link.txt')).rejects.toThrow(/ngoài workspace/)
+    await expect(writeText(root, 'link.txt', 'x')).rejects.toThrow(/ngoài workspace/)
+    expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('bí mật')
+  })
+  it('only shows a file with mixed line endings: saving it from the editor would change other lines', async () => {
+    const root = workspace()
+    writeFileSync(join(root, 'mix.log'), 'a\r\nb\nc\r\n')
+    expect(await readText(root, 'mix.log')).toMatchObject({ text: 'a\nb\nc\n', readOnly: expect.stringMatching(/lẫn lộn/) })
+    writeFileSync(join(root, 'mac.txt'), 'a\rb')
+    expect((await readText(root, 'mac.txt'))?.readOnly).toBeTruthy()
+    writeFileSync(join(root, 'lf.txt'), 'a\nb\n')
+    expect((await readText(root, 'lf.txt'))?.readOnly).toBeUndefined()
+  })
+  it('shows the user\'s own .tmp files, hiding only the app\'s writes in progress', async () => {
+    const root = workspace()
+    writeFileSync(join(root, 'nháp.tmp'), 'x')
+    writeFileSync(join(root, 'index.md.4242.tmp'), 'x')
+    expect((await listTree(root)).map((n) => n.name)).toEqual(['Dự án', 'index', 'nháp.tmp'])
+  })
+  it('moving a page or folder to another depth keeps the links and images inside it working', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'assets'))
+    writeFileSync(join(root, 'assets/x.png'), 'png')
+    writeFileSync(join(root, 'Dự án/b.md'), '# B\n')
+    writeFileSync(join(root, 'Dự án/Con/a.md'), '# A\n\n![ảnh](../../assets/x.png) [b](../b.md) [lại](a.md#h) [web](https://x.vn)\n')
+    const link = (from: string, to: string) => rewriteLinks(root, from, to)
+    // a page dragged to the root
+    let to = await moveEntry(root, 'Dự án/Con/a.md', '')
+    await link('Dự án/Con/a.md', to)
+    expect(readFileSync(join(root, 'a.md'), 'utf8')).toBe('# A\n\n![ảnh](assets/x.png) [b](D%E1%BB%B1%20%C3%A1n/b.md) [lại](a.md#h) [web](https://x.vn)\n')
+    // a folder dragged one level deeper: the pages inside it follow
+    mkdirSync(join(root, 'Kho'))
+    writeFileSync(join(root, 'Dự án/Con/c.md'), '![](../../assets/x.png) [b](../b.md)\n')
+    to = await moveEntry(root, 'Dự án/Con', 'Kho')
+    await link('Dự án/Con', to)
+    expect(readFileSync(join(root, 'Kho/Con/c.md'), 'utf8')).toBe('![](../../assets/x.png) [b](../../D%E1%BB%B1%20%C3%A1n/b.md)\n')
   })
   it('creates an empty file and never overwrites one', async () => {
     const root = workspace()

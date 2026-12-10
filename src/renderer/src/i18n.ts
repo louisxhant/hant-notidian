@@ -608,7 +608,8 @@ export const EN: Dict = {
   'Mở rộng': 'Expand',
   'Tệp đã được sửa ở nơi khác. Chọn giữ bản nào.': 'The file was changed elsewhere. Choose which version to keep.',
   'Giữ bản của tôi': 'Keep mine',
-  'Lấy bản trên đĩa': 'Take the version on disk'
+  'Lấy bản trên đĩa': 'Take the version on disk',
+  'Tệp có kiểu xuống dòng lẫn lộn (CRLF/LF/CR): chỉ xem trong app, sửa bằng ứng dụng khác để giữ nguyên tệp.': 'This file mixes line endings (CRLF/LF/CR): view only here, edit it in another app to keep it unchanged.'
 }
 
 export const JA: Dict = {
@@ -1207,7 +1208,8 @@ export const JA: Dict = {
   'Mở rộng': '展開',
   'Tệp đã được sửa ở nơi khác. Chọn giữ bản nào.': 'ファイルが別の場所で変更されました。どちらを残すか選んでください。',
   'Giữ bản của tôi': '自分の版を残す',
-  'Lấy bản trên đĩa': 'ディスク上の版を使う'
+  'Lấy bản trên đĩa': 'ディスク上の版を使う',
+  'Tệp có kiểu xuống dòng lẫn lộn (CRLF/LF/CR): chỉ xem trong app, sửa bằng ứng dụng khác để giữ nguyên tệp.': 'このファイルは改行コードが混在しています（CRLF/LF/CR）。ここでは閲覧のみ、変更しないよう別のアプリで編集してください。'
 }
 
 const DICTS: Record<Lang, Dict> = { vi: {}, en: EN, ja: JA }

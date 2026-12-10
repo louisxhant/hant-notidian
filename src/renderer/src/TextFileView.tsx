@@ -32,6 +32,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   const [status, setStatus] = useState('')
   const [paused, setPaused] = useState(false)
   const [conflict, setConflict] = useState(false)
+  const [readOnly, setReadOnly] = useState<string | null>(null) // why the file is only shown, not edited
   // the path travels with the text: a remount for another file must not get it
   const pending = useRef<{ path: string; text: string } | null>(null)
   const base = useRef<number | undefined>(undefined) // mtime of the version on disk this text started from
@@ -99,6 +100,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
       if (!initial && (writes.current > 0 || writeSeq.current !== seq || pending.current)) return
       base.current = f?.mtime
       if (f) format.current = { bom: f.bom, crlf: f.crlf }
+      setReadOnly(f?.readOnly ?? null)
       setText(f ? f.text : null)
       setConflict(false)
     } catch (e) {
@@ -133,6 +135,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   }, [path]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const edit = (value: string) => {
+    if (readOnly) return
     setText(value)
     pending.current = { path, text: value }
     if (conflict) return // waits for the user's choice
@@ -154,7 +157,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
     <div className="doc full textfile">
       <div className="pagebar">
         <span className="textfile-name" title={path}>{path}</span>
-        <span className="status" role="status">{status}</span>
+        <span className="status" role="status">{readOnly ? tr(readOnly) : status}</span>
         {conflict && <>
           <button onClick={() => void save(true)}>{tr('Giữ bản của tôi')}</button>
           <button onClick={() => { pending.current = null; void load(true) }}>{tr('Lấy bản trên đĩa')}</button>
@@ -164,12 +167,12 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
       <textarea
         aria-label={tr('Nội dung tệp {name}', { name: path })}
         spellCheck={false}
-        readOnly={paused}
+        readOnly={paused || !!readOnly}
         value={text}
         onChange={(e) => edit(e.target.value)}
         onKeyDown={(e) => {
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save() }
-          if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !paused) {
+          if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !paused && !readOnly) {
             // Tab indents instead of leaving the editor
             e.preventDefault()
             const el = e.currentTarget

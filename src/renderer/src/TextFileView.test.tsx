@@ -132,4 +132,12 @@ describe('text file view', () => {
     await act(() => ctl!.flush())
     expect(api.writeText).toHaveBeenLastCalledWith('x.csv', 'a;b\nc;e', 1, false, { bom: true, crlf: true })
   })
+  it('only shows a file it could not write back unchanged', async () => {
+    api.readText.mockResolvedValue({ text: 'a\nb', mtime: 1, bom: false, crlf: false, readOnly: 'Tệp có kiểu xuống dòng lẫn lộn (CRLF/LF/CR): chỉ xem trong app, sửa bằng ứng dụng khác để giữ nguyên tệp.' })
+    const ta = await show('mix.log')
+    expect(ta.readOnly).toBe(true)
+    type(ta, 'đổi')
+    await act(() => ctl!.flush())
+    expect(api.writeText).not.toHaveBeenCalled()
+  })
 })

@@ -8,9 +8,10 @@ import { randomBytes, timingSafeEqual } from 'crypto'
 import { createReadStream, promises as fsp } from 'fs'
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'http'
 import { homedir, userInfo } from 'os'
-import { extname, join, resolve, sep, relative, isAbsolute } from 'path'
+import { extname, join, resolve, sep } from 'path'
 import { createCore, type Core, type Host } from '../main/core'
 import { safeJoin } from '../main/workspace'
+import { realInside } from '../main/files'
 import { createMirror, httpApi, MIRROR, type Mirror } from './hkb'
 
 export interface ServerConfig {
@@ -305,10 +306,9 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
       if (!SERVABLE(rel)) return send(res, 403, { error: 'Không mở loại tệp này' })
       let abs: string
       try { abs = safeJoin(cfg.workspace, rel) } catch { return send(res, 403, { error: 'Forbidden' }) }
-      // a link inside the workspace must not reach a file outside it
-      const [real, top] = await Promise.all([fsp.realpath(abs).catch(() => null), fsp.realpath(cfg.workspace).catch(() => cfg.workspace)])
-      const inside = real && relative(top, real)
-      if (!inside || inside.startsWith('..') || isAbsolute(inside)) return send(res, real ? 403 : 404, { error: real ? 'Forbidden' : 'Not found' })
+      // a link inside the workspace must not reach a file outside it (the same check as the text editor's)
+      if (!(await fsp.stat(abs).catch(() => null))) return send(res, 404, { error: 'Not found' })
+      if (!(await realInside(cfg.workspace, rel).then(() => true, () => false))) return send(res, 403, { error: 'Forbidden' })
       return serveFile(res, abs, { workspace: true, range: typeof req.headers.range === 'string' ? req.headers.range : undefined, ...(INLINE.test(rel) ? {} : { download: rel.split('/').pop()! }) })
     }
     const dl = /^\/download\/([\w-]+)\//.exec(path)

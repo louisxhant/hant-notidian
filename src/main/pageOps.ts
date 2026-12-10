@@ -212,8 +212,15 @@ export function relinkText(text: string, p: string, old: string, from: string, t
       .replace(/(!?\[[^\]\n]*\]\()((?:\\.|[^)\s\\])+)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)\)/g, (all, head: string, raw: string, title: string) => {
         const href = raw.replace(/\\(.)/g, '$1')
         const target = resolveFromPage(old, href)
-        if (target === null || !moved(target)) return all
+        if (target === null) return all
         const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
+        if (!moved(target)) {
+          // this file itself moved to another folder (drag and drop): a link to something that stayed put is
+          // written from its new place; one that still reaches the same file is left exactly as written
+          if (p === old || resolveFromPage(p, href) === target) return all
+          const dest = `${relFromPage(p, target)}${hash}`.replace(/[()]/g, (c) => `\\${c}`)
+          return `${head}${dest}${title})`
+        }
         const dest = `${relFromPage(p, remap(target))}${hash}`.replace(/[()]/g, (c) => `\\${c}`)
         return `${head}${dest}${title})`
       }))
