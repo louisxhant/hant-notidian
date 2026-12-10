@@ -288,6 +288,19 @@ describe('sidebar files', () => {
     expect(d.children!.map((n) => n.name)).toEqual(['Con', 'ảnh.png', 'ghi chú.txt'])
     expect(d.children!.find((n) => n.name === 'Con')!.children).toBeUndefined()
   })
+  it('asks OneDrive about the folders it reads only, one folder at a time', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'Ảnh'))
+    writeFileSync(join(root, 'Ảnh/a.jpg'), 'x')
+    writeFileSync(join(root, 'b.png'), 'x')
+    const calls: { dir: string; recursive: boolean }[] = []
+    setCloudDeps({ platform: 'win32', stat: async () => ({ size: 10, blocks: 0 }), syncRoots: async () => [root], listPlaceholders: async (dir, recursive) => { calls.push({ dir, recursive }); return [join(root, 'b.png')] } })
+    try {
+      const t = await listTree(root, '', undefined, [])
+      expect(t.find((n) => n.name === 'b.png')!.cloudOnly).toBe(true)
+      expect(calls).toEqual([{ dir: join(root, ''), recursive: false }])
+    } finally { setCloudDeps(null) }
+  })
   it('never touches hidden files or folders', async () => {
     const root = workspace()
     writeFileSync(join(root, '.workspace/config.json'), '{}')

@@ -69,6 +69,14 @@ describe('text file view', () => {
     await act(() => ctl!.flush())
     expect(api.writeText).toHaveBeenCalledWith('b/ghi.txt', 'mới', 1, false, FMT)
   })
+  it('text typed after a move ends, before the new path is shown, is saved at the new path', async () => {
+    const ta = await show()
+    act(() => ctl!.pause())
+    act(() => ctl!.moved('a', 'b'))
+    type(ta, 'gõ ngay')
+    await act(() => ctl!.flush())
+    expect(api.writeText).toHaveBeenCalledWith('b/ghi.txt', 'gõ ngay', 1, false, FMT)
+  })
   it('asks which version to keep when the file changed on disk', async () => {
     api.writeText.mockRejectedValueOnce(new Error('CHANGED_ON_DISK: đã sửa ở nơi khác'))
     const ta = await show()

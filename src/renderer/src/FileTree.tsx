@@ -99,7 +99,6 @@ export function FileTree(p: Props) {
       dragging.current = path
       e.dataTransfer.effectAllowed = 'move'
       e.dataTransfer.setData(MIME, path)
-      e.dataTransfer.setData('text/plain', path)
     },
     onDragEnd: () => { dragging.current = null; setOver(null); window.clearTimeout(hoverTimer.current) }
   })

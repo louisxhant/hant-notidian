@@ -36,6 +36,9 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   const [readOnly, setReadOnly] = useState<string | null>(null) // why the file is only shown, not edited
   // the path travels with the text: a remount for another file must not get it
   const pending = useRef<{ path: string; text: string } | null>(null)
+  // where the file is now: a move or rename ends (moved) before the parent shows the new path, and text typed in
+  // between belongs there, never at the old path
+  const where = useRef(path)
   const base = useRef<number | undefined>(undefined) // mtime of the version on disk this text started from
   const hold = useRef(false)
   const timer = useRef<number | undefined>(undefined)
@@ -97,7 +100,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   const load = async (initial = false) => {
     const seq = writeSeq.current
     try {
-      const r = await window.api.readText(path, initial ? null : base.current ?? null)
+      const r = await window.api.readText(where.current, initial ? null : base.current ?? null)
       if (!alive.current) return
       // a save started meanwhile, or typing did: what was read is older than the text shown
       if (!initial && (writes.current > 0 || writeSeq.current !== seq || pending.current)) return
@@ -118,6 +121,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   loadRef.current = load
 
   useEffect(() => {
+    where.current = path
     alive.current = true
     void loadRef.current(true)
     const ctl: TextCtl = {
@@ -127,6 +131,8 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
       moved: (from, to) => {
         const p = pending.current
         if (p && to && (p.path === from || p.path.startsWith(`${from}/`))) pending.current = { ...p, path: to + p.path.slice(from.length) }
+        const w = where.current
+        if (to && (w === from || w.startsWith(`${from}/`))) where.current = to + w.slice(from.length)
         hold.current = false
         if (alive.current) setPaused(false)
       },
@@ -144,7 +150,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   const edit = (value: string) => {
     if (readOnly) return
     setText(value)
-    pending.current = { path, text: value }
+    pending.current = { path: where.current, text: value }
     if (conflict) return // waits for the user's choice
     setStatus(tr('Đang soạn…'))
     window.clearTimeout(timer.current)

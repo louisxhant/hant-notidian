@@ -35,7 +35,9 @@ export function fileKind(name: string): FileKind {
  * Every folder and file of the workspace for the "Thư mục" section, not only pages. Hidden entries (".workspace",
  * ".git"…) and databases (shown in their own section) are left out.
  */
-export async function listTree(root: string, dir = '', cloud: CloudScan = cloudScan(join(root, dir)), open?: string[] | null): Promise<FileNode[]> {
+// each folder read gets its own scan of that folder only (OneDrive placeholders): a recursive one would list the whole
+// workspace, closed folders of thousands of photos included, at every refresh
+export async function listTree(root: string, dir = '', cloud: CloudScan = cloudScan(join(root, dir), false), open?: string[] | null): Promise<FileNode[]> {
   const shown = open ? new Set(open) : null
   const entries = await fs.readdir(dir ? safeJoin(root, dir) : root, { withFileTypes: true })
   const nodes: FileNode[] = []
@@ -50,7 +52,7 @@ export async function listTree(root: string, dir = '', cloud: CloudScan = cloudS
     if (e.isDirectory()) {
       if (await fs.access(join(root, rel, 'schema.json')).then(() => true, () => false)) continue
       // with `open`, only the folders the user opened are read: a closed folder of thousands of photos costs nothing
-      nodes.push({ name: e.name, path: rel, isDir: true, ...(!shown || shown.has(rel) ? { children: await listTree(root, rel, cloud, open) } : {}) })
+      nodes.push({ name: e.name, path: rel, isDir: true, ...(!shown || shown.has(rel) ? { children: await listTree(root, rel, undefined, open) } : {}) })
     } else if (e.isFile() || linkedFile) {
       const kind = fileKind(e.name)
       if (kind === 'page') nodes.push({ ...(await pageMeta(root, rel, e.name.replace(/\.md$/, ''), cloud)), path: rel, isDir: false, kind })
