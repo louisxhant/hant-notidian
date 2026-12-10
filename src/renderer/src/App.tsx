@@ -131,7 +131,7 @@ export function App() {
   /** HKB documents (web, hant-notidian#86): the version each was last read or saved at, sent with the next save. */
   const hkbBase = useRef(new Map<string, string>())
   /** An HKB document HKB changed while it had an edit here: nothing is saved over it until the user chooses. */
-  const [clash, setClash] = useState<{ path: string; hkb: string; mine: string } | null>(null)
+  const [clash, setClash] = useState<{ path: string; hkb: string | null; mine: string } | null>(null) // hkb null: not read yet
   const clashRef = useRef(clash)
   /** The text the open page's editor shows, as last read or saved: what a live reload compares HKB's text with. */
   const shown = useRef<{ path: string; body: string } | null>(null)
@@ -173,7 +173,7 @@ export function App() {
         // HKB holds another version: keep the edit, show both, overwrite nothing
         if (!pending.current) pending.current = p
         const now = await window.api.readPage(p.path).catch(() => null)
-        setClash({ path: p.path, hkb: now?.body ?? '', mine: pending.current.md })
+        setClash({ path: p.path, hkb: now?.body ?? null, mine: pending.current.md })
         throw new Error(tr('HKB vừa có bản mới của trang này: chọn giữ bản nào ở thanh phía trên.'))
       }
     }
@@ -241,7 +241,9 @@ export function App() {
     setOutline([])
     const read = await window.api.readPage(p)
     if (read.hkb) hkbBase.current.set(read.path, read.hkb.version)
-    setPage(read)
+    // an HKB document keyed by its version: opened again at a newer one, the editor shows that text, never the older
+    // text under the newer version (a save would then overwrite HKB's change unseen)
+    setPage(read.hkb ? { ...read, key: `${read.path}@${read.hkb.version}` } : read)
     // reopening a row of the same database (version restore, reload after a sync) keeps the row header
     setRowDb((cur) => db ?? (cur && p.startsWith(`${cur}/`) && !p.slice(cur.length + 1).includes('/') ? cur : null))
     setOpenDb(null)
@@ -591,7 +593,7 @@ export function App() {
       return
     }
     // HKB changed it again since the bar showed it: overwrite only what the owner has seen
-    if (read.body !== c.hkb) {
+    if (c.hkb !== null && read.body !== c.hkb) {
       setClash({ ...c, hkb: read.body })
       throw new Error(tr('HKB lại vừa đổi trang này: xem lại chỗ khác nhau rồi chọn.'))
     }
@@ -865,7 +867,7 @@ export function App() {
                   <button onClick={() => void act(() => settleClash('mine'))}>{tr('Ghi đè bằng bản của tôi')}</button>
                   <details>
                     <summary>{tr('Xem chỗ khác nhau')}</summary>
-                    <DiffView a={clash.hkb} b={clash.mine} onlyA={tr('chỉ có ở bản HKB')} onlyB={tr('chỉ có ở bản của bạn')} rest={tr('mở trang trên HKB để xem hết')} />
+                    <DiffView a={clash.hkb ?? ''} b={clash.mine} onlyA={tr('chỉ có ở bản HKB')} onlyB={tr('chỉ có ở bản của bạn')} rest={tr('mở trang trên HKB để xem hết')} />
                   </details>
                 </div>
               )}

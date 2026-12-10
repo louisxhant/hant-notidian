@@ -218,6 +218,8 @@ export function hkbHandlers(orig: Record<string, Handler>, docs: HkbDocs): Recor
  */
 export interface Moved { to: string; pushed: string[]; kept: string[] }
 type MoveApi = Pick<HkbApi, 'fetch' | 'saveDoc'>
+/** Document names HKB accepts (kb_notes_api.py): the old mirror sent nothing else. */
+const HKB_NAME = /^(?:[A-Za-z0-9][A-Za-z0-9_-]*\/){0,3}[A-Za-z0-9][A-Za-z0-9._-]*\.md$/
 
 export async function moveOldCopies(workspace: string, dataDir: string, api: MoveApi, now = new Date()): Promise<Moved | null> {
   const from = join(workspace, 'HKB')
@@ -230,7 +232,8 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
   let synced = (await readJson(aside)) as Record<string, { version: string; hash: string }> | null
   if (!synced) {
     synced = ((await readJson(join(dataDir, 'hkb-state.json'))) as { docs?: Record<string, { version: string; hash: string }> } | null)?.docs ?? {}
-    await fs.writeFile(aside, JSON.stringify(synced))
+    await fs.writeFile(`${aside}.tmp`, JSON.stringify(synced))
+    await fs.rename(`${aside}.tmp`, aside) // whole or not at all: a torn file would lose the record
   }
   const files: string[] = [] // paths under HKB/
   const walk = async (rel: string) => {
@@ -248,7 +251,8 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
   const pushed: string[] = []
   const edited: { path: string; body: string; base: string }[] = []
   for (const path of files) {
-    if (/-NOTIDIAN(-\d+)?\.md$/.test(path)) { kept.push(path); continue }
+    // old conflict copies, and pages HKB never took (a name it does not accept: spaces, accents…)
+    if (/-NOTIDIAN(-\d+)?\.md$/.test(path) || !HKB_NAME.test(path) || path.includes('..')) { kept.push(path); continue }
     const text = await fs.readFile(join(from, path), 'utf8')
     const st = synced[path]
     if (st && st.version && st.hash === sha(text)) continue // the copy as HKB sent it
@@ -256,8 +260,15 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
   }
   try {
     const hkb = new Map<string, { body: string; version: string }>()
-    for (let i = 0; i < edited.length; i += 200) for (const d of (await api.fetch(edited.slice(i, i + 200).map((x) => x.path), [])).docs) hkb.set(d.path, d)
+    const refused = new Set<string>()
+    for (let i = 0; i < edited.length; i += 200) {
+      const batch = edited.slice(i, i + 200).map((x) => x.path)
+      // HKB answering "no" is an answer: those copies stay for the owner; only no answer at all stops the move
+      const got = await api.fetch(batch, []).catch((e) => { if (e instanceof Refused) { batch.forEach((p) => refused.add(p)); return { docs: [] } } throw e })
+      for (const d of got.docs) hkb.set(d.path, d)
+    }
     for (const x of edited) {
+      if (refused.has(x.path)) { kept.push(x.path); continue }
       const there = hkb.get(x.path)
       if (there && there.body === x.body) continue // HKB has this text already
       if (!there || !x.base || there.version !== x.base) { kept.push(x.path); continue }
@@ -274,9 +285,12 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
     const dir = join(from, 'Xung đột')
     await fs.mkdir(dir, { recursive: true })
     const base = path.replace(/\.md$/, '').replace(/\//g, ' - ')
+    const text = await fs.readFile(join(from, path), 'utf8')
     let name = `${base}.md`
-    for (let i = 2; await fs.access(join(dir, name)).then(() => true, () => false); i++) name = `${base}-${i}.md`
-    await fs.copyFile(join(from, path), join(dir, name))
+    let there: string | null
+    // a start cut short after this copy finds it again: the same text is not copied twice
+    for (let i = 2; (there = await fs.readFile(join(dir, name), 'utf8').catch(() => null)) !== null && there !== text; i++) name = `${base}-${i}.md`
+    if (there === null) await fs.writeFile(join(dir, name), text)
   }
   const to = join(dataDir, `hkb-old-${now.toISOString().replace(/[-:]/g, '').slice(0, 15)}`)
   await fs.mkdir(to, { recursive: true })

@@ -188,6 +188,27 @@ describe('HKB documents: saves and the feed at the same time', () => {
     expect(seen).toEqual([])
   })
 
+  it('shows a change HKB took right after a save of this server, though the feed reported it during the save', async () => {
+    const h = fakeHkb()
+    const seen: string[] = []
+    const api: DocsApi = {
+      ...h.api,
+      async saveDoc(path, body, expected) {
+        const r = await h.api.saveDoc(path, body, expected)
+        h.put(path, '# MCP ghi ngay sau\n') // another writer, right after
+        await new Promise((ok) => setTimeout(ok, 120)) // the feed reports it and fetches while this save is still out
+        return r
+      }
+    }
+    store = createDocs(api, { log: () => {}, onChange: (p) => seen.push(p) })
+    store.start()
+    await store.ready()
+    await store.save('knowledge/index.md', '# Notes\n', ver('# Mục lục\n'))
+    await until(() => store!.get('knowledge/index.md')?.body === '# MCP ghi ngay sau\n')
+    expect(store.get('knowledge/index.md')?.version).toBe(ver('# MCP ghi ngay sau\n'))
+    expect(seen).toContain('knowledge/index.md')
+  })
+
   it('keeps one loop when started again after a stop', async () => {
     const h = fakeHkb()
     let polls = 0
@@ -216,5 +237,6 @@ describe('docPath and slugName', () => {
     expect(slugName('Ghi chú Đà Nẵng')).toBe('ghi-chu-da-nang')
     expect(slugName('---')).toBe('trang-moi')
     expect(slugName('Plan.md')).toBe('plan')
+    expect(slugName('a..b')).toBe('a.b')
   })
 })

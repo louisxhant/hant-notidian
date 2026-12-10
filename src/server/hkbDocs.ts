@@ -44,6 +44,8 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
   let readonly = new Set<string>()
   /** Saves in flight, by path: what the feed fetches meanwhile may be older than what the save puts in the cache. */
   const saving = new Map<string, number>()
+  /** Documents whose feed news was set aside for a save in flight: read again once it is done. */
+  const recheck = new Set<string>()
   let cursor: string | null = null
   let stopped = true
   let run = 0 // the loop that may go on: a start after a stop never leaves two loops polling
@@ -65,19 +67,29 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
       // whatever HKB changed after it is reported by the next poll. So the page that saved never hears its own save.
       const moved = (p: string) => saving.has(p) || cache.get(p)?.version !== asked.get(p)
       const seen = new Set<string>()
+      const again: string[] = []
       for (const d of got.docs) {
         seen.add(d.path)
-        if (moved(d.path) || cache.get(d.path)?.version === d.version) continue
+        if (moved(d.path)) { again.push(d.path); continue }
+        if (cache.get(d.path)?.version === d.version) continue
         cache.set(d.path, { body: d.body, version: d.version })
         changed(d.path)
       }
       // deleted between the feed and the fetch
-      for (const p of batch) if (!seen.has(p) && !moved(p) && cache.delete(p)) changed(p)
+      for (const p of batch) if (!seen.has(p)) { if (moved(p)) again.push(p); else if (cache.delete(p)) changed(p) }
+      // which of HKB's answer and the save is newer cannot be told from here, and the cursor moves past this news:
+      // read those documents again once no save of theirs runs, so a change made right after a save still shows
+      for (const p of again) await refresh(p)
     }
   }
   /** What HKB holds now for one document, after a save it refused. */
-  const refresh = async (path: string) => {
+  /** `own`: asked by the save HKB just refused, which is still counted in `saving`. */
+  const refresh = async (path: string, own = false) => {
+    const busy = () => (saving.get(path) ?? 0) > (own ? 1 : 0)
+    if (busy()) { recheck.add(path); return }
+    const asked = cache.get(path)?.version
     const got = (await api.fetch([path], [])).docs.find((d) => d.path === path)
+    if (busy() || cache.get(path)?.version !== asked) { recheck.add(path); return } // a save overtook it
     if (got && cache.get(path)?.version !== got.version) { cache.set(path, { body: got.body, version: got.version }); changed(path) }
     if (!got && cache.delete(path)) changed(path)
   }
@@ -140,7 +152,7 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
       try {
         const r = await api.saveDoc(path, body, base)
         if (r.conflict) {
-          await refresh(path).catch(() => undefined) // the page then shows what HKB holds now
+          await refresh(path, true).catch(() => undefined) // the page then shows what HKB holds now
           throw new Error(`${HKB_CHANGED}: HKB vừa có bản mới của ${path}`)
         }
         cache.set(path, { body, version: r.version! })
@@ -151,7 +163,10 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
       } finally {
         const n = (saving.get(path) ?? 1) - 1
         if (n > 0) saving.set(path, n)
-        else saving.delete(path)
+        else {
+          saving.delete(path)
+          if (recheck.delete(path)) void refresh(path).catch((e: Error) => { recheck.add(path); log(`lỗi đọc lại ${path}: ${e.message}`) })
+        }
       }
     },
     async create(path, body) {
@@ -180,6 +195,7 @@ export function slugName(name: string): string {
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/\.{2,}/g, '.') // HKB refuses '..' anywhere in a path
     .replace(/^[^a-z0-9]+|-+$/g, '')
   return (s || 'trang-moi').slice(0, 80)
 }

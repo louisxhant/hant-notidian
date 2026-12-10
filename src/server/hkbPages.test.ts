@@ -201,6 +201,20 @@ describe('moveOldCopies', () => {
     expect(await moveOldCopies(ws, data, h)).toBeNull() // nothing left: nothing done
   })
 
+  it('keeps copies HKB never took or refuses to read, and does not copy them twice after a cut-short start', async () => {
+    const { ws, data } = setup()
+    writeFileSync(join(ws, 'HKB/Ghi chú.md'), '# tên có dấu\n')
+    writeFileSync(join(ws, 'HKB/knowledge/a.md'), '# a sửa\n')
+    mkdirSync(join(ws, 'HKB/Xung đột'), { recursive: true })
+    writeFileSync(join(ws, 'HKB/Xung đột/Ghi chú.md'), '# tên có dấu\n') // copied by a start that stopped later
+    const asked: string[][] = []
+    const h = { ...api({}), fetch: async (paths: string[]) => { asked.push(paths); throw new Refused(413, 'quá lớn') } }
+    const r = await moveOldCopies(ws, data, h)
+    expect(asked).toEqual([['knowledge/a.md']]) // a name HKB does not accept is not even asked
+    expect(r!.kept.sort()).toEqual(['Ghi chú.md', 'knowledge/a.md'])
+    expect(readdirSync(join(ws, 'HKB/Xung đột')).sort()).toEqual(['Ghi chú.md', 'knowledge - a.md'])
+  })
+
   it('moves nothing while HKB cannot be reached, and keeps the old record for the next start', async () => {
     const { ws, data } = setup()
     writeFileSync(join(ws, 'HKB/knowledge/index.md'), '# sửa\n')

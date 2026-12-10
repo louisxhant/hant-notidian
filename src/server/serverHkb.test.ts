@@ -104,6 +104,14 @@ describe('web server with HKB documents in place (hant-notidian#86)', () => {
     while (!text.includes('"live":true') && Date.now() < end) await new Promise((ok) => setTimeout(ok, 20))
     expect(text).toContain('"kind":"page-changed","path":"HKB/knowledge/index.md","live":true')
     expect((await ok('pages:read', ['HKB/knowledge/index.md'])).body).toBe('# AI sửa\n')
+    // a save from one page reaches the other open pages (not the writer) as a live change
+    const before = text.split('"live":true').length
+    const v = (await ok('pages:read', ['HKB/knowledge/index.md'])).hkb.version
+    const w = await fetch(`${srv.url()}/api/pages:write`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Notidian-Key': KEY, 'X-Notidian-Client': 'A' }, body: JSON.stringify({ args: ['HKB/knowledge/index.md', {}, '# từ máy A\n', v] }) })
+    expect(w.status).toBe(200)
+    const until2 = Date.now() + 3000
+    while (text.split('"live":true').length === before && Date.now() < until2) await new Promise((ok) => setTimeout(ok, 20))
+    expect(text.split('"live":true').length).toBe(before + 1)
     ctl.abort()
     await pump
 
