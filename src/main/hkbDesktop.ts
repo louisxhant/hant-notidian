@@ -114,8 +114,16 @@ export function hkbConnection(core: Core, host: Host, store: TokenStore, opts: {
       return serial(async () => {
         if (pending !== ctl) { await revoke(saved); return status() } // cancelled or replaced meanwhile: HKB forgets it
         pending = null
+        await token.settle() // a refresh of the old sign-in ends first: it must not overwrite this one
         const before = await store.load().catch(() => null)
-        await store.save(saved)
+        try {
+          await store.save(saved)
+        } catch (e) {
+          state = docs ? 'on' : 'off'
+          error = `Không lưu được đăng nhập HKB: ${(e as Error).message}`
+          await revoke(saved)
+          return status()
+        }
         attach(saved)
         tell()
         if (before && before.refresh !== saved.refresh) await revoke(before) // the sign-in this one replaces
@@ -127,6 +135,7 @@ export function hkbConnection(core: Core, host: Host, store: TokenStore, opts: {
       pending?.abort()
       pending = null
       return serial(async () => {
+        await token.settle() // its new tokens are the ones to revoke, not the spent ones
         const saved = await store.load().catch(() => null)
         const had = !!docs
         detach()

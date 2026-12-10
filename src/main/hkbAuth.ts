@@ -185,12 +185,20 @@ export function tokenSource(store: TokenStore, opts: { now?: () => number; onNee
     running ??= (async () => {
       const s = await store.load()
       if (!s) throw new NeedsLogin('Chưa đăng nhập HKB')
+      // a disconnect or another sign-in while the refresh ran replaces what was stored: that one wins, this answer
+      // (tokens of a grant HKB has revoked, or its refusal) neither overwrites nor clears it
+      const still = async () => (await store.load())?.refresh === s.refresh
       try {
         const t = await doRefresh(s, now)
+        if (!(await still())) {
+          const cur = await store.load()
+          if (cur) return cur.access
+          throw new NeedsLogin('Chưa đăng nhập HKB')
+        }
         await store.save({ ...s, ...t })
         return t.access
       } catch (e) {
-        if (e instanceof NeedsLogin) { await store.clear(); opts.onNeedsLogin?.() }
+        if (e instanceof NeedsLogin && (await still())) { await store.clear(); opts.onNeedsLogin?.() }
         throw e
       }
     })().finally(() => { running = null })
@@ -203,6 +211,8 @@ export function tokenSource(store: TokenStore, opts: { now?: () => number; onNee
       if (!s) throw new NeedsLogin('Chưa đăng nhập HKB')
       return s.expiresAt - EARLY_MS > now() ? s.access : renew()
     },
+    /** Wait for a refresh under way, so a disconnect or a new sign-in starts after it. */
+    async settle(): Promise<void> { await running?.catch(() => undefined) },
     /** HKB refused this access token (revoked, expired early): the next `get` refreshes it. */
     async rejected(token: string): Promise<string> {
       if (running) return running

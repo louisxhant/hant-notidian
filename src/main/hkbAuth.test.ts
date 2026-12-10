@@ -308,4 +308,54 @@ describe('HKB in the desktop app', () => {
     again.close()
     core.close()
   })
+
+  it('a refresh under way neither brings back a disconnected sign-in nor clears a newer one', async () => {
+    const s = tokenStore(join(dir(), 'r.bin'), plainCipher)
+    await s.save({ origin: 'https://kb.example', access: 'a0', refresh: 'r0', expiresAt: 0 })
+    let gone = 0
+    let finish!: (fail: boolean) => void
+    const src = tokenSource(s, {
+      onNeedsLogin: () => { gone++ },
+      refresh: async () => {
+        const fail = await new Promise<boolean>((ok) => { finish = ok })
+        if (fail) throw new NeedsLogin('hết')
+        return { access: 'a1', refresh: 'r1', expiresAt: Date.now() + 3_600_000 }
+      }
+    })
+    // disconnected while the refresh ran: its tokens are not saved
+    let p = src.get()
+    await new Promise((ok) => setTimeout(ok, 10))
+    await s.clear()
+    finish(false)
+    await expect(p).rejects.toBeInstanceOf(NeedsLogin)
+    expect(await s.load()).toBeNull()
+    // signed in again while a refresh of the old sign-in ran: its refusal keeps the new one
+    await s.save({ origin: 'https://kb.example', access: 'b0', refresh: 'q0', expiresAt: 0 })
+    p = src.get()
+    await new Promise((ok) => setTimeout(ok, 10))
+    await s.save({ origin: 'https://kb.example', access: 'c0', refresh: 'new', expiresAt: Date.now() + 3_600_000 })
+    finish(true)
+    await expect(p).rejects.toBeInstanceOf(NeedsLogin)
+    expect((await s.load())!.refresh).toBe('new')
+    expect(gone).toBe(0)
+  })
+
+  it('a sign-in that cannot be saved ends with an error and is revoked', async () => {
+    hkb = await fakeHkb()
+    const h = hkb
+    const host: Host = {
+      dataDir: dir(), who: () => 'đại ca', emit: () => undefined,
+      pickFile: async () => null, pickFolder: async () => null, saveFile: async () => null,
+      openPath: async () => '', showItem: () => undefined, openExternal: async () => undefined
+    }
+    const core = createCore(host)
+    const store = tokenStore(join(host.dataDir, 's.bin'), plainCipher)
+    const broken = { ...store, save: async () => { throw new Error('đĩa đầy') } }
+    const conn = hkbConnection(core, host, broken, { origin: h.origin, login: async () => ({ origin: h.origin, access: 'acc-z', refresh: 'ref-z', expiresAt: Date.now() + 3_600_000 }) })
+    const st = await conn.login()
+    expect(st).toMatchObject({ state: 'off', error: expect.stringContaining('đĩa đầy') })
+    expect(h.revoked).toContain('ref-z')
+    conn.close()
+    core.close()
+  })
 })
