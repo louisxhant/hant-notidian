@@ -360,8 +360,11 @@ export function App() {
       reopen = () => open(n, db)
     } else if (textPath && under(textPath)) {
       const next = moved(textPath)
-      // renamed to .md: it is a page now, edited in the page editor (the text view, paused, holds nothing unsaved)
-      if (next.endsWith('.md')) { textCtl.current?.discard(); reopen = () => open(next) }
+      // the text view takes the new path before it is remounted there: text typed while the move's own save was in
+      // flight is saved at the new path when it unmounts, never dropped
+      textCtl.current?.moved(from, to)
+      // renamed to .md: it is a page now, edited in the page editor, once what was typed is on disk
+      if (next.endsWith('.md')) reopen = async () => { await textCtl.current?.flush(); await open(next) }
       else setTextPath(next)
     }
     // a failed refresh (network, a folder that cannot be read) leaves the tree as it was, not the open page behind

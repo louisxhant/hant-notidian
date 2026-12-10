@@ -34,9 +34,9 @@ export async function renameEntry(root: string, rel: string, name: string): Prom
   // a page keeps .md whatever is typed; a folder never ends in .md (it would pass for a page); any other file takes the
   // name exactly as typed, extension included
   // (typed without one, a file keeps its extension: "ảnh mới" for ảnh.png is ảnh mới.png, still an image)
-  // an extension looks like one: a letter, then up to 7 letters or digits ("v1.2" ends in no extension); .tar.gz and
-  // the like count as one
-  const EXT = /(\.tar)?\.[A-Za-z][A-Za-z0-9]{0,7}$/
+  // an extension looks like one: up to 15 letters or digits, at least one a letter ("v1.2" ends in no extension, .7z and
+  // .properties do); .tar.gz and the like count as one
+  const EXT = /(\.tar)?\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,15}$/
   const ext = EXT.exec(basename(rel))?.[0] ?? ''
   const typed = isPage || isDir || EXT.test(name) ? name : name + ext
   const next = isPage ? checkName(name.replace(/\.md$/i, '')) + '.md' : isDir ? checkName(name.replace(/\.md$/i, '')) : checkName(typed)

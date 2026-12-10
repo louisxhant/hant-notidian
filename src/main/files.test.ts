@@ -255,11 +255,14 @@ describe('sidebar files', () => {
   it('keeps a file\'s extension unless the new name ends in one that looks like an extension', async () => {
     const root = workspace()
     mkdirSync(join(root, 'Đổi'))
-    for (const f of ['a.txt', 'b.txt', 'c.tar.gz', 'd.pdf']) writeFileSync(join(root, 'Đổi', f), 'x')
+    for (const f of ['a.txt', 'b.txt', 'c.tar.gz', 'd.pdf', 'e.7z', 'f.properties', 'g.zip']) writeFileSync(join(root, 'Đổi', f), 'x')
     expect(await renameEntry(root, 'Đổi/a.txt', 'bản v1.2')).toBe('Đổi/bản v1.2.txt') // ".2" is no extension
     expect(await renameEntry(root, 'Đổi/b.txt', 'mới.csv')).toBe('Đổi/mới.csv')
     expect(await renameEntry(root, 'Đổi/c.tar.gz', 'gói')).toBe('Đổi/gói.tar.gz')
     expect(await renameEntry(root, 'Đổi/d.pdf', 'Báo cáo Q1. Bản cuối')).toBe('Đổi/Báo cáo Q1. Bản cuối.pdf')
+    expect(await renameEntry(root, 'Đổi/e.7z', 'sao lưu')).toBe('Đổi/sao lưu.7z')
+    expect(await renameEntry(root, 'Đổi/f.properties', 'app2')).toBe('Đổi/app2.properties')
+    expect(await renameEntry(root, 'Đổi/g.zip', 'h.7z')).toBe('Đổi/h.7z')
   })
 
   it.skipIf(process.getuid?.() === 0)('shows a folder that cannot be read as empty, never fails the whole tree', async () => {
