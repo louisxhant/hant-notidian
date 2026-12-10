@@ -63,9 +63,14 @@ export function extractLinks(text: string): FoundLink[] {
 
 /** Wiki link under a text offset, e.g. cursor inside "[[Trang]]" -> "Trang". */
 export function wikiLinkAt(text: string, offset: number): string | null {
+  return wikiLinkRangeAt(text, offset)?.name ?? null
+}
+
+/** Wiki link under a text offset with where it starts and ends in the text (end is exclusive). */
+export function wikiLinkRangeAt(text: string, offset: number): { name: string; start: number; end: number } | null {
   for (const m of text.matchAll(/\[\[([^\]\n|]+)(?:\|[^\]\n]*)?\]\]/g)) {
     const start = m.index ?? 0
-    if (offset >= start && offset <= start + m[0].length) return m[1].trim()
+    if (offset >= start && offset <= start + m[0].length) return { name: m[1].trim(), start, end: start + m[0].length }
   }
   return null
 }

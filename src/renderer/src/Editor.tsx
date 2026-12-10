@@ -8,7 +8,7 @@ import Image from '@tiptap/extension-image'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Markdown } from 'tiptap-markdown'
 import { InlineDatabases } from './InlineDb'
-import { resolveFromPage, relFromPage, findPage, wikiLinkAt } from '../../main/linkpaths'
+import { resolveFromPage, relFromPage, findPage, wikiLinkAt, wikiLinkRangeAt } from '../../main/linkpaths'
 import { CommentMarks, commentsKey } from './commentMarks'
 import type { Thread } from '../../main/comments'
 import { Keys } from './keys'
@@ -143,6 +143,38 @@ function blockAt(e: TipTapEditor, x: number, y: number, wrap: HTMLElement | null
   return { top: r.top - w.top, left: -44, pos } // = width of the two buttons: no gap to cross
 }
 
+export interface LinkHover { top: number; left: number; height: number; href: string | null; wiki: string | null }
+
+/**
+ * Link under the pointer (an <a> or a [[wiki link]]) and where its "Open" button goes: just after the link's
+ * last line, in the wrapper's coordinates. Null when the pointer is not on a link.
+ */
+export function linkAt(e: TipTapEditor, target: EventTarget | null, x: number, y: number, wrap: HTMLElement | null): LinkHover | null {
+  if (!wrap || !(target instanceof Element) || !e.view.dom.contains(target)) return null
+  const w = wrap.getBoundingClientRect()
+  const place = (r: { right: number; top: number; bottom: number }, href: string | null, wiki: string | null): LinkHover =>
+    ({ top: r.top - w.top, left: r.right - w.left, height: r.bottom - r.top, href, wiki })
+  const a = target.closest('a')
+  if (a && a.getAttribute('href')) {
+    const rects = a.getClientRects()
+    const r = rects.length ? rects[rects.length - 1] : a.getBoundingClientRect()
+    return place(r, a.getAttribute('href'), null)
+  }
+  const hit = e.view.posAtCoords({ left: x, top: y })
+  if (!hit) return null
+  const $p = e.state.doc.resolve(hit.pos)
+  if (!$p.parent.isTextblock) return null
+  const found = wikiLinkRangeAt($p.parent.textContent, $p.parentOffset)
+  if (!found) return null
+  const start = $p.start()
+  const from = e.view.coordsAtPos(start + found.start)
+  const to = e.view.coordsAtPos(start + found.end)
+  // the pointer has to be over the link's text, not just past the end of the line
+  if (x > to.right + 1 && y >= to.top && y <= to.bottom) return null
+  if (y < from.top - 1 || y > to.bottom + 1) return null
+  return place({ right: to.right, top: to.top, bottom: to.bottom }, null, found.name)
+}
+
 /** Empty paragraph after the block at `pos`, with a "/" typed so the insert menu opens. */
 export function addBelow(e: TipTapEditor, pos: number): void {
   const node = e.state.doc.nodeAt(pos)
@@ -239,6 +271,7 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
   const [bar, setBar] = useState<{ x: number; y: number } | null>(null)
   const [handle, setHandle] = useState<{ top: number; left: number; pos: number } | null>(null)
   const [blockMenu, setBlockMenu] = useState<{ pos: number; x: number; y: number; current: string } | null>(null)
+  const [linkHover, setLinkHover] = useState<LinkHover | null>(null)
   const wrap = useRef<HTMLDivElement>(null)
   // handlers inside useEditor are created once, so they read the latest state through refs
   const menuRef = useRef(menu)
@@ -425,13 +458,35 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
 
   return (
     <>
-      <div ref={wrap} className="editorwrap" onMouseMove={(ev) => { if (editor && !editor.isDestroyed) setHandle(blockAt(editor, ev.clientX, ev.clientY, wrap.current)) }} onMouseLeave={() => setHandle(null)}>
+      <div
+        ref={wrap}
+        className="editorwrap"
+        onMouseMove={(ev) => {
+          if (!editor || editor.isDestroyed) return
+          setHandle(blockAt(editor, ev.clientX, ev.clientY, wrap.current))
+          // over the Open button itself: keep it where it is
+          if ((ev.target as Element).closest?.('.linkopen')) return
+          const l = linkAt(editor, ev.target, ev.clientX, ev.clientY, wrap.current)
+          setLinkHover((cur) => (cur && l && cur.top === l.top && cur.left === l.left && cur.href === l.href && cur.wiki === l.wiki ? cur : l))
+        }}
+        onMouseLeave={() => { setHandle(null); setLinkHover(null) }}
+      >
         <EditorContent editor={editor} />
         {editor && handle && editor.isEditable && (
           <div className="handle" style={{ top: handle.top, left: handle.left }}>
             <button aria-label={tr('Thêm block bên dưới')} title={tr('Thêm block bên dưới')} onMouseDown={(ev) => { ev.preventDefault(); addBelow(editor, handle.pos) }}>+</button>
             <button aria-label={tr('Kéo để di chuyển block')} title={tr('Kéo để di chuyển, bấm để mở menu')} draggable onDragStart={(ev) => dragBlock(editor, handle.pos, ev.nativeEvent)} onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); selectBlock(editor, handle.pos); setBlockMenu({ pos: handle.pos, x: r.left, y: r.bottom + 4, current: blockTypeOf(editor) }) }}>⋮⋮</button>
           </div>
+        )}
+        {editor && linkHover && (
+          <button
+            className="linkopen"
+            style={{ top: linkHover.top + Math.max(0, (linkHover.height - 20) / 2), left: linkHover.left }}
+            title={linkHover.href ?? `[[${linkHover.wiki}]]`}
+            aria-label={tr('Mở liên kết {href}', { href: linkHover.href ?? linkHover.wiki ?? '' })}
+            onMouseDown={(ev) => ev.preventDefault()}
+            onClick={() => { const l = linkHover; setLinkHover(null); void open(l.href, l.wiki) }}
+          >{tr('Mở')} ↗</button>
         )}
       </div>
       <input

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeRel, resolveFromPage, relFromPage, findPage, extractLinks, wikiLinkAt } from './linkpaths'
+import { normalizeRel, resolveFromPage, relFromPage, findPage, extractLinks, wikiLinkAt, wikiLinkRangeAt } from './linkpaths'
 
 describe('normalizeRel / resolveFromPage', () => {
   it('collapses dots and refuses to escape the root', () => {
@@ -64,5 +64,9 @@ describe('extractLinks / wikiLinkAt', () => {
     expect(wikiLinkAt(t, 5)).toBe('Trang')
     expect(wikiLinkAt(t, 0)).toBeNull()
     expect(wikiLinkAt(t, 12)).toBeNull()
+  })
+  it('gives where the wiki link under an offset starts and ends', () => {
+    expect(wikiLinkRangeAt('a [[Trang|tên]] b', 4)).toEqual({ name: 'Trang', start: 2, end: 15 })
+    expect(wikiLinkRangeAt('a b', 1)).toBeNull()
   })
 })
