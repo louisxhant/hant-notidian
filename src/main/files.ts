@@ -14,6 +14,7 @@ export interface FileNode {
   kind?: FileKind // files only
   icon?: string
   cloudOnly?: boolean
+  /** Folders only; absent for a closed folder that was not read (see listTree's `open`). */
   children?: FileNode[]
 }
 
@@ -34,7 +35,8 @@ export function fileKind(name: string): FileKind {
  * Every folder and file of the workspace for the "Thư mục" section, not only pages. Hidden entries (".workspace",
  * ".git"…) and databases (shown in their own section) are left out.
  */
-export async function listTree(root: string, dir = '', cloud: CloudScan = cloudScan(join(root, dir))): Promise<FileNode[]> {
+export async function listTree(root: string, dir = '', cloud: CloudScan = cloudScan(join(root, dir)), open?: string[] | null): Promise<FileNode[]> {
+  const shown = open ? new Set(open) : null
   const entries = await fs.readdir(dir ? safeJoin(root, dir) : root, { withFileTypes: true })
   const nodes: FileNode[] = []
   const names = new Set(entries.map((e) => e.name))
@@ -42,10 +44,14 @@ export async function listTree(root: string, dir = '', cloud: CloudScan = cloudS
     // hidden, or the app's atomic write in progress: name.<pid>.tmp next to the file it replaces
     if (e.name.startsWith('.') || (/\.\d+\.tmp$/.test(e.name) && names.has(e.name.replace(/\.\d+\.tmp$/, '')))) continue
     const rel = dir ? `${dir}/${e.name}` : e.name
+    // a link to a file inside the workspace is listed as that file (as the page list did); a link to a folder is not
+    // followed (it could lead back up and never end), nor is one that leads out of the workspace
+    const linkedFile = e.isSymbolicLink() && await realInside(root, rel).then((f) => fs.stat(f)).then((s) => s.isFile(), () => false)
     if (e.isDirectory()) {
       if (await fs.access(join(root, rel, 'schema.json')).then(() => true, () => false)) continue
-      nodes.push({ name: e.name, path: rel, isDir: true, children: await listTree(root, rel, cloud) })
-    } else if (e.isFile()) {
+      // with `open`, only the folders the user opened are read: a closed folder of thousands of photos costs nothing
+      nodes.push({ name: e.name, path: rel, isDir: true, ...(!shown || shown.has(rel) ? { children: await listTree(root, rel, cloud, open) } : {}) })
+    } else if (e.isFile() || linkedFile) {
       const kind = fileKind(e.name)
       if (kind === 'page') nodes.push({ ...(await pageMeta(root, rel, e.name.replace(/\.md$/, ''), cloud)), path: rel, isDir: false, kind })
       else nodes.push({ name: e.name, path: rel, isDir: false, kind, ...((await cloud.isCloudOnly(join(root, rel))) ? { cloudOnly: true } : {}) })
@@ -76,11 +82,18 @@ export class ChangedOnDisk extends Error {
  * reach a file outside it. Throws otherwise.
  */
 export async function realInside(root: string, rel: string): Promise<string> {
-  const file = safeJoin(root, rel)
+  const file = safeJoin(root, rel) // outside the workspace: refused first, as such
+  hiddenRefused(rel)
   const [real, top] = await Promise.all([fs.realpath(file), fs.realpath(root).catch(() => resolve(root))])
   const r = relative(top, real)
   if (!r || r.startsWith('..') || isAbsolute(r)) throw new Error('Đường dẫn nằm ngoài workspace')
+  hiddenRefused(r) // a link to .workspace/… is as hidden as the path itself
   return real
+}
+
+/** Hidden files and folders (.workspace with the app's config, history and trash; .git…) are never touched from the tree. */
+function hiddenRefused(rel: string): void {
+  if (rel.split(/[\\/]/).some((s) => s.startsWith('.'))) throw new Error('Không dùng được tệp hoặc thư mục ẩn')
 }
 
 /** readText with `since`: the file still has that mtime. */
@@ -152,6 +165,7 @@ export async function createFile(root: string, rel: string): Promise<string> {
   const parts = rel.split('/')
   const name = checkName(parts.pop() ?? '')
   const to = [...parts, name].filter(Boolean).join('/')
+  hiddenRefused(to)
   const full = safeJoin(root, to)
   if (await fs.access(full).then(() => true, () => false)) throw new Error('Đã có tệp hoặc thư mục cùng tên')
   await fs.mkdir(dirname(full), { recursive: true })
@@ -179,7 +193,7 @@ export async function moveEntry(root: string, rel: string, toDir: string): Promi
   const name = basename(src)
   const to = dest ? `${dest}/${name}` : name
   if (to === from) return from
-  if (inAssets(to) && await holdsPages(root, from)) throw new Error(ASSETS_ONLY)
+  if (inAssets(to) && !inAssets(from) && await holdsPages(root, from)) throw new Error(ASSETS_ONLY) // within assets: as it was
   if (await fs.access(safeJoin(root, to)).then(() => true, () => false)) throw new Error(`Đã có “${name}” trong thư mục đích`)
   await fs.rename(src, safeJoin(root, to))
   return to

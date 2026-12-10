@@ -230,7 +230,7 @@ export function createCore(host: Host): Core {
       return rel
     },
     'pages:list': () => listPages(need()),
-    'files:list': () => listTree(need()),
+    'files:list': (open?: string[] | null) => listTree(need(), '', undefined, Array.isArray(open) ? open : null),
     'files:readText': (rel: string, since?: number | null) => readText(need(), rel, since),
     // the workspace is fixed when the call arrives: a switch meanwhile must not send the text to the next one.
     // No history snapshot: the history panel is for pages; the mtime check guards against overwriting.

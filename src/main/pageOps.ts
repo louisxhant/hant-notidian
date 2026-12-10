@@ -38,7 +38,8 @@ export async function renameEntry(root: string, rel: string, name: string): Prom
   const to = parent ? `${parent}/${next}` : next
   if (to === rel) return rel
   // a page lists, links, databases and search skip "assets" folders: nothing that holds pages goes there
-  if (inAssets(to) && (/\.md$/i.test(to) || await holdsPages(root, rel))) throw new Error(ASSETS_ONLY)
+  // (what already sits there keeps working: a page .md there is renamed as before, an attached README.MD is no page)
+  if (inAssets(to) && (isDir ? !inAssets(rel) && await holdsPages(root, rel) : to.endsWith('.md') && !rel.endsWith('.md'))) throw new Error(ASSETS_ONLY)
   const target = safeJoin(root, to)
   // a case-only rename on Windows finds the same file there; a different file must never be overwritten
   if (await exists(target)) {

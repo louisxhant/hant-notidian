@@ -46,7 +46,16 @@ export function App() {
   const [settingsVisit, setSettingsVisit] = useState(0) // remounts Settings so a requested tab applies
   const [switcher, setSwitcher] = useState(false)
   const [tree, setTree] = useState<FileNode[]>([])
-  const [openDirs, setOpenDirs] = useState<Set<string>>(() => new Set()) // folders start collapsed
+  const [openDirs, setOpenDirsState] = useState<Set<string>>(() => new Set()) // folders start collapsed
+  const openRef = useRef<Set<string>>(openDirs) // what the next tree load reads: set at once, not at the next render
+  const treeSeq = useRef(0)
+  /** Change the open folders; a folder just opened has its contents loaded. */
+  const setOpenDirs = (next: Set<string>) => {
+    const added = [...next].some((d) => !openRef.current.has(d))
+    openRef.current = next
+    setOpenDirsState(next)
+    if (added) void loadTree().catch(() => undefined)
+  }
   const [textPath, setTextPath] = useState<string | null>(null) // open text file that is not a page
   const textCtl = useRef<TextCtl | null>(null)
   const [page, setPage] = useState<Page | null>(null)
@@ -97,9 +106,15 @@ export function App() {
   const titleTimer = useRef<number | undefined>(undefined)
   const pending = useRef<{ path: string; data: Record<string, unknown>; md: string } | null>(null)
 
+  /** The "Thư mục" tree, with the contents of the open folders only; an older answer never replaces a newer one. */
+  const loadTree = useCallback(async (): Promise<FileNode[]> => {
+    const seq = ++treeSeq.current
+    const t = await window.api.listFiles([...openRef.current])
+    if (seq === treeSeq.current) setTree(t)
+    return t
+  }, [])
   const refresh = useCallback(async (): Promise<FileNode[]> => {
-    const t = await window.api.listFiles()
-    setTree(t)
+    const t = await loadTree()
     setConflicts(await window.api.listConflicts())
     setDbs(await window.api.listDatabases())
     setInOneDrive((await window.api.oneDrive()).inOneDrive)
@@ -272,19 +287,19 @@ export function App() {
     else if (n.kind === 'text' || !/\.[^./]+$/.test(n.name)) void act(() => openText(n.path))
     else openExternal(n.path)
   }
-  const toggleDir = (dir: string, open?: boolean) => setOpenDirs((cur) => {
-    const next = new Set(cur)
+  const toggleDir = (dir: string, open?: boolean) => {
+    const next = new Set(openRef.current)
     if (open ?? !next.has(dir)) next.add(dir)
     else next.delete(dir)
-    return next
-  })
+    setOpenDirs(next)
+  }
   /** Open a folder and every folder above it (after creating something inside it). */
-  const reveal = (dir: string) => setOpenDirs((cur) => {
-    const next = new Set(cur)
+  const reveal = (dir: string) => {
+    const next = new Set(openRef.current)
     const parts = dir.split('/').filter(Boolean)
     for (let i = 1; i <= parts.length; i++) next.add(parts.slice(0, i).join('/'))
-    return next
-  })
+    setOpenDirs(next)
+  }
   const deletePage = async () => {
     if (!page || !window.confirm(tr('Chuyển “{path}” vào thùng rác?', { path: page.path }))) return
     window.clearTimeout(timer.current)
@@ -308,7 +323,7 @@ export function App() {
   /** After a rename or move from `from` to `to`: whatever was open there stays open under its new path. */
   const follow = async (from: string, to: string, shown: string | null) => {
     const under = (p: string) => p === from || p.startsWith(`${from}/`)
-    setOpenDirs((cur) => new Set([...cur].map((d) => (under(d) ? to + d.slice(from.length) : d))))
+    setOpenDirs(new Set([...openRef.current].map((d) => (under(d) ? to + d.slice(from.length) : d))))
     await refresh()
     if (openDb && under(openDb)) await openDatabase(to + openDb.slice(from.length))
     else if (page && under(page.path)) await open(to + page.path.slice(from.length), rowDb && rowDb.startsWith(from) ? to + rowDb.slice(from.length) : rowDb)

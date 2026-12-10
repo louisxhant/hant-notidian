@@ -31,11 +31,11 @@ export const ASSETS_ONLY = 'Thư mục “assets” chỉ chứa tệp đính k�
 export const inAssets = (rel: string) => rel.split('/').includes('assets')
 /** A page, or a folder that holds a page or a database at any depth: what must never end up inside "assets". */
 export async function holdsPages(root: string, rel: string): Promise<boolean> {
-  if (/\.md$/i.test(rel)) return true
+  if (rel.endsWith('.md')) return true // a page is .md in lower case, as everywhere else
   const st = await fs.stat(safeJoin(root, rel)).catch(() => null)
   if (!st?.isDirectory()) return false
   for (const e of await fs.readdir(safeJoin(root, rel), { withFileTypes: true })) {
-    if (e.isFile() && (/\.md$/i.test(e.name) || e.name === 'schema.json')) return true
+    if (e.isFile() && (e.name.endsWith('.md') || e.name === 'schema.json')) return true
     if (e.isDirectory() && await holdsPages(root, `${rel}/${e.name}`)) return true
   }
   return false

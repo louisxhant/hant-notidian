@@ -115,7 +115,7 @@ export function FileTree(p: Props) {
               <span className="caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
               <span className="nodeicon" aria-hidden="true">{open ? '📂' : '📁'}</span>{n.name}
             </button>
-            {open && <div role="group" className="treekids">{n.children?.length ? rows(n.children) : <div className="treeempty">{tr('(trống)')}</div>}</div>}
+            {open && <div role="group" className="treekids">{n.children === undefined ? <div className="treeempty">…</div> : n.children.length ? rows(n.children) : <div className="treeempty">{tr('(trống)')}</div>}</div>}
           </div>
         )
       }

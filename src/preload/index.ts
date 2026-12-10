@@ -20,7 +20,7 @@ const api = {
   currentWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:current'),
   chooseWorkspace: (): Promise<string | null> => ipcRenderer.invoke('workspace:choose'),
   listPages: () => ipcRenderer.invoke('pages:list'),
-  listFiles: (): Promise<FileNode[]> => ipcRenderer.invoke('files:list'),
+  listFiles: (open?: string[]): Promise<FileNode[]> => ipcRenderer.invoke('files:list', open),
   readText: (rel: string, since?: number | null): Promise<TextFile | Unchanged | null> => ipcRenderer.invoke('files:readText', rel, since),
   /** Returns the new mtime; with `base`, refuses (CHANGED_ON_DISK) when the file changed on disk unless `force`. */
   writeText: (rel: string, text: string, base?: number, force?: boolean, format?: TextFormat): Promise<number> => ipcRenderer.invoke('files:writeText', rel, text, base, force, format),
