@@ -63,6 +63,7 @@ export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
   let prev: SyncStatus | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   let filesTimer: ReturnType<typeof setTimeout> | undefined
+  const touched = new Set<string>() // files that are not pages, changed since the last files-changed
   let poll: ReturnType<typeof setInterval> | undefined
   let watcher: FSWatcher | undefined
   let stopped = false
@@ -95,10 +96,21 @@ export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
       forgetCloudListings()
       later()
       if (!rel.endsWith('.md')) {
-        if (!rel.split('/').some((s) => s.startsWith('.'))) {
-          clearTimeout(filesTimer)
-          filesTimer = setTimeout(() => { if (!stopped) o.onEvent({ kind: 'files-changed' }) }, debounce)
-        }
+        // hidden, or the app's own atomic save in progress (name.<pid>.tmp): nothing for the tree
+        if (rel.split('/').some((s) => s.startsWith('.')) || /\.\d+\.tmp$/.test(rel)) return
+        touched.add(rel)
+        clearTimeout(filesTimer)
+        filesTimer = setTimeout(async () => {
+          const batch = [...touched]
+          touched.clear()
+          // the app's own writes (a text file saved, a file created) are no news: only a change from elsewhere is
+          for (const r of batch) {
+            const mine = own.get(r)
+            if (mine && (await mine) === (await digest(r))) continue
+            if (!stopped) o.onEvent({ kind: 'files-changed' })
+            return
+          }
+        }, debounce)
         return
       }
       clearTimeout(pages.get(rel))

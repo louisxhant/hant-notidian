@@ -171,15 +171,22 @@ export function App() {
     const since = nav.current
     await openHome(await refresh(), since)
   }
-  const choose = async () => {
-    await flush() // save the old workspace's pending edit before the root changes
-    const r = await window.api.chooseWorkspace()
+  /**
+   * Save the old workspace's pending edits, then hold the open text file while the root changes: nothing typed now may
+   * be saved into the next workspace. `pick` gives the workspace to enter (null: none, the text file is editable again).
+   */
+  const leaveFor = async (pick: () => Promise<string | null>) => {
+    await flush()
+    textCtl.current?.pause()
+    let r: string | null = null
+    try { r = await pick() } finally { if (!r) textCtl.current?.moved('', null) }
     if (r) await enter(r)
+    return r
   }
+  const choose = () => leaveFor(() => window.api.chooseWorkspace()).then(() => undefined)
   const switchTo = async (ws: string) => {
     try {
-      await flush()
-      await enter(await window.api.openWorkspace(ws))
+      await leaveFor(() => window.api.openWorkspace(ws))
     } catch (e) {
       setStatus((e as Error).message)
     }
@@ -230,17 +237,15 @@ export function App() {
   }
   const moveWorkspace = async (parent?: string) => {
     try {
-      await flush()
-      const r = await window.api.moveWorkspace(parent)
-      if (r) { await enter(r); setStatus(tr('Đã sao chép workspace sang {path}. Bản cũ vẫn còn nguyên.', { path: r })) }
+      const r = await leaveFor(() => window.api.moveWorkspace(parent))
+      if (r) { setStatus(tr('Đã sao chép workspace sang {path}. Bản cũ vẫn còn nguyên.', { path: r })) }
     } catch (e) {
       setStatus((e as Error).message)
     }
   }
   const createWorkspace = async (parent: string, name: string) => {
     try {
-      await flush()
-      await enter(await window.api.createWorkspace(parent, name))
+      await leaveFor(() => window.api.createWorkspace(parent, name))
     } catch (e) {
       setStatus((e as Error).message)
     }
@@ -548,8 +553,15 @@ export function App() {
   useEffect(() => {
     if (!root) return
     let queued: number | undefined // a bulk import raises one event per file: refresh once after them
+    let treeQueued: number | undefined
     const off = window.api.onSyncEvent((e) => {
       textCtl.current?.changed() // the open text file may be among the changes: reloaded when nothing is unsaved
+      if (e.kind === 'files-changed') {
+        // a photo or a PDF came or went: the tree only, not the conflicts, databases and OneDrive status
+        window.clearTimeout(treeQueued)
+        treeQueued = window.setTimeout(() => void loadTree().catch(() => undefined), 500)
+        return
+      }
       const n = describeSync(e, pageRef.current?.path ?? null, pending.current !== null)
       window.clearTimeout(queued)
       queued = window.setTimeout(() => void refresh(), 500)
@@ -558,8 +570,8 @@ export function App() {
       setNotices((l) => [...l.slice(-3), { ...n, id }])
       window.setTimeout(() => setNotices((l) => l.filter((x) => x.id !== id)), n.warn ? 20000 : 8000)
     })
-    return () => { window.clearTimeout(queued); off() }
-  }, [root, refresh])
+    return () => { window.clearTimeout(queued); window.clearTimeout(treeQueued); off() }
+  }, [root, refresh, loadTree])
   useEffect(() => { window.api.whoami().then(setMe, () => undefined) }, [])
   useEffect(() => {
     setThreads([]); setFocusThread(null)
