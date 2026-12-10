@@ -7,6 +7,7 @@ import { moveToTrash } from './trash'
 import { cleanOptionColors } from './optionColors'
 import { keepCreatedTime } from './rowtimes'
 import { cloudScan } from './cloudfiles'
+import { cleanQuery, type ViewQuery } from './dbquery'
 import { parseFormula, evaluateFormula, formatValue, renameFormulaProps, FormulaError, type FValue, type FormulaNode } from './formula'
 import {
   COLUMN_TYPES, STATUS_DEFAULT, STATUS_GROUPS, AGGREGATES, asList, coerceValue, formulaValue, aggregate, dependsOnRollup, propByName, rollupBlockedMessage, hasOptions, isComputed, isReadOnly, isList, optionsOf,
@@ -22,7 +23,8 @@ export interface Column {
   options?: string[] // for select / multi_select / status; their order is the business order used for sorting
   optionColors?: Record<string, string> // option -> colour name (see optionColors.ts); gray/none is the default
   statusGroups?: Record<string, StatusGroup> // status: option -> to-do / in progress / done
-  hidden?: boolean // hidden from the table, data stays in the files
+  hidden?: boolean // hidden from the table / board / inline view, data stays in the files
+  hiddenInPage?: boolean // hidden from the property list of a row page; absent: same as `hidden` (databases made before the two flags)
   default?: string // value of a new row (text form; checkbox: 'true'; lists: comma separated)
   idPrefix?: string // id: shown as PREFIX-12
   formula?: string // formula: expression over the other properties of the row (see formula.ts)
@@ -42,11 +44,15 @@ export interface Schema {
   display?: 'page' | 'inline'
   defaultTemplate?: string // name of a row template in _templates/
   icon?: string // emoji shown in the sidebar and the database header
+  /** Sorts and filters a view opens with until the user changes them (saved with the database, so every machine sees them). */
+  viewDefaults?: Partial<Record<DbView, ViewQuery>>
 }
 
 export interface Row {
   id: string // file name without .md
   values: Record<string, unknown>
+  /** The page icon of the row (frontmatter `icon`), shown before its title in lists. */
+  icon?: string
   /** The file is only in the cloud (OneDrive Files On-Demand): its values are not read until the row is opened. */
   cloudOnly?: boolean
 }
@@ -163,7 +169,8 @@ export async function readDatabase(root: string, rel: string, compute: 'full' | 
         values[c.id] = new Date(ms).toISOString()
       }
     }
-    rows.push(cloudOnly ? { id: f.replace(/\.md$/, ''), values, cloudOnly } : { id: f.replace(/\.md$/, ''), values })
+    const icon = typeof parsed.data['icon'] === 'string' && parsed.data['icon'].trim() && !types.has('icon') ? parsed.data['icon'].trim() : undefined
+    rows.push(cloudOnly ? { id: f.replace(/\.md$/, ''), values, cloudOnly } : icon ? { id: f.replace(/\.md$/, ''), values, icon } : { id: f.replace(/\.md$/, ''), values })
   }
   rows.sort((a, b) => a.id.localeCompare(b.id))
   const db: Database = { path: relative(root, dir).split('\\').join('/'), schema, rows }
@@ -560,7 +567,7 @@ export async function updateSchema(root: string, rel: string, columns: Column[])
 }
 
 /** Name, description, default view, display and default row template (not the columns). */
-export async function updateSettings(root: string, rel: string, patch: Partial<Pick<Schema, 'description' | 'defaultView' | 'display' | 'defaultTemplate'>>): Promise<Schema> {
+export async function updateSettings(root: string, rel: string, patch: Partial<Pick<Schema, 'description' | 'defaultView' | 'display' | 'defaultTemplate' | 'viewDefaults'>>): Promise<Schema> {
   const next: Schema = { ...(await readSchema(root, rel)) }
   if (patch.description !== undefined) next.description = patch.description.trim() || undefined
   if (patch.defaultView !== undefined) {
@@ -572,6 +579,15 @@ export async function updateSettings(root: string, rel: string, patch: Partial<P
     next.display = patch.display
   }
   if (patch.defaultTemplate !== undefined) next.defaultTemplate = patch.defaultTemplate || undefined
+  if (patch.viewDefaults !== undefined) {
+    // only well-formed sorts and filters on existing columns; a view with neither has no default
+    const out: Partial<Record<DbView, ViewQuery>> = {}
+    for (const v of ['table', 'kanban', 'calendar'] as const) {
+      const q = cleanQuery(patch.viewDefaults?.[v], next.columns)
+      if (q.sorts.length || q.filters.length) out[v] = q
+    }
+    next.viewDefaults = Object.keys(out).length ? out : undefined
+  }
   await writeAtomic(join(safeJoin(root, rel), SCHEMA), JSON.stringify(next, null, 2) + '\n')
   return next
 }

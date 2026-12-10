@@ -334,6 +334,8 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
         return true
       },
       handleDOMEvents: {
+        // the "/" menu closes when the page loses focus (a click outside it)
+        blur: () => { if (menuRef.current) setMenu(null); return false },
         // the link's own address as a tooltip, so a click is not needed to see where it goes
         mouseover: (_v, ev) => {
           if (!props.current.opts.linkPreview) return false
@@ -389,6 +391,8 @@ export function Editor({ initial, pagePath, linkStyle, keymap, opts = DEFAULT_OP
     },
     onSelectionUpdate: ({ editor: e }) => {
       const { from, to, empty } = e.state.selection
+      // a click elsewhere in the page moves the cursor out of the "/" text: close the menu
+      if (menuRef.current && (!empty || slashQuery(e.state.selection.$from.parent.textContent) === null)) setMenu(null)
       onSelect?.(empty ? '' : e.state.doc.textBetween(from, to, ' '))
       const table = tableAt(e)
       if (empty && !e.isActive('callout') && table === null) return setBar(null)

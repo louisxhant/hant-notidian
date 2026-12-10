@@ -25,6 +25,7 @@ import { Logo } from './Logo'
 import { usePanel } from './panels'
 import { describeSync, type Notice } from './syncNotice'
 import { isWeb } from './webapi'
+import { dbChanged } from './dbEvents'
 import { DEFAULT_KEYMAP, eventToKey, displayKey, type Keymap } from '../../main/keymap'
 
 interface Page { path: string; data: Record<string, unknown>; body: string; key?: string } // key: the path it was opened under, kept across a rename
@@ -451,6 +452,8 @@ export function App() {
     await refresh()
     if (page?.path === t.path) setPage(await window.api.readPage(t.path))
     if (t.kind === 'db' && openDb === t.path) setDbIconTick((n) => n + 1)
+    // a row page's icon shows in the lists of its database
+    if (t.kind !== 'db' && t.path.includes('/')) dbChanged(t.path.slice(0, t.path.lastIndexOf('/')))
   })
   const trashTarget = (t: Target) => act(async () => {
     if (busy.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }

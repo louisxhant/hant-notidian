@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Column, Database, DbView } from '../../main/databases'
-import { sortRows, filterRows, searchRows, groupRows, nextSort, isActive, isGroupable, type Filter, type Sort } from '../../main/dbquery'
+import { sortRowsBy, filterRows, searchRows, groupRows, nextSorts, isActive, isGroupable, sameQuery, hiddenInList, setHidden, type Filter, type Sort } from '../../main/dbquery'
 import { PropValue } from './PropValue'
 import { titleMaps, valueText } from '../../main/proptypes'
 import { addOptionTo } from './OptionPicker'
@@ -11,6 +11,9 @@ import { DatabaseSettings } from './DatabaseSettings'
 import { tr } from './i18n'
 import { PropertyMenu, AddPropertyMenu, propIcon } from './PropertyMenu'
 import { isWeb } from './webapi'
+import { Popover, within } from './popover'
+import { dbChanged, onDbChange, withCell } from './dbEvents'
+import { saveQuery, savedQuery, startQuery } from './dbstate'
 
 const views = (): [DbView, string, string][] => [['table', tr('Bảng'), 'table'], ['kanban', 'Kanban', 'kanban'], ['calendar', tr('Lịch'), 'calendar']]
 type Menu = null | 'sort' | 'group' | 'cols' | 'new' | `filter:${string}`
@@ -35,8 +38,8 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   const [db, setDb] = useState<Database | null>(null)
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
-  const [sort, setSort] = useState<Sort | null>(null)
-  const [filters, setFilters] = useState<Filter[]>([])
+  const [sorts, setSortsState] = useState<Sort[]>([])
+  const [filters, setFiltersState] = useState<Filter[]>([])
   const [q, setQ] = useState('')
   const [view, setView] = useState<DbView | null>(null)
   const [groupBy, setGroupBy] = useState('')
@@ -72,12 +75,28 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
   }
   const resetWidth = (id: string) => setWidths((w) => { const n = { ...w }; delete n[id]; localStorage.setItem(`colwidths:${path}`, JSON.stringify(n)); return n })
 
+  // the first read of the database also sets the sorts and filters the view opens with
+  const started = useRef(false)
+  const viewRef = useRef<DbView | null>(null)
   const load = useCallback(async () => {
     const d = await window.api.readDatabase(path)
+    if (!started.current) {
+      started.current = true
+      const q = startQuery(path, viewRef.current ?? d.schema.defaultView ?? 'table', d.schema)
+      setSortsState(q.sorts)
+      setFiltersState(q.filters)
+    }
     setDb(d)
     setTemplates(await window.api.listRowTemplates(path))
   }, [path])
   useEffect(() => { load().catch((e) => setErr((e as Error).message)) }, [load])
+  // a row page or another view of this database changed something: show it here too
+  const self = useRef({})
+  useEffect(() => onDbChange((e) => {
+    if (e.path !== path || e.source === self.current) return
+    if (e.cell) { const c = e.cell; setDb((d) => (d ? { ...d, rows: withCell(d.rows, c.id, c.column, c.value) } : d)) }
+    else void load().catch(() => undefined)
+  }), [path, load])
 
   // the last cell save per row: it can rename the row's file, so opening the row waits for it and uses the id it returns
   const saving = useRef(new Map<string, Promise<string>>())
@@ -86,12 +105,25 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
     onOpenRow?.(p ? await p.catch(() => id) : id)
   }
   const run = async (fn: () => Promise<unknown>) => {
-    try { setErr(''); await fn(); await load() } catch (e) { setErr((e as Error).message) }
+    try { setErr(''); await fn(); await load(); dbChanged(path, undefined, self.current) } catch (e) { setErr((e as Error).message) }
+  }
+  // a cell shows its new value at once; the file is written behind it, and a failed write puts the old value back
+  const pendingSaves = useRef(0)
+  const saveCell = (id: string, column: string, value: unknown, track: (p: Promise<string>) => Promise<string> = (p) => p) => {
+    setErr('')
+    setDb((d) => (d ? { ...d, rows: withCell(d.rows, id, column, value) } : d))
+    dbChanged(path, { path, id, column, value }, self.current)
+    pendingSaves.current++
+    void track(window.api.updateCell(path, id, column, value))
+      .catch((e) => { setErr(tr('Không lưu được: {msg}', { msg: (e as Error).message })); dbChanged(path) })
+      // formulas, rollups and a renamed row file come back with the read; it waits for the last save so a value typed meanwhile does not flicker back
+      .finally(() => { if (--pendingSaves.current === 0) void load().catch((e) => setErr((e as Error).message)) })
   }
 
   const columns = db?.schema.columns ?? []
-  const visible = columns.filter((c) => !c.hidden)
+  const visible = columns.filter((c) => !hiddenInList(c))
   const current: DbView = view ?? db?.schema.defaultView ?? 'table'
+  viewRef.current = current
   // Kanban lanes come from a select or status column; a table can also be grouped by a multi-select
   const selectCols = columns.filter((c) => c.type === 'select' || c.type === 'status')
   const groupCols = columns.filter(isGroupable)
@@ -104,12 +136,49 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
     if (!db) return []
     const titles = titleMaps(db.relations)
     const found = filterRows(searchRows(db.rows, columns, q, titles), columns, filters, undefined, titles)
-    return sortRows(found, columns.find((c) => c.id === sort?.column), sort?.dir ?? 'asc')
-  }, [db, columns, filters, q, sort])
+    return sortRowsBy(found, columns, sorts)
+  }, [db, columns, filters, q, sorts])
 
   if (!db) return <div className="doc status">{err || tr('Đang tải…')}</div>
 
+  // every change the user makes to sorts or filters is kept for this database and view
+  const setQuery = (s: Sort[], f: Filter[]) => {
+    setSortsState(s)
+    setFiltersState(f)
+    saveQuery(path, current, { sorts: s, filters: f.filter(isActive) })
+  }
+  const setSorts = (s: Sort[]) => setQuery(s, filters)
+  const setFilters = (f: Filter[]) => setQuery(sorts, f)
   const setFilter = (f: Filter) => setFilters([...filters.filter((x) => x.column !== f.column), f])
+  const switchView = (v: DbView) => {
+    if (v === current) return
+    setView(v)
+    const s = startQuery(path, v, db.schema)
+    setSortsState(s.sorts)
+    setFiltersState(s.filters)
+  }
+  const defaults = db.schema.viewDefaults?.[current]
+  const now = { sorts, filters: activeFilters }
+  const isDefault = !!defaults && sameQuery(now, defaults)
+  const saveDefault = () => run(async () => {
+    await window.api.updateDbSettings(path, { viewDefaults: { ...db.schema.viewDefaults, [current]: now } })
+    // the view follows the default from now on, also when it is changed on another machine
+    saveQuery(path, current, null)
+    setMsg(tr('Đã lưu sắp xếp và lọc mặc định cho kiểu xem này'))
+  })
+  const clearDefault = () => run(async () => {
+    const rest = { ...db.schema.viewDefaults }
+    delete rest[current]
+    await window.api.updateDbSettings(path, { viewDefaults: rest })
+    // showing the default that was just removed: back to the plain order
+    if (isDefault || savedQuery(path, current) === undefined) { setSortsState([]); setFiltersState([]) }
+    setMsg(tr('Đã bỏ sắp xếp và lọc mặc định'))
+  })
+  const resetQuery = () => {
+    saveQuery(path, current, null)
+    setSortsState(defaults?.sorts ?? [])
+    setFiltersState(defaults?.filters ?? [])
+  }
   const colName = (id: string) => columns.find((c) => c.id === id)?.name ?? id
   const total = db.rows.length
   const hasQuery = !!q || activeFilters.length > 0
@@ -133,17 +202,20 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
     const value = (
       <PropValue col={c} value={r.values[c.id]} db={db} label={`${c.name} – ${r.id}`} wrap={wrap}
         onAddOption={(o) => addOption(c, o)} onEditProp={(x, y) => setPropMenu({ x, y, col: c })}
-        onSave={(val) => run(() => track(window.api.updateCell(path, r.id, c.id, val)))}
+        onSave={(val) => saveCell(r.id, c.id, val, track)}
         onPress={() => run(() => track(window.api.pressButton(path, r.id, c.id)))} />
     )
-    // the title cell shows "Open" while the row is hovered, so a row opens without scrolling sideways
-    if (c.id !== titleId || !onOpenRow) return value
+    // the title cell shows the row's page icon, and "Open" while the row is hovered, so a row opens without scrolling sideways
+    if (c.id !== titleId) return value
     return (
       <div className="titlecell">
+        <span className={'rowicon' + (r.icon ? '' : ' none')} aria-hidden="true">{r.icon || '📄'}</span>
         {value}
-        <button className="rowopen" onClick={() => void openRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>
-          <Icon name="open" size={12} /> {tr('Mở')}
-        </button>
+        {onOpenRow && (
+          <button className="rowopen" onClick={() => void openRow(r.id)} aria-label={tr('Mở dòng {id} thành trang', { id: r.id })} title={tr('Mở thành trang')}>
+            <Icon name="open" size={12} /> {tr('Mở')}
+          </button>
+        )}
       </div>
     )
   }
@@ -177,21 +249,22 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
       <thead>
         <tr>
           {visible.map((c) => {
-            const dir = sort?.column === c.id ? sort.dir : null
+            const si = sorts.findIndex((x) => x.column === c.id)
+            const dir = si >= 0 ? sorts[si].dir : null
             const filtered = activeFilters.some((f) => f.column === c.id)
             return (
               <th key={c.id} scope="col" onContextMenu={(e) => { e.preventDefault(); setPropMenu({ x: e.clientX, y: e.clientY, col: c }) }} aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
                 <span className="thwrap">
-                  <button className="thbtn" onClick={() => setSort(nextSort(sort, c.id))} title={tr('Bấm để sắp xếp: tăng, giảm, bỏ')}>
-                    <span className="thicon" aria-hidden="true">{propIcon(c)}</span>{c.name}{dir && <Icon name={dir === 'asc' ? 'up' : 'down'} size={12} />}
+                  <button className="thbtn" onClick={() => setSorts(nextSorts(sorts, c.id))} title={tr('Bấm để sắp xếp: tăng, giảm, bỏ')}>
+                    <span className="thicon" aria-hidden="true">{propIcon(c)}</span>{c.name}{dir && <Icon name={dir === 'asc' ? 'up' : 'down'} size={12} />}{dir && sorts.length > 1 && <sup className="sortn">{si + 1}</sup>}
                   </button>
                   {c.type !== 'button' && (
-                    <button className={'fbtn' + (filtered ? ' on' : '')} aria-label={tr('Lọc {name}', { name: c.name })} aria-expanded={menu === `filter:${c.id}`} onClick={() => pick(`filter:${c.id}`)}>
+                    <button data-filterbtn={c.id} className={'fbtn' + (filtered ? ' on' : '')} aria-label={tr('Lọc {name}', { name: c.name })} aria-expanded={menu === `filter:${c.id}`} onClick={() => pick(`filter:${c.id}`)}>
                       <Icon name="filter" size={12} />
                     </button>
                   )}
                 </span>
-                {menu === `filter:${c.id}` && <FilterMenu col={c} rows={db.rows} filter={filters.find((f) => f.column === c.id)} onChange={setFilter} onClose={() => setMenu(null)} />}
+                {menu === `filter:${c.id}` && <FilterMenu col={c} rows={db.rows} filter={filters.find((f) => f.column === c.id)} onChange={setFilter} onClose={() => setMenu(null)} ignore={(t) => within(t, `[data-filterbtn="${c.id}"]`)} />}
                 <span className="colresize" role="separator" aria-orientation="vertical" aria-label={tr('Kéo để đổi độ rộng cột {name}', { name: c.name })}
                   title={tr('Kéo để đổi độ rộng, bấm đúp để trả về mặc định')}
                   onPointerDown={(e) => resize(e, c.id, widthOf(c))} onDoubleClick={() => resetWidth(c.id)} />
@@ -233,45 +306,56 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
       <div className="toolbar" role="toolbar" aria-label={tr('Công cụ database')}>
         <div role="tablist" aria-label={tr('Kiểu xem')} className="viewtabs">
           {views().map(([id, label, icon]) => (
-            <button key={id} role="tab" aria-selected={current === id} className={current === id ? 'on' : ''} onClick={() => setView(id)}><Icon name={icon} /> {label}</button>
+            <button key={id} role="tab" aria-selected={current === id} className={current === id ? 'on' : ''} onClick={() => switchView(id)}><Icon name={icon} /> {label}</button>
           ))}
         </div>
         <div className="menuwrap">
-          <button aria-expanded={menu === 'sort'} onClick={() => pick('sort')}><Icon name="sort" /> {tr('Sắp xếp')}{sort ? ' (1)' : ''}</button>
+          <button aria-expanded={menu === 'sort'} onClick={() => pick('sort')}><Icon name="sort" /> {tr('Sắp xếp')}{sorts.length ? ` (${sorts.length})` : ''}</button>
           {menu === 'sort' && (
-            <div className="popover" role="dialog" aria-label={tr('Sắp xếp')}>
-              <select aria-label={tr('Sắp xếp theo cột')} value={sort?.column ?? ''} onChange={(e) => setSort(e.target.value ? { column: e.target.value, dir: sort?.dir ?? 'asc' } : null)}>
-                <option value="">{tr('Không sắp xếp')}</option>
-                {columns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-              <button disabled={!sort} onClick={() => sort && setSort({ ...sort, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}>{sort?.dir === 'desc' ? tr('↓ Giảm dần') : tr('↑ Tăng dần')}</button>
-            </div>
+            <Popover label={tr('Sắp xếp')} onClose={() => setMenu(null)} className="sortpop">
+              {sorts.map((s, i) => (
+                <div key={s.column} className="row sortrow">
+                  <select aria-label={tr('Sắp xếp {n} theo cột', { n: i + 1 })} value={s.column} onChange={(e) => setSorts(sorts.map((x, j) => (j === i ? { ...x, column: e.target.value } : x)))}>
+                    {columns.filter((c) => c.id === s.column || !sorts.some((x) => x.column === c.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                  <button onClick={() => setSorts(sorts.map((x, j) => (j === i ? { ...x, dir: x.dir === 'asc' ? 'desc' : 'asc' } : x)))}>{s.dir === 'desc' ? tr('↓ Giảm dần') : tr('↑ Tăng dần')}</button>
+                  <button aria-label={tr('Bỏ sắp xếp theo {name}', { name: colName(s.column) })} onClick={() => setSorts(sorts.filter((_, j) => j !== i))}><Icon name="x" size={10} /></button>
+                </div>
+              ))}
+              {columns.some((c) => !sorts.some((x) => x.column === c.id)) && (
+                <select aria-label={tr('Thêm sắp xếp theo cột')} value="" onChange={(e) => e.target.value && setSorts([...sorts, { column: e.target.value, dir: 'asc' }])}>
+                  <option value="">{sorts.length ? tr('+ Thêm sắp xếp') : tr('Sắp xếp theo…')}</option>
+                  {columns.filter((c) => !sorts.some((x) => x.column === c.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              )}
+            </Popover>
           )}
         </div>
         {current === 'table' && (
           <div className="menuwrap">
             <button aria-expanded={menu === 'group'} onClick={() => pick('group')}><Icon name="group" /> {tr('Nhóm')}{groupBy ? ' (1)' : ''}</button>
             {menu === 'group' && (
-              <div className="popover" role="dialog" aria-label={tr('Nhóm')}>
+              <Popover label={tr('Nhóm')} onClose={() => setMenu(null)}>
                 <select aria-label={tr('Nhóm theo cột')} value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
                   <option value="">{tr('Không nhóm')}</option>
                   {groupCols.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
-              </div>
+              </Popover>
             )}
           </div>
         )}
         <div className="menuwrap">
           <button aria-expanded={menu === 'cols'} onClick={() => pick('cols')}><Icon name="columns" /> {tr('Cột')}</button>
           {menu === 'cols' && (
-            <div className="popover" role="dialog" aria-label={tr('Hiện / ẩn cột')}>
+            <Popover label={tr('Hiện / ẩn cột')} onClose={() => setMenu(null)}>
+              <p className="status">{tr('Chỉ ẩn trên danh sách; trang chi tiết ẩn / hiện riêng.')}</p>
               {columns.map((c) => (
                 <label key={c.id}>
-                  <input type="checkbox" checked={!c.hidden} disabled={!c.hidden && visible.length === 1} onChange={() => run(() => window.api.updateSchema(path, columns.map((x) => (x.id === c.id ? { ...x, hidden: !x.hidden || undefined } : x))))} />
+                  <input type="checkbox" checked={!hiddenInList(c)} disabled={!hiddenInList(c) && visible.length === 1} onChange={() => run(() => window.api.updateSchema(path, columns.map((x) => (x.id === c.id ? setHidden(x, 'list', !hiddenInList(x)) : x))))} />
                   <span>{c.name}</span>
                 </label>
               ))}
-            </div>
+            </Popover>
           )}
         </div>
         <label className="searchfield"><Icon name="search" /><input aria-label={tr('Tìm trong database')} placeholder={tr('Tìm…')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
@@ -281,7 +365,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
         <div className="menuwrap">
           <button className="primary" aria-expanded={menu === 'new'} onClick={() => pick('new')}><Icon name="plus" /> {tr('Mới')} <Icon name="chevron" size={12} /></button>
           {menu === 'new' && (
-            <div className="popover" role="menu" aria-label={tr('Tạo dòng mới')}>
+            <Popover role="menu" label={tr('Tạo dòng mới')} onClose={() => setMenu(null)}>
               <button role="menuitem" onClick={() => { setMenu(null); void addRow('') }}>{tr('Dòng trống')}</button>
               {templates.map((t) => <button key={t} role="menuitem" onClick={() => { setMenu(null); void addRow(t) }}>{t === db.schema.defaultTemplate ? tr('Từ mẫu “{name}” (mặc định)', { name: t }) : tr('Từ mẫu “{name}”', { name: t })}</button>)}
               <button role="menuitem" onClick={() => { setMenu(null); void run(async () => { const r = await window.api.importCsv(path)
@@ -291,27 +375,33 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
                   ...(r.ambiguous.length ? [tr('bỏ qua liên kết vì nhiều dòng trùng tên: {list}', { list: r.ambiguous.join('; ') })] : []),
                   ...(r.unmatched.length ? [tr('bỏ qua liên kết không tìm thấy: {list}', { list: r.unmatched.join('; ') })] : [])
                 ].join(' · ')) }) }}>{tr('Nhập từ CSV…')}</button>
-            </div>
+            </Popover>
           )}
         </div>
         <button aria-expanded={drawer} aria-label={tr('Cài đặt database')} onClick={() => setDrawer(!drawer)}><Icon name="settings" /></button>
       </div>
 
-      {(sort || activeFilters.length > 0 || groupBy) && (
+      {(sorts.length > 0 || activeFilters.length > 0 || groupBy || defaults) && (
         <div className="chips" aria-label={tr('Đang áp dụng')}>
-          {sort && <span className="chip">{tr('Sắp xếp: {name}', { name: colName(sort.column) })} {sort.dir === 'asc' ? '↑' : '↓'} <button aria-label={tr('Bỏ sắp xếp')} onClick={() => setSort(null)}><Icon name="x" size={10} /></button></span>}
+          {sorts.map((s) => (
+            <span key={s.column} className="chip">{tr('Sắp xếp: {name}', { name: colName(s.column) })} {s.dir === 'asc' ? '↑' : '↓'} <button aria-label={tr('Bỏ sắp xếp theo {name}', { name: colName(s.column) })} onClick={() => setSorts(sorts.filter((x) => x.column !== s.column))}><Icon name="x" size={10} /></button></span>
+          ))}
           {activeFilters.map((f) => (
             <span key={f.column} className="chip">{describeFilter(columns.find((c) => c.id === f.column)!, f)} <button aria-label={tr('Bỏ lọc {name}', { name: colName(f.column) })} onClick={() => setFilters(filters.filter((x) => x.column !== f.column))}><Icon name="x" size={10} /></button></span>
           ))}
           {groupBy && <span className="chip">{tr('Nhóm: {name}', { name: colName(groupBy) })} <button aria-label={tr('Bỏ nhóm')} onClick={() => setGroupBy('')}><Icon name="x" size={10} /></button></span>}
-          <button className="link" onClick={() => { setSort(null); setFilters([]); setGroupBy('') }}>{tr('Xoá tất cả')}</button>
+          {(sorts.length > 0 || activeFilters.length > 0 || groupBy) && <button className="link" onClick={() => { setQuery([], []); setGroupBy('') }}>{tr('Xoá tất cả')}</button>}
+          {isDefault && <span className="status defaultnote">{tr('Đang dùng mặc định')}</span>}
+          {!isDefault && (sorts.length > 0 || activeFilters.length > 0) && <button className="link" onClick={() => void saveDefault()}>{tr('Lưu làm mặc định')}</button>}
+          {defaults && !isDefault && <button className="link" title={tr('Bỏ sắp xếp và lọc đang đặt, dùng lại mặc định của database')} onClick={resetQuery}>{tr('Đặt lại')}</button>}
+          {defaults && <button className="link" onClick={() => void clearDefault()}>{tr('Bỏ mặc định')}</button>}
         </div>
       )}
 
       {current === 'table' && table}
       {current === 'kanban' && (selectCols.length
         ? <Kanban onOpen={onOpenRow} titles={titleMaps(db.relations)} columns={columns} rows={rows} by={selectCols.find((c) => c.id === groupBy) ?? selectCols[0]}
-            onMove={(id, v) => run(() => window.api.updateCell(path, id, (selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id, v))}
+            onMove={(id, v) => saveCell(id, (selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id, v)}
             onAdd={(v) => addRow(undefined, { [(selectCols.find((c) => c.id === groupBy) ?? selectCols[0]).id]: v })} />
         : <p className="status">{tr('Kanban cần một cột kiểu “Lựa chọn” (ví dụ Trạng thái). Thêm cột trong Cài đặt database › Thuộc tính.')}</p>)}
       {current === 'calendar' && (dateCols.length
@@ -326,7 +416,7 @@ export function DatabaseView({ path, onDeleted, onOpenRow, onIcon }: { path: str
       {err && <p role="alert" className="status">{err}</p>}
 
       {propMenu && (
-        <PropertyMenu x={propMenu.x} y={propMenu.y} col={propMenu.col} columns={columns} path={path} onChanged={load} onError={setErr} onClose={() => setPropMenu(null)} />
+        <PropertyMenu where="list" x={propMenu.x} y={propMenu.y} col={propMenu.col} columns={columns} path={path} onChanged={() => run(async () => undefined)} onError={setErr} onClose={() => setPropMenu(null)} />
       )}
       {adding && (
         <AddPropertyMenu x={adding.x} y={adding.y} columns={columns} path={path} onError={setErr} onClose={() => setAdding(null)} onAdded={load} />

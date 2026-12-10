@@ -7,7 +7,10 @@ import type { Node as PMNode } from '@tiptap/pm/model'
 import type { Column, Database } from '../../main/databases'
 import { valueText, titleMaps, type RelationTitles } from '../../main/proptypes'
 import { resolveFromPage } from '../../main/linkpaths'
+import { filterRows, sortRowsBy, hiddenInList } from '../../main/dbquery'
 import { tr } from './i18n'
+import { onDbChange, withCell } from './dbEvents'
+import { startQuery } from './dbstate'
 
 const MAX_ROWS = 8
 const MAX_COLS = 6
@@ -37,30 +40,40 @@ export function InlineDb({ path, onOpen }: { path: string; onOpen: (path: string
   const [err, setErr] = useState('')
   const load = () => window.api.readDatabase(path).then((d) => { setDb(d); setErr('') }, (e) => setErr((e as Error).message))
   useEffect(() => { void load() }, [path])
+  // a change made in the full view or a row page shows here at once
+  useEffect(() => onDbChange((e) => {
+    if (e.path !== path) return
+    if (e.cell) { const c = e.cell; setDb((d) => (d ? { ...d, rows: withCell(d.rows, c.id, c.column, c.value) } : d)) }
+    else void load()
+  }), [path])
   if (err) return <div className="inline-db status">⚠ {err}</div>
   if (!db) return <div className="inline-db status">…</div>
   if (db.schema.display !== 'inline') return null
-  const cols = db.schema.columns.filter((c) => c.type !== 'button').slice(0, MAX_COLS)
-  const shown = db.rows.slice(0, MAX_ROWS)
+  const cols = db.schema.columns.filter((c) => c.type !== 'button' && !hiddenInList(c)).slice(0, MAX_COLS)
   const titles = titleMaps(db.relations)
+  // the table view's sorts and filters: what the user left it with, else the database's default
+  const q = startQuery(path, 'table', db.schema)
+  const rows = sortRowsBy(filterRows(db.rows, db.schema.columns, q.filters, undefined, titles), db.schema.columns, q.sorts)
+  const shown = rows.slice(0, MAX_ROWS)
+  const titleId = cols.find((c) => c.type === 'text')?.id
   return (
     <div className="inline-db" contentEditable={false}>
       <div className="inline-db-bar">
         <strong>▦ {db.schema.name}</strong>
-        <span className="status">{tr('{n} dòng', { n: db.rows.length })}</span>
+        <span className="status">{rows.length !== db.rows.length ? tr('{shown} / {total} dòng', { shown: rows.length, total: db.rows.length }) : tr('{n} dòng', { n: db.rows.length })}</span>
         <button onClick={() => void load()}>{tr('Làm mới')}</button>
         <button onClick={() => window.api.addRow(path).then(load)}>{tr('+ Dòng')}</button>
         <button onClick={() => onOpen(path)}>{tr('Mở đầy đủ')}</button>
       </div>
-      {db.rows.length === 0 ? <p className="status">{tr('Chưa có dòng nào.')}</p> : (
+      {rows.length === 0 ? <p className="status">{db.rows.length ? tr('Không có dòng nào khớp bộ lọc.') : tr('Chưa có dòng nào.')}</p> : (
         <table>
           <thead><tr>{cols.map((c) => <th key={c.id}>{c.name}</th>)}</tr></thead>
           <tbody>
-            {shown.map((r) => <tr key={r.id}>{cols.map((c) => <td key={c.id}>{cellText(r.values[c.id], c, titles)}</td>)}</tr>)}
+            {shown.map((r) => <tr key={r.id}>{cols.map((c) => <td key={c.id}>{c.id === titleId && <span className={'rowicon' + (r.icon ? '' : ' none')} aria-hidden="true">{r.icon || '📄'}</span>}{cellText(r.values[c.id], c, titles)}</td>)}</tr>)}
           </tbody>
         </table>
       )}
-      {db.rows.length > MAX_ROWS && <p className="status">{tr('… và {n} dòng nữa', { n: db.rows.length - MAX_ROWS })}</p>}
+      {rows.length > MAX_ROWS && <p className="status">{tr('… và {n} dòng nữa', { n: rows.length - MAX_ROWS })}</p>}
     </div>
   )
 }
