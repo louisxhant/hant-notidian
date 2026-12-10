@@ -230,7 +230,10 @@ export function relinkText(text: string, p: string, old: string, from: string, t
   /** A link destination as written (escaped, or in <angle brackets>) pointed from `p`; null keeps it as written. */
   function fix(raw: string): string | null {
     const angle = raw.startsWith('<')
-    const href = angle ? raw.slice(1, -1) : raw.replace(/\\(.)/g, '$1')
+    // only ASCII punctuation is escaped in Markdown; a backslash left over (a Windows path such as assets\img.png)
+    // is not a link this rewrite understands: kept exactly as written
+    const href = angle ? raw.slice(1, -1) : raw.replace(/\\([!-/:-@[-`{-~])/g, '$1')
+    if (href.includes('\\')) return null
     const target = resolveFromPage(old, href)
     if (target === null) return null
     const hash = /[?#]/.test(href) ? href.slice(href.search(/[?#]/)) : '' // ?query and #heading kept as written

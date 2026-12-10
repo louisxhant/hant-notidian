@@ -106,7 +106,8 @@ export function createCore(host: Host): Core {
   }
 
   /**
-   * Tell the sync watcher that these paths (pages, or folders: every page inside) were just changed by the app,
+   * Tell the sync watcher that these paths (pages, or folders: every page inside; pages that no longer exist after a
+   * rename too) were just changed by the app,
    * so it does not report them as edits from another machine.
    */
   async function markOwn(rels: string[]): Promise<void> {
@@ -116,7 +117,7 @@ export function createCore(host: Host): Core {
     const walk = async (rel: string): Promise<void> => {
       const st = await fsp.stat(join(root!, rel)).catch(() => null)
       if (st?.isDirectory()) for (const n of await fsp.readdir(join(root!, rel))) await walk(`${rel}/${n}`)
-      else all.push(rel) // a page, or a path that no longer exists after a rename
+      else if (rel.endsWith('.md')) all.push(rel) // a page (the watcher looks at nothing else: a video is never read for this)
     }
     for (const r of rels) await walk(r)
     await Promise.all(all.map((r) => w.ownWrite(r, async () => undefined)))

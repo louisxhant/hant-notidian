@@ -101,6 +101,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
       if (!alive.current) return
       // a save started meanwhile, or typing did: what was read is older than the text shown
       if (!initial && (writes.current > 0 || writeSeq.current !== seq || pending.current)) return
+      if (!initial && f && f.mtime === base.current) return // unchanged on disk
       base.current = f?.mtime
       if (f) format.current = { bom: f.bom, crlf: f.crlf }
       setReadOnly(f?.readOnly ?? null)
@@ -134,7 +135,9 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
     // coming back to the window: pick up a version another app or machine wrote meanwhile
     const onFocus = () => ctl.changed()
     window.addEventListener('focus', onFocus)
-    return () => { alive.current = false; window.removeEventListener('focus', onFocus); register(null); void saveRef.current() }
+    // the sync watcher reports pages only: a text file changed by another machine is picked up by a look every few seconds
+    const poll = window.setInterval(() => { if (!document.hidden) ctl.changed() }, 5000)
+    return () => { alive.current = false; window.clearInterval(poll); window.removeEventListener('focus', onFocus); register(null); void saveRef.current() }
   }, [path]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const edit = (value: string) => {

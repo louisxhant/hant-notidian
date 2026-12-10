@@ -37,6 +37,19 @@ describe('text file view', () => {
     await act(() => ctl!.flush())
     expect(api.writeText).toHaveBeenCalledWith('a/ghi.txt', 'mới', 1, false, FMT)
   })
+  it('picks up a version another machine wrote, looking every few seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      const ta = await show()
+      api.readText.mockResolvedValue({ text: 'từ máy khác', mtime: 5, bom: false, crlf: false })
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(ta.value).toBe('từ máy khác')
+      type(ta, 'đang gõ')
+      api.readText.mockResolvedValue({ text: 'lần nữa', mtime: 6, bom: false, crlf: false })
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(ta.value).toBe('đang gõ') // unsaved typing is never replaced
+    } finally { vi.useRealTimers() }
+  })
   it('drops unsaved text when the file goes to the trash', async () => {
     const ta = await show()
     type(ta, 'mới')

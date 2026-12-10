@@ -107,9 +107,12 @@ export function App() {
   }, [])
 
   /** Write a not-yet-saved edit right now (used before switching page or workspace). */
+  const writing = useRef<Promise<void>>(Promise.resolve())
   const flush = useCallback(async () => {
     await textCtl.current?.flush()
     window.clearTimeout(timer.current)
+    // a save still running (started by the debounce timer) must land before a rename/move or a switch goes ahead
+    await writing.current
     const p = pending.current
     // while its page (or a folder above it) is being renamed, hold the edit: it is saved under the new path afterwards
     const m = moving.current
@@ -122,7 +125,11 @@ export function App() {
       // the files got their links rewritten by the rename; this text, typed meanwhile, gets the same
       p.md = await window.api.relinkPending(r.from, r.to, p.path, p.md).catch(() => p.md)
     }
-    if (p) await window.api.writePage(p.path, p.data, p.md)
+    if (p) {
+      const w = window.api.writePage(p.path, p.data, p.md)
+      writing.current = w.then(() => undefined, () => undefined)
+      await w
+    }
   }, [])
 
   const loadPlaces = async () => {

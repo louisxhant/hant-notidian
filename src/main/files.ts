@@ -37,8 +37,10 @@ export function fileKind(name: string): FileKind {
 export async function listTree(root: string, dir = '', cloud: CloudScan = cloudScan(join(root, dir))): Promise<FileNode[]> {
   const entries = await fs.readdir(dir ? safeJoin(root, dir) : root, { withFileTypes: true })
   const nodes: FileNode[] = []
+  const names = new Set(entries.map((e) => e.name))
   for (const e of entries) {
-    if (e.name.startsWith('.') || /\.\d+\.tmp$/.test(e.name)) continue // hidden, or the app's atomic write in progress (name.<pid>.tmp)
+    // hidden, or the app's atomic write in progress: name.<pid>.tmp next to the file it replaces
+    if (e.name.startsWith('.') || (/\.\d+\.tmp$/.test(e.name) && names.has(e.name.replace(/\.\d+\.tmp$/, '')))) continue
     const rel = dir ? `${dir}/${e.name}` : e.name
     if (e.isDirectory()) {
       if (await fs.access(join(root, rel, 'schema.json')).then(() => true, () => false)) continue

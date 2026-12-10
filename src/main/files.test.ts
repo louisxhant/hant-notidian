@@ -111,7 +111,8 @@ describe('sidebar files', () => {
     const root = workspace()
     writeFileSync(join(root, 'nháp.tmp'), 'x')
     writeFileSync(join(root, 'index.md.4242.tmp'), 'x')
-    expect((await listTree(root)).map((n) => n.name)).toEqual(['Dự án', 'index', 'nháp.tmp'])
+    writeFileSync(join(root, 'backup.2024.tmp'), 'x') // no backup next to it: the user's own file
+    expect((await listTree(root)).map((n) => n.name)).toEqual(['Dự án', 'backup.2024.tmp', 'index', 'nháp.tmp'])
   })
   it('moving a page or folder to another depth keeps the links and images inside it working', async () => {
     const root = workspace()
@@ -154,6 +155,14 @@ describe('sidebar files', () => {
     const to = await moveEntry(root, 'Dự án/Con/a.md', '')
     await rewriteLinks(root, 'Dự án/Con/a.md', to)
     expect(readFileSync(join(root, 'a.md'), 'utf8')).toBe('![x](<assets/a%20b.png>) [r][1]\n\n[1]: assets/a%20b.png "tiêu đề"\n[w]: https://x.vn\n')
+  })
+  it('moving a page keeps a link with a Windows backslash exactly as written', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'F'))
+    writeFileSync(join(root, 'p.md'), '![](assets\\img.png) [a](sub\\file.txt) [b](x\\(1\\).txt)\n')
+    const to = await moveEntry(root, 'p.md', 'F')
+    await rewriteLinks(root, 'p.md', to)
+    expect(readFileSync(join(root, 'F/p.md'), 'utf8')).toBe('![](assets\\img.png) [a](sub\\file.txt) [b](../x\\(1\\).txt)\n')
   })
   it('moving a page leaves footnotes and prose lines alone, and keeps ( ) in destinations and ?query', async () => {
     const root = workspace()
