@@ -65,5 +65,14 @@ describe('long blocks of differences', () => {
     expect(shown.filter((l) => l.kind === '-')).toHaveLength(1000)
     expect(shown.filter((l) => l.kind === '+')).toHaveLength(1000)
     expect(clipRows(lines.slice(0, 10), 2000)).toHaveLength(10)
+    // one side short or absent: the other gets what it leaves
+    const added = Array.from({ length: 5000 }, () => ({ kind: '+' }))
+    expect(clipRows(added, 2000)).toHaveLength(2000)
+    expect(clipRows([...lines.slice(0, 100), ...added], 2000).filter((l) => l.kind === '-')).toHaveLength(100)
+    expect(clipRows([...lines.slice(0, 100), ...added], 2000)).toHaveLength(2000)
+    const mix = [...lines.slice(0, 1500), ...added.slice(0, 600)]
+    expect(clipRows(mix, 2000).filter((l) => l.kind === '+')).toHaveLength(600)
+    expect(clipRows(mix, 2000)).toHaveLength(2000)
+    expect(clipRows(lines.slice(0, 3000), 2000)).toHaveLength(2000)
   })
 })

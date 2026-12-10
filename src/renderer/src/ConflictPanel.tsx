@@ -9,12 +9,18 @@ const MAX_ROWS = 2000
  * replaced whole still shows what the other machine wrote, not only what it replaced. */
 export function clipRows<T extends { kind: string }>(lines: T[], max = MAX_ROWS): T[] {
   if (lines.length <= max) return lines
+  // what one side leaves unused goes to the other: a block of added lines alone still shows `max` rows
+  let nRemoved = 0
+  for (const l of lines) if (l.kind === '-') nRemoved++
+  const nOther = lines.length - nRemoved
   const half = Math.floor(max / 2)
+  const removedQuota = Math.min(nRemoved, Math.max(half, max - nOther))
+  const otherQuota = max - removedQuota
   let removed = 0
   let other = 0
   const out: T[] = []
   for (const l of lines) {
-    if (l.kind === '-' ? removed++ < half : other++ < max - half) out.push(l)
+    if (l.kind === '-' ? removed++ < removedQuota : other++ < otherQuota) out.push(l)
   }
   return out
 }
