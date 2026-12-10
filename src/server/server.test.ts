@@ -173,6 +173,15 @@ describe('web server', () => {
     await a.stop(); await b.stop()
   })
 
+  it('moving or renaming the attachments folder points new attachments at its new place', async () => {
+    mkdirSync(join(ws, 'assets'))
+    mkdirSync(join(ws, 'Kho'))
+    writeFileSync(join(ws, 'assets', 'x.png'), 'png')
+    expect(await ok('files:move', ['assets', 'Kho'])).toBe('Kho/assets')
+    expect((await ok('config:read')).attachments).toBe('Kho/assets/')
+    await ok('pages:rename', ['Kho', 'Lưu trữ'])
+    expect((await ok('config:read')).attachments).toBe('Lưu trữ/assets/')
+  })
   it('runs saves from several pages one at a time', async () => {
     const saves = await Promise.all(Array.from({ length: 12 }, (_, i) => call('pages:write', ['Chao.md', {}, `bản ${i}\n`])))
     expect(saves.map((r) => r.status)).toEqual(Array(12).fill(200))

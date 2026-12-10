@@ -130,6 +130,10 @@ export function createCore(host: Host): Core {
     const write = (rel: string, text: string) => ownWrite(rel, () => fsp.writeFile(join(r, rel), text, 'utf8'))
     await rewriteLinks(r, from, to, write)
     await relinkProps(r, from, to, write).catch(() => []) // "files" cells and relation targets that name the old path
+    // the attachments folder (or a folder holding it) moved: new attachments go where the old ones now are
+    const c = await readConfig(r)
+    const att = c.attachments.replace(/\/+$/, '')
+    if (att === from || att.startsWith(`${from}/`)) await ownWrite('.workspace/config.json', () => writeConfig(r, { ...c, attachments: `${to}${att.slice(from.length)}/` })).catch(() => undefined)
   }
 
   /** Snapshots live in the local data folder, never inside the synced workspace. */

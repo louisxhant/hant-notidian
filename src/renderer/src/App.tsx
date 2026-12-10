@@ -328,9 +328,12 @@ export function App() {
       textCtl.current?.moved(from, to)
     }
     if (toDir) reveal(toDir)
-    await follow(from, to, shown)
-    await flush()
-    renamed.current = null
+    try {
+      await follow(from, to, shown)
+      await flush()
+    } finally {
+      renamed.current = null // even when refreshing fails: a later page at the old name must keep its own path
+    }
   })
   const copyPath = (rel: string, full: boolean) => act(async () => {
     const text = full && !web ? `${root}${root?.includes('\\') ? '\\' : '/'}${rel.split('/').join(root?.includes('\\') ? '\\' : '/')}` : rel
@@ -371,9 +374,12 @@ export function App() {
       moving.current = null
       textCtl.current?.moved(t.path, to)
     }
-    await follow(t.path, to, shown)
-    await flush()
-    renamed.current = null // the editor now uses the new path; a new page at the old name must keep its own
+    try {
+      await follow(t.path, to, shown)
+      await flush()
+    } finally {
+      renamed.current = null // the editor now uses the new path; a new page at the old name must keep its own
+    }
   })
   const setIcon = (t: Target, icon: string) => act(async () => {
     await flush()

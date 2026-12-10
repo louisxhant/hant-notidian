@@ -131,6 +131,30 @@ describe('sidebar files', () => {
     await link('Dự án/Con', to)
     expect(readFileSync(join(root, 'Kho/Con/c.md'), 'utf8')).toBe('![](../../assets/x.png) [b](../../D%E1%BB%B1%20%C3%A1n/b.md)\n')
   })
+  it('a cloud-only page that was moved still gets its own links rewritten; other cloud-only pages are skipped', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'assets'))
+    writeFileSync(join(root, 'assets/x.png'), 'png')
+    writeFileSync(join(root, 'Dự án/Con/a.md'), '![](../../assets/x.png)\n')
+    writeFileSync(join(root, 'xa.md'), '[a](D%E1%BB%B1%20%C3%A1n/Con/a.md)\n')
+    const to = await moveEntry(root, 'Dự án/Con/a.md', '')
+    setCloudDeps({ platform: 'win32', stat: async () => ({ size: 10, blocks: 0 }), syncRoots: async () => [root], listPlaceholders: async () => [join(root, 'a.md'), join(root, 'xa.md')] })
+    try {
+      const skipped: string[] = []
+      expect(await rewriteLinks(root, 'Dự án/Con/a.md', to, undefined, skipped)).toEqual(['a.md'])
+      expect(readFileSync(join(root, 'a.md'), 'utf8')).toBe('![](assets/x.png)\n')
+      expect(skipped).toEqual(['xa.md'])
+    } finally { setCloudDeps(null) }
+  })
+  it('moving a page rewrites reference definitions and <angle bracket> destinations too', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'assets'))
+    writeFileSync(join(root, 'assets/a b.png'), 'png')
+    writeFileSync(join(root, 'Dự án/Con/a.md'), '![x](<../../assets/a b.png>) [r][1]\n\n[1]: ../../assets/a%20b.png "tiêu đề"\n[w]: https://x.vn\n')
+    const to = await moveEntry(root, 'Dự án/Con/a.md', '')
+    await rewriteLinks(root, 'Dự án/Con/a.md', to)
+    expect(readFileSync(join(root, 'a.md'), 'utf8')).toBe('![x](<assets/a%20b.png>) [r][1]\n\n[1]: assets/a%20b.png "tiêu đề"\n[w]: https://x.vn\n')
+  })
   it('moving a file keeps database "files" cells and relation targets that name it', async () => {
     const root = workspace()
     mkdirSync(join(root, 'docs'))

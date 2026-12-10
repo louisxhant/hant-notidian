@@ -154,8 +154,11 @@ export async function rewriteLinks(root: string, from: string, to: string, write
   const { now, pagesNow, back } = await linkContext(root, from, to)
   const changed: string[] = []
   const cloud = cloudScan(root)
+  const inside = (p: string) => p === to || p.startsWith(`${to}/`)
   for (const p of now) {
-    if (await cloud.isCloudOnly(safeJoin(root, p))) { skipped.push(p); continue }
+    // a page that was itself moved is read even when cloud-only: the user moved it, and its own relative links
+    // would otherwise point at the wrong place from its new folder
+    if (!inside(p) && await cloud.isCloudOnly(safeJoin(root, p))) { skipped.push(p); continue }
     const text = await fs.readFile(safeJoin(root, p), 'utf8')
     const next = relinkText(text, p, back(p), from, to, pagesNow)
     if (next !== text) { await write(p, next); changed.push(p) }
@@ -209,21 +212,29 @@ export function relinkText(text: string, p: string, old: string, from: string, t
       // images too: they move with a renamed folder
       // an optional link title ("…", '…' or (…)) is kept as written
       // the destination may hold backslash-escaped characters such as a\(1\).png
-      .replace(/(!?\[[^\]\n]*\]\()((?:\\.|[^)\s\\])+)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)\)/g, (all, head: string, raw: string, title: string) => {
-        const href = raw.replace(/\\(.)/g, '$1')
-        const target = resolveFromPage(old, href)
-        if (target === null) return all
-        const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
-        if (!moved(target)) {
-          // this file itself moved to another folder (drag and drop): a link to something that stayed put is
-          // written from its new place; one that still reaches the same file is left exactly as written
-          if (p === old || resolveFromPage(p, href) === target) return all
-          const dest = `${relFromPage(p, target)}${hash}`.replace(/[()]/g, (c) => `\\${c}`)
-          return `${head}${dest}${title})`
-        }
-        const dest = `${relFromPage(p, remap(target))}${hash}`.replace(/[()]/g, (c) => `\\${c}`)
-        return `${head}${dest}${title})`
+      .replace(/(!?\[[^\]\n]*\]\()(<[^<>\n]+>|(?:\\.|[^)\s\\<])(?:\\.|[^)\s\\])*)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*)\)/g, (all, head: string, raw: string, title: string) => {
+        const dest = fix(raw)
+        return dest === null ? all : `${head}${dest}${title})`
+      })
+      // reference definitions: [id]: dest "title"
+      .replace(/^( {0,3}\[[^\]\n]+\]:[ \t]*)(<[^<>\n]+>|\S+)/gm, (all, head: string, raw: string) => {
+        const dest = fix(raw)
+        return dest === null ? all : `${head}${dest}`
       }))
+  }
+
+  /** A link destination as written (escaped, or in <angle brackets>) pointed from `p`; null keeps it as written. */
+  function fix(raw: string): string | null {
+    const angle = raw.startsWith('<')
+    const href = angle ? raw.slice(1, -1) : raw.replace(/\\(.)/g, '$1')
+    const target = resolveFromPage(old, href)
+    if (target === null) return null
+    const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
+    // this file itself moved to another folder (drag and drop): a link to something that stayed put is
+    // written from its new place; one that still reaches the same file is left exactly as written
+    if (!moved(target) && (p === old || resolveFromPage(p, href) === target)) return null
+    const dest = `${relFromPage(p, moved(target) ? remap(target) : target)}${hash}`
+    return angle ? `<${dest}>` : dest.replace(/[()]/g, (c) => `\\${c}`)
   }
 }
 
@@ -250,8 +261,9 @@ export async function relinkProps(root: string, from: string, to: string, write:
     for (const e of await fs.readdir(safeJoin(root, db.path), { withFileTypes: true }).catch(() => [])) {
       if (!e.isFile() || !e.name.endsWith('.md')) continue
       const rowRel = `${db.path}/${e.name}`
-      // a cloud-only row (OneDrive Files On-Demand) is not read: that would download it, as rewriteLinks avoids too
-      if (await cloud.isCloudOnly(safeJoin(root, rowRel))) { skipped.push(rowRel); continue }
+      // a cloud-only row (OneDrive Files On-Demand) is not read: that would download it, as rewriteLinks avoids too;
+      // a row that was itself moved is, as in rewriteLinks
+      if (!(rowRel === to || rowRel.startsWith(`${to}/`)) && await cloud.isCloudOnly(safeJoin(root, rowRel))) { skipped.push(rowRel); continue }
       const raw = await fs.readFile(safeJoin(root, rowRel), 'utf8').catch(() => null)
       if (raw === null || !raw.startsWith('---')) continue
       const parsed = matter(raw, {}) // options: a fresh object, not gray-matter's cache shared by every equal text
