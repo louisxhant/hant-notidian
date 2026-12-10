@@ -227,6 +227,43 @@ export function relinkText(text: string, p: string, old: string, from: string, t
   }
 }
 
+/**
+ * Database values that name a path from the workspace root, after `from` was moved or renamed to `to`: "files" cells
+ * in rows (frontmatter, which link rewriting leaves alone) and the database a relation column points to. Returns the
+ * files it changed.
+ */
+export async function relinkProps(root: string, from: string, to: string, write: (rel: string, text: string) => Promise<void> = async (rel, text) => fs.writeFile(safeJoin(root, rel), text, 'utf8')): Promise<string[]> {
+  const under = (x: unknown): x is string => typeof x === 'string' && (x === from || x.startsWith(`${from}/`))
+  const remap = (x: string) => to + x.slice(from.length)
+  const changed: string[] = []
+  for (const db of await listDatabases(root).catch(() => [])) {
+    const schemaRel = `${db.path}/schema.json`
+    let schema: { columns?: { id: string; type: string; relation?: { database?: string } }[] }
+    try { schema = JSON.parse(await fs.readFile(safeJoin(root, schemaRel), 'utf8')) } catch { continue }
+    const cols = schema.columns ?? []
+    let schemaChanged = false
+    for (const c of cols) if (c.type === 'relation' && c.relation && under(c.relation.database)) { c.relation.database = remap(c.relation.database); schemaChanged = true }
+    if (schemaChanged) { await write(schemaRel, JSON.stringify(schema, null, 2) + '\n'); changed.push(schemaRel) }
+    const fileCols = cols.filter((c) => c.type === 'files').map((c) => c.id)
+    if (!fileCols.length) continue
+    for (const e of await fs.readdir(safeJoin(root, db.path), { withFileTypes: true }).catch(() => [])) {
+      if (!e.isFile() || !e.name.endsWith('.md')) continue
+      const rowRel = `${db.path}/${e.name}`
+      const raw = await fs.readFile(safeJoin(root, rowRel), 'utf8').catch(() => null)
+      if (raw === null || !raw.startsWith('---')) continue
+      const parsed = matter(raw)
+      let rowChanged = false
+      for (const id of fileCols) {
+        const v = parsed.data[id]
+        if (Array.isArray(v) && v.some(under)) { parsed.data[id] = v.map((x) => (under(x) ? remap(x) : x)); rowChanged = true }
+        else if (under(v)) { parsed.data[id] = remap(v); rowChanged = true }
+      }
+      if (rowChanged) { await write(rowRel, matter.stringify(parsed.content, parsed.data)); changed.push(rowRel) }
+    }
+  }
+  return changed
+}
+
 /** The page's title: its first line when that is a "# heading", Markdown escapes removed. */
 export function titleOf(body: string): string | null {
   const first = body.split(/\r?\n/).find((l) => l.trim() !== '')

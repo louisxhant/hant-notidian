@@ -4,7 +4,8 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { listTree, readText, writeText, createFile, moveEntry, fileKind } from './files'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
-import { renameEntry, rewriteLinks } from './pageOps'
+import { renameEntry, rewriteLinks, relinkProps } from './pageOps'
+import matter from 'gray-matter'
 import { OPENABLE } from './core'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'files-'))
@@ -128,6 +129,37 @@ describe('sidebar files', () => {
     to = await moveEntry(root, 'Dự án/Con', 'Kho')
     await link('Dự án/Con', to)
     expect(readFileSync(join(root, 'Kho/Con/c.md'), 'utf8')).toBe('![](../../assets/x.png) [b](../../D%E1%BB%B1%20%C3%A1n/b.md)\n')
+  })
+  it('moving a file keeps database "files" cells and relation targets that name it', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'docs'))
+    writeFileSync(join(root, 'docs/hop-dong.pdf'), 'pdf')
+    writeFileSync(join(root, 'Sổ/schema.json'), JSON.stringify({ name: 'Sổ', columns: [{ id: 'title', type: 'text' }, { id: 'tep', type: 'files' }, { id: 'lk', type: 'relation', relation: { database: 'Dự án/Việc' } }] }))
+    writeFileSync(join(root, 'Sổ/r1.md'), '---\ntitle: Một\ntep:\n  - docs/hop-dong.pdf\n  - https://x.vn/a.pdf\n---\nthân\n')
+    writeFileSync(join(root, 'Sổ/r2.md'), '---\ntitle: Hai\n---\n')
+    mkdirSync(join(root, 'archive'))
+    const to = await moveEntry(root, 'docs/hop-dong.pdf', 'archive')
+    expect(await relinkProps(root, 'docs/hop-dong.pdf', to)).toEqual(['Sổ/r1.md'])
+    const row = matter(readFileSync(join(root, 'Sổ/r1.md'), 'utf8'))
+    expect(row.data['tep']).toEqual(['archive/hop-dong.pdf', 'https://x.vn/a.pdf'])
+    expect(row.content).toBe('thân\n')
+    expect(readFileSync(join(root, 'Sổ/r2.md'), 'utf8')).toBe('---\ntitle: Hai\n---\n') // untouched
+    expect(await relinkProps(root, 'Dự án', 'Kho/Dự án')).toEqual(['Sổ/schema.json'])
+    expect(JSON.parse(readFileSync(join(root, 'Sổ/schema.json'), 'utf8')).columns[2].relation.database).toBe('Kho/Dự án/Việc')
+  })
+  it('never moves into a folder that is a link out of the workspace', async () => {
+    const root = workspace()
+    const outside = mkdtempSync(join(tmpdir(), 'out-'))
+    symlinkSync(outside, join(root, 'ra-ngoài'))
+    await expect(moveEntry(root, 'index.md', 'ra-ngoài')).rejects.toThrow(/ngoài workspace/)
+    expect(existsSync(join(root, 'index.md'))).toBe(true)
+  })
+  it('only shows a file that cannot be written', async () => {
+    const root = workspace()
+    chmodSync(join(root, 'Dự án/ghi chú.txt'), 0o444)
+    const f = await readText(root, 'Dự án/ghi chú.txt')
+    if (process.getuid?.() === 0) return // root may write anything: nothing to check here
+    expect(f?.readOnly).toMatch(/chỉ đọc/)
   })
   it('creates an empty file and never overwrites one', async () => {
     const root = workspace()

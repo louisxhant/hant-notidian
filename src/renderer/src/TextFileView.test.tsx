@@ -140,4 +140,29 @@ describe('text file view', () => {
     await act(() => ctl!.flush())
     expect(api.writeText).not.toHaveBeenCalled()
   })
+  it('a save that keeps failing can be kept as a copy or dropped, so the user is never stuck', async () => {
+    const ta = await show()
+    type(ta, 'mới')
+    api.writeText.mockRejectedValue(new Error('EPERM: operation not permitted'))
+    await expect(act(() => ctl!.flush())).rejects.toThrow(/EPERM/)
+    await act(async () => undefined)
+    const btn = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label)!
+    expect(btn('Thử lại')).toBeTruthy()
+    api.writeText.mockReset().mockResolvedValue(9)
+    await act(async () => btn('Lưu thành bản sao').click())
+    expect(api.createFile.mock.calls[0][0]).toMatch(/^a\/ghi \(bản chưa lưu \w+\)\.txt$/)
+    await act(() => ctl!.flush()) // nothing left to save: the app may leave
+    expect(api.writeText).toHaveBeenCalledTimes(1) // only the copy was written
+  })
+  it('dropping the failed edit reloads the file', async () => {
+    const ta = await show()
+    type(ta, 'mới')
+    api.writeText.mockRejectedValue(new Error('ENOENT: no such file'))
+    await expect(act(() => ctl!.flush())).rejects.toThrow(/ENOENT/)
+    await act(async () => undefined)
+    api.readText.mockResolvedValue({ text: 'trên đĩa', mtime: 7, bom: false, crlf: false })
+    await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Bỏ thay đổi')!.click())
+    expect(ta.value).toBe('trên đĩa')
+    await act(() => ctl!.flush())
+  })
 })

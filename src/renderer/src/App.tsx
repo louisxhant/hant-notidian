@@ -259,9 +259,10 @@ export function App() {
     })
   }
   const openNode = (n: FileNode) => {
-    if (n.kind === 'page') void open(n.path)
+    // act: a failure (unsaved text that cannot be saved) is shown instead of the click doing nothing
+    if (n.kind === 'page') void act(() => open(n.path))
     // text, or a file with no extension (README, LICENSE…): the text view checks and offers the system app otherwise
-    else if (n.kind === 'text' || !/\.[^./]+$/.test(n.name)) void openText(n.path)
+    else if (n.kind === 'text' || !/\.[^./]+$/.test(n.name)) void act(() => openText(n.path))
     else openExternal(n.path)
   }
   const toggleDir = (dir: string, open?: boolean) => setOpenDirs((cur) => {
@@ -392,7 +393,11 @@ export function App() {
       if (!window.confirm(tr('Chuyển “{path}” vào thùng rác?', { path: t.path }))) return
       if (page && (page.path === t.path || page.path.startsWith(`${t.path}/`))) { window.clearTimeout(timer.current); pending.current = null; setPage(null); setRowDb(null) }
       if (openDb && openDb.startsWith(`${t.path}/`)) { setOpenDb(null); setView('page') }
-      if (textPath && (textPath === t.path || textPath.startsWith(`${t.path}/`))) { textCtl.current?.discard(); setTextPath(null); setView('page') }
+      if (textPath && (textPath === t.path || textPath.startsWith(`${t.path}/`))) {
+        textCtl.current?.discard()
+        await textCtl.current?.flush() // nothing left to save: waits for a write still running, so the file is not brought back
+        setTextPath(null); setView('page')
+      }
       await window.api.deletePage(t.path)
     }
     await refresh()
@@ -614,7 +619,7 @@ export function App() {
         </div>
         <button onClick={() => setSearching(true)}>{tr('Tìm kiếm')} <span style={{ float: 'right', color: 'var(--muted)' }}>{keymap.search ? displayKey(keymap.search, isMac) : ''}</span></button>
         <button onClick={() => void newPage()}>{tr('+ Trang mới')}</button>
-        <button onClick={() => go('newdb')}>{tr('+ Database mới')}</button>
+        <button onClick={() => void act(() => go('newdb'))}>{tr('+ Database mới')}</button>
         {conflicts.length > 0 && (
           <button className="warnbtn" onClick={() => go('conflicts')}>
             {tr('⚠ {n} xung đột cần xử lý', { n: conflicts.length })}
@@ -623,7 +628,7 @@ export function App() {
         <button onClick={() => void refresh()}>{tr('Làm mới')}</button>
         {dbs.length > 0 && <div className="ws">{tr('Database')}</div>}
         {dbs.map((d) => (
-          <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => openDatabase(d.path)}
+          <button key={d.path} className={'node' + (d.path === openDb ? ' active' : '')} onClick={() => void act(() => openDatabase(d.path))}
             onContextMenu={(e) => showMenu(e, { kind: 'db', path: d.path, name: d.name, icon: d.icon })}>
             <span className="nodeicon" aria-hidden="true">{d.icon ?? '▦'}</span>{d.name}
           </button>
@@ -634,8 +639,8 @@ export function App() {
           {!web && inOneDrive !== null && (
             <div className="syncline" role="status">{inOneDrive ? tr('✓ Trong thư mục OneDrive') : tr('⚠ Không nằm trong OneDrive')}</div>
           )}
-          <button onClick={() => go('trash')}>{tr('Thùng rác')}</button>
-          <button onClick={() => { setSettingsTab(undefined); void go('settings') }}>{tr('Cài đặt')}</button>
+          <button onClick={() => void act(() => go('trash'))}>{tr('Thùng rác')}</button>
+          <button onClick={() => { setSettingsTab(undefined); void act(() => go('settings')) }}>{tr('Cài đặt')}</button>
         </div>
       </nav>}
       {side.open && <div className="resizer" role="separator" aria-orientation="vertical" aria-label={tr('Kéo để đổi độ rộng')} title={tr('Kéo để đổi độ rộng, bấm đúp để về mặc định')} aria-valuenow={side.width} aria-valuemin={side.min} aria-valuemax={side.max} tabIndex={0} onPointerDown={side.startDrag} onKeyDown={side.onKey} onDoubleClick={side.reset} />}
@@ -747,8 +752,8 @@ export function App() {
           pagesOnly={!!picker}
           onOpen={(p, kind) => {
             setSearching(false)
-            if (picker) { picker(p); setPicker(null) } else if (kind === 'db') void openDatabase(p)
-            else void open(p)
+            if (picker) { picker(p); setPicker(null) } else if (kind === 'db') void act(() => openDatabase(p))
+            else void act(() => open(p))
           }}
         />
       )}

@@ -1,4 +1,4 @@
-import { promises as fs } from 'fs'
+import { promises as fs, constants as fsConstants } from 'fs'
 import { join, dirname, basename, relative, resolve, isAbsolute } from 'path'
 import { safeJoin, pageMeta } from './workspace'
 import { checkName } from './pageOps'
@@ -100,9 +100,11 @@ export async function readText(root: string, rel: string): Promise<TextFile | nu
     const crs = (text.match(/\r/g)?.length ?? 0) - crlfs
     const crlf = crlfs > 0 && lfs === 0 && crs === 0
     const mixed = crs > 0 || (crlfs > 0 && lfs > 0)
+    // a file that cannot be written (read-only attribute on Windows, no permission) is shown, not edited
+    const writable = await fs.access(file, fsConstants.W_OK).then(() => true, () => false)
     return {
       text: text.replace(/\r\n?/g, '\n'), mtime: st.mtimeMs, bom, crlf,
-      ...(mixed ? { readOnly: 'Tệp có kiểu xuống dòng lẫn lộn (CRLF/LF/CR): chỉ xem trong app, sửa bằng ứng dụng khác để giữ nguyên tệp.' } : {})
+      ...(!writable ? { readOnly: 'Tệp chỉ đọc: chỉ xem trong app.' } : mixed ? { readOnly: 'Tệp có kiểu xuống dòng lẫn lộn (CRLF/LF/CR): chỉ xem trong app, sửa bằng ứng dụng khác để giữ nguyên tệp.' } : {})
     }
   } catch {
     return null // not UTF-8: saving it as text would replace the bytes it holds
@@ -158,6 +160,7 @@ export async function moveEntry(root: string, rel: string, toDir: string): Promi
   const src = safeJoin(root, from)
   if (dest === from || dest.startsWith(`${from}/`)) throw new Error('Không thể chuyển thư mục vào chính nó hoặc thư mục con của nó')
   const destAbs = dest ? safeJoin(root, dest) : root
+  if (dest) await realInside(root, dest).catch(() => { throw new Error('Thư mục đích không tồn tại hoặc nằm ngoài workspace') })
   const st = await fs.stat(destAbs).catch(() => null)
   if (!st?.isDirectory()) throw new Error('Thư mục đích không tồn tại')
   if (await fs.access(join(destAbs, 'schema.json')).then(() => true, () => false)) throw new Error('Không chuyển được vào thư mục của database')

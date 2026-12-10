@@ -32,6 +32,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   const [status, setStatus] = useState('')
   const [paused, setPaused] = useState(false)
   const [conflict, setConflict] = useState(false)
+  const [failed, setFailed] = useState(false) // the last save failed: retry, keep a copy, or drop the edit
   const [readOnly, setReadOnly] = useState<string | null>(null) // why the file is only shown, not edited
   // the path travels with the text: a remount for another file must not get it
   const pending = useRef<{ path: string; text: string } | null>(null)
@@ -47,12 +48,13 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   const writeSeq = useRef(0) // bumps when a save starts: a reload begun before it must not land
 
   /** Keep text that can no longer be saved here (the view closed) next to the file, so it is not lost. */
-  const keepCopy = async (t: { path: string; text: string }) => {
+  const keepCopy = async (t: { path: string; text: string }): Promise<string | null> => {
     const dot = t.path.lastIndexOf('.') > t.path.lastIndexOf('/') ? t.path.lastIndexOf('.') : t.path.length
     try {
       const copy = await window.api.createFile(`${t.path.slice(0, dot)} (bản chưa lưu ${Date.now().toString(36)})${t.path.slice(dot)}`)
       await window.api.writeText(copy, t.text, undefined, false, format.current)
-    } catch { /* nothing more can be done once the view is gone */ }
+      return copy
+    } catch { return null /* nothing more can be done once the view is gone */ }
   }
 
   /** `strict`: a failure is thrown, so the app stays here instead of switching away from unsaved text. */
@@ -69,7 +71,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
       const run = window.api.writeText(t.path, t.text, base.current, force, format.current)
       inflight.current = run
       try { base.current = await run } finally { if (inflight.current === run) inflight.current = null }
-      if (alive.current) setConflict(false)
+      if (alive.current) { setConflict(false); setFailed(false) }
       say(tr('Đã lưu vào ổ đĩa'))
     } catch (e) {
       const msg = (e as Error).message
@@ -83,6 +85,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
         return
       }
       say(tr('Lỗi lưu: {error}', { error: msg.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') }))
+      setFailed(true) // the buttons let the user out even when the error does not go away (deleted, read-only…)
       if (strict) throw e
     } finally {
       writes.current--
@@ -161,6 +164,19 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
         {conflict && <>
           <button onClick={() => void save(true)}>{tr('Giữ bản của tôi')}</button>
           <button onClick={() => { pending.current = null; void load(true) }}>{tr('Lấy bản trên đĩa')}</button>
+        </>}
+        {failed && !conflict && <>
+          <button onClick={() => void save()}>{tr('Thử lại')}</button>
+          <button onClick={() => void (async () => {
+            const t = pending.current
+            if (!t) return
+            const copy = await keepCopy(t)
+            if (!copy) return setStatus(tr('Không lưu được bản sao.'))
+            pending.current = null
+            setFailed(false)
+            setStatus(tr('Đã lưu thành bản sao: {path}', { path: copy }))
+          })()}>{tr('Lưu thành bản sao')}</button>
+          <button onClick={() => { window.clearTimeout(timer.current); pending.current = null; setFailed(false); void load(true) }}>{tr('Bỏ thay đổi')}</button>
         </>}
         <button onClick={onOpenExternal}>{tr('Mở bằng ứng dụng mặc định')}</button>
       </div>

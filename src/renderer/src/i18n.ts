@@ -609,7 +609,13 @@ export const EN: Dict = {
   'Tệp đã được sửa ở nơi khác. Chọn giữ bản nào.': 'The file was changed elsewhere. Choose which version to keep.',
   'Giữ bản của tôi': 'Keep mine',
   'Lấy bản trên đĩa': 'Take the version on disk',
-  'Tệp có kiểu xuống dòng lẫn lộn (CRLF/LF/CR): chỉ xem trong app, sửa bằng ứng dụng khác để giữ nguyên tệp.': 'This file mixes line endings (CRLF/LF/CR): view only here, edit it in another app to keep it unchanged.'
+  'Tệp có kiểu xuống dòng lẫn lộn (CRLF/LF/CR): chỉ xem trong app, sửa bằng ứng dụng khác để giữ nguyên tệp.': 'This file mixes line endings (CRLF/LF/CR): view only here, edit it in another app to keep it unchanged.',
+  'Thử lại': 'Retry',
+  'Lưu thành bản sao': 'Save as a copy',
+  'Bỏ thay đổi': 'Discard changes',
+  'Không lưu được bản sao.': 'Could not save a copy.',
+  'Đã lưu thành bản sao: {path}': 'Saved as a copy: {path}',
+  'Tệp chỉ đọc: chỉ xem trong app.': 'Read-only file: view only in the app.'
 }
 
 export const JA: Dict = {
@@ -1209,7 +1215,13 @@ export const JA: Dict = {
   'Tệp đã được sửa ở nơi khác. Chọn giữ bản nào.': 'ファイルが別の場所で変更されました。どちらを残すか選んでください。',
   'Giữ bản của tôi': '自分の版を残す',
   'Lấy bản trên đĩa': 'ディスク上の版を使う',
-  'Tệp có kiểu xuống dòng lẫn lộn (CRLF/LF/CR): chỉ xem trong app, sửa bằng ứng dụng khác để giữ nguyên tệp.': 'このファイルは改行コードが混在しています（CRLF/LF/CR）。ここでは閲覧のみ、変更しないよう別のアプリで編集してください。'
+  'Tệp có kiểu xuống dòng lẫn lộn (CRLF/LF/CR): chỉ xem trong app, sửa bằng ứng dụng khác để giữ nguyên tệp.': 'このファイルは改行コードが混在しています（CRLF/LF/CR）。ここでは閲覧のみ、変更しないよう別のアプリで編集してください。',
+  'Thử lại': '再試行',
+  'Lưu thành bản sao': 'コピーとして保存',
+  'Bỏ thay đổi': '変更を破棄',
+  'Không lưu được bản sao.': 'コピーを保存できませんでした。',
+  'Đã lưu thành bản sao: {path}': 'コピーとして保存しました: {path}',
+  'Tệp chỉ đọc: chỉ xem trong app.': '読み取り専用ファイル: アプリでは閲覧のみ。'
 }
 
 const DICTS: Record<Lang, Dict> = { vi: {}, en: EN, ja: JA }

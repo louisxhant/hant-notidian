@@ -10,13 +10,13 @@ import { snapshotBefore, listVersions, readVersion, restoreVersion, moveHistory 
 import { syncStatus, oneDriveInfo } from './syncstatus'
 import { startSyncWatch, type SyncWatch } from './syncwatch'
 import { saveAttachment, allPages, backlinks } from './attachments'
-import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, rewriteLinks, relinkPending, syncTitle } from './pageOps'
+import { renameEntry, duplicatePage, setPageIcon, setDatabaseIcon, renameDatabase, listDatabasesWithIcons, createFolder, rewriteLinks, relinkPending, syncTitle, relinkProps } from './pageOps'
 import { addRecent, loadRecent, existingOnly, removeRecent } from './recent'
 import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
 import { journalPath } from './journal'
 import { safeJoin, listPages, readPage, writePage, createPage, readRaw } from './workspace'
-import { listTree, readText, writeText, createFile, moveEntry, type TextFormat } from './files'
+import { listTree, readText, writeText, createFile, moveEntry, realInside, type TextFormat } from './files'
 import { listDatabases, createDatabase, readDatabase, addRow, updateCell, pressButton, deleteRow, updateSchema, updateSettings, renameColumnKey, deleteDatabase, type Schema, type Column } from './databases'
 import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTemplates, saveRowTemplate, deleteRowTemplate } from './dbtools'
 import { createSnapshot, snapshotIfDue, listSnapshots, restoreSnapshot } from './snapshot'
@@ -127,7 +127,9 @@ export function createCore(host: Host): Core {
     if (from === to) return
     await moveHistory(need(), from, to).catch(() => undefined) // history must not block a rename
     const r = need()
-    await rewriteLinks(r, from, to, (rel, text) => ownWrite(rel, () => fsp.writeFile(join(r, rel), text, 'utf8')))
+    const write = (rel: string, text: string) => ownWrite(rel, () => fsp.writeFile(join(r, rel), text, 'utf8'))
+    await rewriteLinks(r, from, to, write)
+    await relinkProps(r, from, to, write).catch(() => []) // "files" cells and relation targets that name the old path
   }
 
   /** Snapshots live in the local data folder, never inside the synced workspace. */
@@ -158,10 +160,12 @@ export function createCore(host: Host): Core {
       if (!/^https?:\/\//i.test(url)) throw new Error('Chỉ mở được liên kết http/https')
       return host.openExternal(url)
     },
-    'shell:openFile': (rel: string) => {
+    'shell:openFile': async (rel: string) => {
       // only open documents/images from the workspace, never programs or scripts
       if (!OPENABLE.test(rel)) throw new Error('Không mở loại tệp này bằng ứng dụng ngoài')
-      return host.openPath(safeJoin(need(), rel))
+      const real = await realInside(need(), rel) // a link named x.png must not hand the system something else
+      if (!OPENABLE.test(real)) throw new Error('Không mở loại tệp này bằng ứng dụng ngoài')
+      return host.openPath(real)
     },
     'workspace:current': () => root,
     'workspace:recent': async () => (host.fixedWorkspace ? (root ? [root] : []) : existingOnly(await loadRecent(recentFile()))),
