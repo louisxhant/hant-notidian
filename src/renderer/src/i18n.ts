@@ -9,6 +9,12 @@ export const LANGS: { id: Lang; label: string }[] = [{ id: 'vi', label: 'Tiếng
 type Dict = Record<string, string>
 
 export const EN: Dict = {
+  'Cắt': 'Cut',
+  'Dán': 'Paste',
+  'Dán không định dạng': 'Paste as plain text',
+  'Không đọc được clipboard: dùng Ctrl+V': 'Could not read the clipboard: use Ctrl+V',
+  'Không đọc được clipboard: dùng Ctrl+Shift+V': 'Could not read the clipboard: use Ctrl+Shift+V',
+  'Đã sao chép thành “{path}”': 'Copied as “{path}”',
   'Icon của cột {n}': 'Icon of column {n}',
   'Chữ dài xuống dòng trong ô, hoặc giữ một dòng': 'Wrap long text in cells, or keep one line',
   'Thêm thuộc tính': 'Add a property',
@@ -647,6 +653,12 @@ export const EN: Dict = {
 }
 
 export const JA: Dict = {
+  'Cắt': '切り取り',
+  'Dán': '貼り付け',
+  'Dán không định dạng': '書式なしで貼り付け',
+  'Không đọc được clipboard: dùng Ctrl+V': 'クリップボードを読み取れませんでした: Ctrl+V を使ってください',
+  'Không đọc được clipboard: dùng Ctrl+Shift+V': 'クリップボードを読み取れませんでした: Ctrl+Shift+V を使ってください',
+  'Đã sao chép thành “{path}”': '「{path}」としてコピーしました',
   'Icon của cột {n}': '列 {n} のアイコン',
   'Chữ dài xuống dòng trong ô, hoặc giữ một dòng': 'セル内で長い文字列を折り返す／1行に保つ',
   'Thêm thuộc tính': 'プロパティを追加',

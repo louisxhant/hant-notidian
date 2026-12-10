@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest'
 import { Editor as TipTap } from '@tiptap/core'
-import { makeExtensions, outlineOf, toMarkdown, filterCommands, GROUPS, setBlockType, blockTypeOf, addBelow } from './Editor'
+import { makeExtensions, outlineOf, toMarkdown, filterCommands, GROUPS, setBlockType, blockTypeOf, addBelow, insertPlain, fileLink } from './Editor'
 import { foldKey, isClosed } from './blocks'
 import { alignColumn } from './table'
 import { findAnchors, commentsKey } from './commentMarks'
@@ -518,5 +518,21 @@ describe('markdown tables (GFM)', () => {
     let n = 0
     e.state.doc.descendants((x) => { if (x.type.name === 'table') n++ })
     expect(n).toBe(2)
+  })
+})
+
+describe('paste as plain text and links from the sidebar', () => {
+  it('inserts text exactly as written, without the bold or italic at the cursor', () => {
+    const e = make('*nghiêng*\n')
+    e.commands.focus('end')
+    insertPlain(e as never, 'Chữ **không đậm**')
+    expect(md(e).trim()).toBe('*nghiêng*Chữ \\*\\*không đậm\\*\\*')
+    insertPlain(e as never, 'một\nhai')
+    expect(md(e).trim().split('\n').filter(Boolean)).toEqual(['*nghiêng*Chữ \\*\\*không đậm\\*\\*một', 'hai'])
+  })
+  it('links a dropped file by its path relative to the page', () => {
+    expect(fileLink('Ghi chú.md', 'Tài liệu/Báo cáo.pdf', 'wiki')).toEqual({ type: 'text', text: 'Báo cáo.pdf', marks: [{ type: 'link', attrs: { href: 'T%C3%A0i%20li%E1%BB%87u/B%C3%A1o%20c%C3%A1o.pdf' } }] })
+    expect(fileLink('A/x.md', 'B/Trang.md', 'wiki')).toEqual({ type: 'text', text: '[[Trang]]' })
+    expect(fileLink('A/x.md', 'B/Trang.md', 'markdown').marks?.[0].attrs.href).toBe('../B/Trang.md')
   })
 })

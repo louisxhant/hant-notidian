@@ -213,3 +213,42 @@ export async function moveEntry(root: string, rel: string, toDir: string): Promi
   await fs.rename(src, safeJoin(root, to))
   return to
 }
+
+/** "Tên (2).md", "Tên (3).md"… — the first name not taken in `dirAbs`. */
+async function freeName(dirAbs: string, name: string): Promise<string> {
+  const taken = (n: string) => fs.access(join(dirAbs, n)).then(() => true, () => false)
+  if (!(await taken(name))) return name
+  const dot = name.lastIndexOf('.')
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, '']
+  for (let i = 2; ; i++) {
+    const n = `${stem} (${i})${ext}`
+    if (!(await taken(n))) return n
+  }
+}
+
+/**
+ * Copy a file or folder into the folder `toDir` ('' = workspace root); returns the copy's path. A name already taken
+ * there gets " (2)", " (3)"… (nothing is overwritten), so copying into the same folder makes a duplicate. Refuses a
+ * folder copied into itself or one of its subfolders, and a database folder as target.
+ */
+export async function copyEntry(root: string, rel: string, toDir: string): Promise<string> {
+  const clean = (p: string) => p.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  const from = clean(rel)
+  const dest = clean(toDir)
+  if (!from) throw new Error('Không sao chép được thư mục gốc')
+  const src = safeJoin(root, from)
+  await realInside(root, from)
+  hiddenRefused(from)
+  if (dest === from || dest.startsWith(`${from}/`)) throw new Error('Không thể sao chép thư mục vào chính nó hoặc thư mục con của nó')
+  const destAbs = dest ? safeJoin(root, dest) : root
+  if (dest) await realInside(root, dest).catch(() => { throw new Error('Thư mục đích không tồn tại hoặc nằm ngoài workspace') })
+  const st = await fs.stat(destAbs).catch(() => null)
+  if (!st?.isDirectory()) throw new Error('Thư mục đích không tồn tại')
+  if (await fs.access(join(destAbs, 'schema.json')).then(() => true, () => false)) throw new Error('Không sao chép được vào thư mục của database')
+  const name = await freeName(destAbs, basename(src))
+  const to = dest ? `${dest}/${name}` : name
+  if (inAssets(to) && !inAssets(from) && await holdsPages(root, from)) throw new Error(ASSETS_ONLY)
+  // links are copied as links, never followed out of the workspace
+  await fs.cp(src, safeJoin(root, to), { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true })
+  return to
+}

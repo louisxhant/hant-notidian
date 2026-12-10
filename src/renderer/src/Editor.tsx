@@ -3,6 +3,7 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import type { Editor as TipTapEditor } from '@tiptap/react'
 import { mergeAttributes } from '@tiptap/core'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
+import { Fragment as PMFragment, Slice } from '@tiptap/pm/model'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
@@ -20,6 +21,8 @@ import { DEFAULT_KEYMAP, type Keymap } from '../../main/keymap'
 import { TableExtensions, MdHardBreak, alignColumn, tableAt } from './table'
 import { Syntax, TextColor, TEXT_COLORS, QuoteRule, FoldHeadingRule, UnderlineMd, Details, Summary, Callout, CALLOUTS, MathBlock, MathInline, Fold } from './blocks'
 import { isWeb } from './webapi'
+import { ContextMenu } from './ContextMenu'
+import { MIME as TREE_PATH } from './FileTree'
 
 interface Ctx { pickFile: (kind: 'image' | 'file') => void; pickPage: () => void; newDatabase: () => void }
 export const GROUPS = ['Cơ bản', 'Code & phương tiện', 'Nâng cao'] as const
@@ -143,6 +146,51 @@ function blockAt(e: TipTapEditor, x: number, y: number, wrap: HTMLElement | null
   return { top: r.top - w.top, left: -44, pos } // = width of the two buttons: no gap to cross
 }
 
+/**
+ * What a file dragged from the sidebar becomes in a page: a link to it (a page by its name, or [[name]] in wiki style;
+ * any other file or folder by its file name), opened with Ctrl+click like every link.
+ */
+export function fileLink(pagePath: string, path: string, linkStyle: 'wiki' | 'markdown'): { type: 'text'; text: string; marks?: { type: 'link'; attrs: { href: string } }[] } {
+  const name = path.split('/').pop() ?? path
+  const page = /\.md$/i.test(name)
+  if (page && linkStyle === 'wiki') return { type: 'text', text: `[[${name.replace(/\.md$/i, '')}]]` }
+  return { type: 'text', text: page ? name.replace(/\.md$/i, '') : name, marks: [{ type: 'link', attrs: { href: relFromPage(pagePath, path) } }] }
+}
+
+/** Paste the clipboard at the cursor: as it was copied (formatting, images), or as plain text only. */
+export async function pasteClipboard(e: TipTapEditor, plain: boolean, attach: (files: File[]) => Promise<void>): Promise<void> {
+  e.view.focus()
+  if (!plain && navigator.clipboard.read) {
+    for (const item of await navigator.clipboard.read()) {
+      if (item.types.includes('text/html')) { e.view.pasteHTML(await (await item.getType('text/html')).text()); return }
+      const img = item.types.find((t) => t.startsWith('image/'))
+      if (img) { const b = await item.getType(img); await attach([new File([b], `ảnh.${img.split('/')[1] || 'png'}`, { type: img })]); return }
+    }
+  }
+  const text = await navigator.clipboard.readText()
+  if (!text) return
+  if (plain) insertPlain(e, text)
+  else e.view.pasteText(text)
+}
+
+/**
+ * Text inserted exactly as written: no Markdown or paste rules (**x** stays two stars), no bold or italic taken from
+ * the cursor; each line becomes a paragraph (in a code block the line breaks stay in the code).
+ */
+export function insertPlain(e: TipTapEditor, text: string): void {
+  const { state } = e.view
+  const t = text.replace(/\r\n?/g, '\n')
+  const schema = state.schema
+  let tr
+  if (state.selection.$from.parent.type.spec.code || !t.includes('\n')) {
+    tr = t ? state.tr.replaceSelectionWith(schema.text(t), false) : state.tr
+  } else {
+    const paras = t.split('\n').map((l) => schema.nodes['paragraph'].create(null, l ? schema.text(l) : null))
+    tr = state.tr.replaceSelection(new Slice(PMFragment.from(paras), 1, 1))
+  }
+  e.view.dispatch(tr.setStoredMarks([]).scrollIntoView())
+}
+
 /** Empty paragraph after the block at `pos`, with a "/" typed so the insert menu opens. */
 export function addBelow(e: TipTapEditor, pos: number): void {
   const node = e.state.doc.nodeAt(pos)
@@ -241,6 +289,7 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
   const [bar, setBar] = useState<{ x: number; y: number } | null>(null)
   const [handle, setHandle] = useState<{ top: number; left: number; pos: number } | null>(null)
   const [blockMenu, setBlockMenu] = useState<{ pos: number; x: number; y: number; current: string } | null>(null)
+  const [pasteMenu, setPasteMenu] = useState<{ x: number; y: number } | null>(null)
   const wrap = useRef<HTMLDivElement>(null)
   // handlers inside useEditor are created once, so they read the latest state through refs
   const menuRef = useRef(menu)
@@ -337,6 +386,19 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
         return true
       },
       handleDOMEvents: {
+        // a file or folder dragged from the sidebar can be dropped in the page, as a link
+        dragover: (_v, ev) => {
+          if (!ev.dataTransfer?.types.includes(TREE_PATH)) return false
+          ev.preventDefault()
+          ev.dataTransfer.dropEffect = 'link'
+          return true
+        },
+        // right-click: paste as copied, or as plain text (and cut / copy when text is selected)
+        contextmenu: (_v, ev) => {
+          ev.preventDefault()
+          setPasteMenu({ x: ev.clientX, y: ev.clientY })
+          return true
+        },
         // the link's own address as a tooltip, so a click is not needed to see where it goes
         mouseover: (_v, ev) => {
           if (!props.current.opts.linkPreview) return false
@@ -372,7 +434,18 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
         void attach(files)
         return true
       },
-      handleDrop: (_view, ev) => {
+      handleDrop: (view, ev) => {
+        const path = ev.dataTransfer?.getData(TREE_PATH)
+        if (path) {
+          ev.preventDefault()
+          const at = view.posAtCoords({ left: ev.clientX, top: ev.clientY })?.pos ?? view.state.selection.from
+          const p = props.current
+          // a space on each side, so the link does not run into the words around it
+          const before = at > 0 ? view.state.doc.textBetween(at - 1, at, '\n', '\n') : '\n'
+          const lead = /\s/.test(before) || before === '' ? [] : [{ type: 'text', text: ' ' }]
+          editorRef.current?.chain().focus().insertContentAt(at, [...lead, fileLink(p.pagePath, path, p.linkStyle), { type: 'text', text: ' ' }]).run()
+          return true
+        }
         const files = [...(ev.dataTransfer?.files ?? [])]
         if (!files.length) return false
         ev.preventDefault()
@@ -484,6 +557,16 @@ export function Editor({ initial, pagePath, readOnly = false, linkStyle, keymap,
             </select>
           )}
         </div>
+      )}
+      {editor && pasteMenu && (
+        <ContextMenu x={pasteMenu.x} y={pasteMenu.y} onClose={() => setPasteMenu(null)} items={[
+          ...(editor.state.selection.empty ? [] : [
+            { label: tr('Cắt'), onClick: () => { editor.view.focus(); document.execCommand('cut') } },
+            { label: tr('Sao chép'), onClick: () => { editor.view.focus(); document.execCommand('copy') } }
+          ]),
+          { label: tr('Dán'), separator: !editor.state.selection.empty, onClick: () => { void pasteClipboard(editor, false, attach).catch(() => props.current.onMessage?.(tr('Không đọc được clipboard: dùng Ctrl+V'))) } },
+          { label: tr('Dán không định dạng'), onClick: () => { void pasteClipboard(editor, true, attach).catch(() => props.current.onMessage?.(tr('Không đọc được clipboard: dùng Ctrl+Shift+V'))) } }
+        ]} />
       )}
       {editor && blockMenu && (
         <BlockMenu

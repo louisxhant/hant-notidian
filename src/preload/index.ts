@@ -29,6 +29,7 @@ const api = {
   writeText: (rel: string, text: string, base?: number, force?: boolean, format?: TextFormat): Promise<number> => ipcRenderer.invoke('files:writeText', rel, text, base, force, format),
   createFile: (rel: string): Promise<string> => ipcRenderer.invoke('files:create', rel),
   moveEntry: (rel: string, toDir: string): Promise<string> => ipcRenderer.invoke('files:move', rel, toDir),
+  copyEntry: (rel: string, toDir: string): Promise<string> => ipcRenderer.invoke('files:copy', rel, toDir),
   readPage: (rel: string): Promise<{ path: string; data: Record<string, unknown>; body: string; hkb?: HkbInfo }> => ipcRenderer.invoke('pages:read', rel),
   /** `base`: the HKB version the page was opened at (HKB documents on the web only); the answer has the new one. */
   writePage: (rel: string, data: Record<string, unknown>, body: string, base?: string | null): Promise<{ hkb?: { version: string } } | null | void> => ipcRenderer.invoke('pages:write', rel, data, body, base),
