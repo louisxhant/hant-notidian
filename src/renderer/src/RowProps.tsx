@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useLiveDb } from './liveDb'
 import type { Column, Database } from '../../main/databases'
 import { tr } from './i18n'
 import { PropValue } from './PropValue'
@@ -36,6 +37,7 @@ export function RowProps({ db, id, icon, onBack, onRenamed, beforeChange }: {
     if (active.current) setData(fresh)
   }, [db])
   useEffect(() => { reload().catch((e) => setErr((e as Error).message)) }, [reload, id])
+  useLiveDb(db, reload)
 
   const row = data?.rows.find((r) => r.id === id)
   // a cell edit or a button press; both can rename the row file
@@ -97,9 +99,11 @@ export function RowProps({ db, id, icon, onBack, onRenamed, beforeChange }: {
               {showHidden ? tr('Ẩn {n} thuộc tính ẩn', { n: hiddenCount }) : tr('{n} thuộc tính đang ẩn', { n: hiddenCount })}
             </button>
           )}
-          <button className="propmore" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAdding({ x: r.left, y: r.bottom + 4 }) }}>
-            + {tr('Thêm thuộc tính')}
-          </button>
+          {db !== 'HKB/Tasks' && ( // HKB owns the columns of its tasks
+            <button className="propmore" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAdding({ x: r.left, y: r.bottom + 4 }) }}>
+              + {tr('Thêm thuộc tính')}
+            </button>
+          )}
         </div>
       )}
       {err && <p role="alert" className="status">{err}</p>}

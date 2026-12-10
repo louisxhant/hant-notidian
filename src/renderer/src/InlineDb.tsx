@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLiveDb } from './liveDb'
 import { createRoot, type Root } from 'react-dom/client'
 import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
@@ -37,6 +38,7 @@ export function InlineDb({ path, onOpen }: { path: string; onOpen: (path: string
   const [err, setErr] = useState('')
   const load = () => window.api.readDatabase(path).then((d) => { setDb(d); setErr('') }, (e) => setErr((e as Error).message))
   useEffect(() => { void load() }, [path])
+  useLiveDb(path, load)
   if (err) return <div className="inline-db status">⚠ {err}</div>
   if (!db) return <div className="inline-db status">…</div>
   if (db.schema.display !== 'inline') return null
