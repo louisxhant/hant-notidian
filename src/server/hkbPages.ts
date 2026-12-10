@@ -185,10 +185,11 @@ export function hkbHandlers(orig: Record<string, Handler>, docs: HkbDocs): Recor
       await docs.ready()
       return [...disk, ...hkbPages()]
     },
-    'links:backlinks': async (page: string) => {
-      const disk = (await orig['links:backlinks'](page)) as { path: string; title: string }[]
+    'links:backlinks': async (page: string, extra: string[] = []) => {
       await docs.ready()
-      const all = [...(await orig['links:pages']() as string[]), ...hkbPages()]
+      // the workspace pages may link to HKB documents (and, from the tasks' handlers, task pages) too
+      const disk = (await orig['links:backlinks'](page, [...hkbPages(), ...extra])) as { path: string; title: string }[]
+      const all = [...(await orig['links:pages']() as string[]), ...hkbPages(), ...extra]
       const out = [...disk]
       for (const p of docs.list()) {
         const rel = `HKB/${p}`
@@ -317,7 +318,8 @@ export async function moveOldCopies(workspace: string, dataDir: string, api: Mov
     // The rows as they are now are kept aside first: a row HKB refuses gets HKB's values back in that round.
     // Only HKB saying no to a row lets the move go on; any other error stops it (the next start tries again).
     if (moving.some((e) => e.name === 'Tasks' && e.isDirectory())) {
-      await fs.cp(join(from, 'Tasks'), aside2, { recursive: true, force: true }).catch((e: Error) => {
+      await fs.cp(join(from, 'Tasks'), aside2, { recursive: true, force: true }).catch(async (e: Error) => {
+        await fs.rm(to, { recursive: true, force: true }).catch(() => undefined) // a part copy (disk full) helps nobody
         throw Object.assign(new Error(`không chép được các dòng task ra ${aside2}: ${e.message}`), { local: true })
       })
       const n = await createMirror(workspace, stateFile, api, {

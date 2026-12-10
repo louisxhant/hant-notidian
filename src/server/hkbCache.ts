@@ -27,11 +27,12 @@ const BATCH = 200
 export function createCache<K, V extends Versioned>(opts: {
   /** The records HKB holds for these keys (a missing key is gone). */
   fetch(keys: K[]): Promise<{ key: K; value: V }[]>
-  onChange?: (key: K) => void
+  /** `before`: what the cache held (the record now is `get(key)`, undefined when gone). */
+  onChange?: (key: K, before: V | undefined) => void
   log: (msg: string) => void
   retryMs?: number
 }): Cache<K, V> {
-  const changed = (k: K) => opts.onChange?.(k)
+  const changed = (k: K, before: V | undefined) => opts.onChange?.(k, before)
   const cache = new Map<K, V>()
   /** Saves in flight, by key: what the feed fetches meanwhile may be older than what the save puts in the cache. */
   const inFlight = new Map<K, number>()
@@ -45,8 +46,9 @@ export function createCache<K, V extends Versioned>(opts: {
     const asked = cache.get(key)?.version
     const got = (await opts.fetch([key])).find((d) => d.key === key)?.value
     if (busy() || cache.get(key)?.version !== asked) { recheck.add(key); return } // a save overtook it
-    if (got && cache.get(key)?.version !== got.version) { cache.set(key, got); changed(key) }
-    if (!got && cache.delete(key)) changed(key)
+    const before = cache.get(key)
+    if (got && before?.version !== got.version) { cache.set(key, got); changed(key, before) }
+    if (!got && cache.delete(key)) changed(key, before)
   }
 
   const apply = async (news: News<K, V>[]) => {
@@ -54,7 +56,7 @@ export function createCache<K, V extends Versioned>(opts: {
     for (const d of news) {
       if (d.version === null) {
         if (inFlight.has(d.key)) recheck.add(d.key) // the save may put it back in the cache: read again once it is done
-        else if (cache.delete(d.key)) changed(d.key)
+        else { const before = cache.get(d.key); if (cache.delete(d.key)) changed(d.key, before) }
         continue
       }
       if (cache.get(d.key)?.version !== d.version) want.push(d.key)
@@ -71,12 +73,18 @@ export function createCache<K, V extends Versioned>(opts: {
       for (const { key, value } of got) {
         seen.add(key)
         if (moved(key)) { again.push(key); continue }
-        if (cache.get(key)?.version === value.version) continue
+        const before = cache.get(key)
+        if (before?.version === value.version) continue
         cache.set(key, value)
-        changed(key)
+        changed(key, before)
       }
       // deleted between the feed and the fetch
-      for (const k of batch) if (!seen.has(k)) { if (moved(k)) again.push(k); else if (cache.delete(k)) changed(k) }
+      for (const k of batch) {
+        if (seen.has(k)) continue
+        const before = cache.get(k)
+        if (moved(k)) again.push(k)
+        else if (cache.delete(k)) changed(k, before)
+      }
       // which of HKB's answer and the save is newer cannot be told from here, and the cursor moves past this news:
       // read those records again once no save of theirs runs, so a change made right after a save still shows
       for (const k of again) await refresh(k)

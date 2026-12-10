@@ -46,7 +46,8 @@ export const taskPath = (rel: unknown): number | null =>
   typeof rel === 'string' && rel.startsWith(`${TASKS}/`) && rel.endsWith('.md') ? taskOf(rel.slice(TASKS.length + 1, -3)) : null
 const EDITABLE = new Set(['title', 'status', 'type', 'priority', 'project', 'due', 'next_action', 'categories', 'summary', 'source_url'])
 
-export function createTasks(api: TasksApi, opts: { onChange?: (id: number) => void; log?: (msg: string) => void; retryMs?: number } = {}): HkbTasks {
+/** `onChange`: `body` tells whether the page text changed (or the task came or went), not only its properties. */
+export function createTasks(api: TasksApi, opts: { onChange?: (id: number, body: boolean) => void; log?: (msg: string) => void; retryMs?: number } = {}): HkbTasks {
   const log = opts.log ?? ((m: string) => console.log(`[hkb] ${m}`))
   const cache = createCache<number, HkbTask>({
     fetch: async (ids) => {
@@ -54,7 +55,10 @@ export function createTasks(api: TasksApi, opts: { onChange?: (id: number) => vo
       for (let i = 0; i < ids.length; i += 500) for (const t of (await api.fetch([], ids.slice(i, i + 500))).tasks) out.push({ key: t.id, value: t })
       return out
     },
-    onChange: opts.onChange,
+    onChange: opts.onChange && ((id, before) => {
+      const now = cache.get(id)
+      opts.onChange!(id, !before || !now || before.body.trim() !== now.body.trim())
+    }),
     log,
     retryMs: opts.retryMs
   })
@@ -178,8 +182,7 @@ const isTasks = (rel: unknown) => rel === TASKS
 const inTasks = (rel: unknown) => typeof rel === 'string' && (rel === TASKS || rel.startsWith(`${TASKS}/`))
 
 /** Handlers for `HKB/Tasks` and its row pages, laid over the others; every other path passes through. */
-/** `docs`: the HKB documents' pages and texts, so links between them and task pages show as backlinks. */
-export function tasksHandlers(orig: Record<string, Handler>, tasks: HkbTasks, host: { saveFile(name: string, data: string, filters?: { name: string; extensions: string[] }[]): Promise<string | null> }, docs: () => { path: string; body: string }[] = () => []): Record<string, Handler> {
+export function tasksHandlers(orig: Record<string, Handler>, tasks: HkbTasks, host: { saveFile(name: string, data: string, filters?: { name: string; extensions: string[] }[]): Promise<string | null> }): Record<string, Handler> {
   const taskPages = () => tasks.list().map((t) => `${TASKS}/${rowId(t.id)}.md`)
   const allPages = async () => [...((await orig['links:pages']()) as string[]).filter((p) => !inTasks(p)), ...taskPages()]
   const refuse = (channel: string, what: string) => (rel: unknown, ...rest: unknown[]) => {
@@ -284,15 +287,11 @@ export function tasksHandlers(orig: Record<string, Handler>, tasks: HkbTasks, ho
     },
     // the others know no task page: links from HKB documents and task bodies are resolved here, with them
     'links:backlinks': async (page: string) => {
-      const out = new Map(((await orig['links:backlinks'](page)) as { path: string; title: string }[]).map((b) => [b.path, b]))
       await tasks.ready()
+      // the others (workspace pages, HKB documents) resolve their links knowing the task pages too
+      const out = new Map(((await orig['links:backlinks'](page, taskPages())) as { path: string; title: string }[]).map((b) => [b.path, b]))
       const all = await allPages()
-      // workspace pages too: the index on disk does not know task pages, so a [[task-1]] there resolves only here
-      const disk = page.startsWith(`${TASKS}/`) ? all.filter((p) => !p.startsWith('HKB/')) : []
-      const texts = await Promise.all(disk.map((p) => Promise.resolve(orig['pages:readRaw'](p)).then((t) => String(t), () => '')))
       const sources = [
-        ...disk.map((p, i) => ({ path: p, body: texts[i], title: p.replace(/\.md$/, '') })),
-        ...docs().map((d) => ({ ...d, title: d.path.replace(/\.md$/, '') })),
         ...tasks.list().map((t) => ({ path: `${TASKS}/${rowId(t.id)}.md`, body: t.body, title: t.title || rowId(t.id) }))
       ]
       for (const s of sources) {

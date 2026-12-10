@@ -78,6 +78,8 @@ export function changedPath(channel: string, args: unknown[]): string | null {
   if (READS.has(channel)) return null
   const [first, second] = args
   if (typeof first !== 'string') return ''
+  // a property of an HKB task: its page text did not change (the other pages' tables follow the database)
+  if (channel === 'db:updateCell' && first === TASKS) return TASKS
   if (channel === 'db:updateCell' || channel === 'db:pressButton' || channel === 'db:deleteRow') return typeof second === 'string' ? `${first}/${second}.md` : first
   return first
 }
@@ -167,12 +169,13 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
     const hkbApi = httpApi(cfg.hkb)
     // a document or task HKB changed: open pages and tables showing it reload (or warn, with an edit not saved yet)
     const live = (path: string) => host.emit('sync:event', { kind: 'page-changed', path, live: true })
-    tasks = createTasks(hkbApi, { onChange: (id) => live(`${TASKS}/${rowId(id)}.md`) })
+    // only the properties changed: the table and row headers reload (they follow the database), the page text stays
+    // and no "HKB changed this page" warning shows over an edit, since saving it is not a conflict
+    tasks = createTasks(hkbApi, { onChange: (id, body) => live(body ? `${TASKS}/${rowId(id)}.md` : TASKS) })
     docs = createDocs(hkbApi, { onChange: (p) => live(`${MIRROR}/${p}`), tasks: tasks.feed })
     docs.start()
     Object.assign(core.handlers, hkbHandlers({ ...core.handlers }, docs))
-    const hkbDocs = docs
-    Object.assign(core.handlers, tasksHandlers({ ...core.handlers }, tasks, host, () => hkbDocs.list().map((p) => ({ path: `${MIRROR}/${p}`, body: hkbDocs.get(p)?.body ?? '' }))))
+    Object.assign(core.handlers, tasksHandlers({ ...core.handlers }, tasks, host))
   }
 
   /**

@@ -1,4 +1,10 @@
 import { describe, it, expect } from 'vitest'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { allPages, backlinks } from '../main/attachments'
+import { hkbHandlers } from './hkbPages'
+import type { HkbDocs } from './hkbDocs'
 import { Refused, type HkbTask, type Index } from './hkb'
 import { createDocs, type DocsApi } from './hkbDocs'
 import { bodyVersion, createTasks, taskPath, tasksHandlers, type TasksApi } from './hkbTasks'
@@ -136,6 +142,19 @@ describe('HKB tasks in place', () => {
     expect(store.list()).toEqual([])
   })
 
+  it('says whether the page text changed, or only the properties', async () => {
+    const api = fakeHkb([task(1)])
+    const seen: [number, boolean][] = []
+    const store = createTasks(api, { onChange: (id, body) => seen.push([id, body]), log: () => undefined })
+    await store.feed.reload(index(api.tasks))
+    Object.assign(api.tasks[0], { status: 'done', version: 2 })
+    await store.feed.apply([{ id: 1, version: 2 }])
+    Object.assign(api.tasks[0], { body: 'mới\n', version: 3 })
+    await store.feed.apply([{ id: 1, version: 3 }])
+    await store.feed.apply([{ id: 1, version: null }])
+    expect(seen).toEqual([[1, true], [1, false], [1, true], [1, true]]) // came, status, text, gone
+  })
+
   it('gets task news from the documents\' feed loop, and opens without tasks when HKB is down', async () => {
     const tasks = [task(1)]
     const t = fakeHkb(tasks)
@@ -178,7 +197,6 @@ describe('HKB/Tasks handlers', () => {
         if (ch === 'db:list') return [{ path: 'Notes/Việc', name: 'Việc' }, { path: 'HKB/Tasks', name: 'Tasks' }]
         if (ch === 'links:pages') return ['Notes/a.md', 'HKB/Tasks/task-1.md']
         if (ch === 'search:query' || ch === 'links:backlinks') return []
-        if (ch === 'pages:readRaw') return a[0] === 'Notes/a.md' ? 'xem [[task-2]]' : ''
         return 'disk'
       }
     })
@@ -225,13 +243,23 @@ describe('HKB/Tasks handlers', () => {
     expect(calls).toEqual(['db:deleteRow Notes/Việc'])
   })
 
-  it('shows links between HKB documents and task pages as backlinks', async () => {
+  it('shows links between workspace pages, HKB documents and task pages as backlinks', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'hkbtl-'))
+    mkdirSync(join(root, 'Notes'))
+    writeFileSync(join(root, 'Notes/a.md'), 'xem [[task-2]]\n')
     const store = await started(fakeHkb([task(1, { body: 'Xem [[index]] và [[task-2]]\n' }), task(2)]))
-    const { orig } = disk()
-    const h = tasksHandlers(orig, store, host, () => [{ path: 'HKB/knowledge/index.md', body: '# Mục lục\n\n[[task-1]]\n' }])
+    const docBody = '# Mục lục\n\n[[task-1]]\n'
+    const docs = { ready: async () => undefined, list: () => ['knowledge/index.md'], get: () => ({ body: docBody, version: 'v1', readonly: false }) } as unknown as HkbDocs
+    const core: Record<string, (...a: any[]) => unknown> = {
+      'links:pages': () => allPages(root),
+      'links:backlinks': (page: string, extra?: string[]) => backlinks(root, page, extra)
+    }
+    const h = tasksHandlers({ ...core, ...hkbHandlers(core, docs) }, store, host)
     expect(await h['links:backlinks']('HKB/Tasks/task-1.md')).toEqual([{ path: 'HKB/knowledge/index.md', title: 'HKB/knowledge/index' }])
-    // a workspace page linking to a task: the index on disk cannot resolve it, the tasks' handler does
+    // a workspace page and a task body linking to a task
     expect(await h['links:backlinks']('HKB/Tasks/task-2.md')).toEqual([{ path: 'HKB/Tasks/task-1.md', title: 'Task 1' }, { path: 'Notes/a.md', title: 'Notes/a' }])
+    // a task body linking to a document
+    expect(await h['links:backlinks']('HKB/knowledge/index.md')).toEqual([{ path: 'HKB/Tasks/task-1.md', title: 'Task 1' }])
   })
 
   it('names task pages by number only', () => {

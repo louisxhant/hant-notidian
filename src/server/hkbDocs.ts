@@ -53,7 +53,7 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
   const log = opts.log ?? ((m: string) => console.log(`[hkb] ${m}`))
   const cache = createCache<string, { body: string; version: string }>({
     fetch: async (paths) => (await api.fetch(paths, [])).docs.map((d) => ({ key: d.path, value: { body: d.body, version: d.version } })),
-    onChange: opts.onChange,
+    onChange: opts.onChange && ((path) => opts.onChange!(path)),
     log,
     retryMs: opts.retryMs
   })

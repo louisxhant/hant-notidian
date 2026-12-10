@@ -250,6 +250,14 @@ describe('moveOldCopies', () => {
     }
   })
 
+  it('leaves no part copy when the task rows cannot be copied aside', async () => {
+    const { ws, data } = setup()
+    writeFileSync(join(data, 'hkb-old-20261210T080910'), 'a file where the folder should go') // the copy fails
+    const r = await moveOldCopies(ws, data, api({}), new Date('2026-12-10T08:09:10Z'))
+    expect(r).toBeNull()
+    expect(existsSync(join(ws, 'HKB/Tasks/task-1.md'))).toBe(true)
+  })
+
   it('moves nothing when the last task round cannot reach HKB', async () => {
     const { ws, data } = setup()
     const h = { ...api({}), index: async () => { throw new Error('mạng lỗi') } }
