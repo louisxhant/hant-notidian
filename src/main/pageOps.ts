@@ -223,11 +223,28 @@ export function relinkText(text: string, p: string, old: string, from: string, t
         const dest = fix(raw)
         return dest === null ? all : `${head}${dest}${title})`
       })
-      // reference definitions: [id]: dest "title", the whole line; never a footnote [^1]: … or prose such as [x]: a b
-      .replace(/^( {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*)(<[^<>\n]+>|\S+)(?=(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$)/gm, (all, head: string, raw: string) => {
+      // reference definitions: [id]: dest "title", the whole line; never a footnote [^1]: … or prose such as [x]: a b.
+      // Only a line that starts a block (a definition cannot break into a paragraph) and whose label the page uses as
+      // [text][id], [id][] or [id]: a note such as "[Hạn]: 12/05/2026" that nothing refers to is not a link
+      .replace(/^( {0,3}\[(?!\^)([^\]\n]+)\]:[ \t]*)(<[^<>\n]+>|\S+)(?=(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$)/gm, (all, head: string, label: string, raw: string, at: number, whole: string) => {
+        if (!startsBlock(whole, at) || !usesLabel(whole, label)) return all
         const dest = fix(raw)
         return dest === null ? all : `${head}${dest}`
       }))
+  }
+
+  /** The line at `at` starts a block: first line, or after a blank line, a heading or another definition. */
+  function startsBlock(whole: string, at: number): boolean {
+    if (at === 0) return true
+    const before = whole.slice(0, at - 1)
+    const prev = before.slice(before.lastIndexOf('\n') + 1)
+    return prev.trim() === '' || /^ {0,3}#/.test(prev) || /^ {0,3}\[[^\]\n]+\]:/.test(prev)
+  }
+  /** The page refers to this definition: [text][label], [label][] or [label] (labels match ignoring case). */
+  function usesLabel(whole: string, label: string): boolean {
+    const want = label.trim().toLowerCase()
+    for (const m of whole.matchAll(/\]\[([^\]\n]+)\]|\[([^\]\n]+)\](?:\[\])?(?![:(\[])/g)) if ((m[1] ?? m[2]).trim().toLowerCase() === want) return true
+    return false
   }
 
   /** A link destination as written (escaped, or in <angle brackets>) pointed from `p`; null keeps it as written. */

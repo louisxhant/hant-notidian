@@ -122,6 +122,7 @@ export function App() {
   }, [])
 
   /** Write a not-yet-saved edit right now (used before switching page or workspace). */
+  const nav = useRef(0) // counts what the user opened (page, file, database, view): a late default must not replace it
   const writing = useRef<Promise<void>>(Promise.resolve())
   const flush = useCallback(async () => {
     await textCtl.current?.flush()
@@ -167,7 +168,8 @@ export function App() {
     setView('page')
     setSwitcher(false)
     await loadPlaces()
-    await openHome(await refresh())
+    const since = nav.current
+    await openHome(await refresh(), since)
   }
   const choose = async () => {
     await flush() // save the old workspace's pending edit before the root changes
@@ -185,11 +187,14 @@ export function App() {
   // set while the open page is a row of a database (path of that database)
   const [rowDb, setRowDb] = useState<string | null>(null)
   /** A workspace with an index.md at its root opens on it; otherwise nothing is opened, as before. */
-  const openHome = async (t: FileNode[]) => {
+  /** index.md at the root, unless the user opened something else while the workspace was loading. */
+  const openHome = async (t: FileNode[], since: number) => {
+    if (nav.current !== since) return
     const home = homeOf(t)
     if (home) await open(home).catch(() => undefined)
   }
   const open = async (p: string, db: string | null = null) => {
+    nav.current++
     await flush()
     setTextPath(null)
     setOutline([])
@@ -201,6 +206,7 @@ export function App() {
     setStatus('')
   }
   const openDatabase = async (path: string) => {
+    nav.current++
     await flush()
     setPage(null)
     setTextPath(null)
@@ -240,6 +246,7 @@ export function App() {
     }
   }
   const go = async (v: View) => {
+    nav.current++
     await flush()
     setPage(null)
     setTextPath(null)
@@ -266,6 +273,7 @@ export function App() {
   }
   /** Open a file of the "Thư mục" section: pages in the editor, other text in the text editor, the rest with the system/browser viewer. */
   const openText = async (p: string) => {
+    nav.current++
     await flush()
     setPage(null)
     setOpenDb(null)
@@ -570,7 +578,8 @@ export function App() {
       setLinkStyle(cfg.linkStyle)
       setEditorOpts(pickOpts(cfg))
       setKeymap(await window.api.readKeymap())
-      await openHome(await refresh())
+      const since = nav.current
+      await openHome(await refresh(), since)
     })
   }, [refresh]) // eslint-disable-line react-hooks/exhaustive-deps
 

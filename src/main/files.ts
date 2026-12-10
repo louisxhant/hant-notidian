@@ -93,7 +93,8 @@ export async function realInside(root: string, rel: string): Promise<string> {
 
 /** Hidden files and folders (.workspace with the app's config, history and trash; .git…) are never touched from the tree. */
 function hiddenRefused(rel: string): void {
-  if (rel.split(/[\\/]/).some((s) => s.startsWith('.'))) throw new Error('Không dùng được tệp hoặc thư mục ẩn')
+  // "." (as in ./assets/a.png, written by hand) is the folder itself; ".." is handled by safeJoin
+  if (rel.split(/[\\/]/).some((s) => s.startsWith('.') && s !== '.')) throw new Error('Không dùng được tệp hoặc thư mục ẩn')
 }
 
 /** readText with `since`: the file still has that mtime. */

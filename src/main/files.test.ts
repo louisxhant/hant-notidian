@@ -197,6 +197,15 @@ describe('sidebar files', () => {
     await rewriteLinks(root, 'p.md', to)
     expect(readFileSync(join(root, 'A/p.md'), 'utf8')).toBe('![](../assets/anh%20\\(1\\).png) [q](../b.txt?raw=1#x)\n\n[^1]: Theo sách giáo khoa.\n[Ghi chú]: nhớ làm\n')
   })
+  it('moving a page leaves one-word notes that look like definitions alone', async () => {
+    const root = workspace()
+    mkdirSync(join(root, 'A'))
+    const body = '# Việc\n[Hạn]: 12/05/2026\n[Trạng thái]: xong\n\nmở đầu\n[giữa]: đoạn\n\nxem [ảnh][a]\n\n[a]: assets/x.png\n'
+    writeFileSync(join(root, 'p.md'), body)
+    const to = await moveEntry(root, 'p.md', 'A')
+    await rewriteLinks(root, 'p.md', to)
+    expect(readFileSync(join(root, 'A/p.md'), 'utf8')).toBe(body.replace('[a]: assets/x.png', '[a]: ../assets/x.png'))
+  })
   it('renaming a folder leaves footnotes in its pages alone', async () => {
     const root = workspace()
     mkdirSync(join(root, 'Kho'))
@@ -290,6 +299,7 @@ describe('sidebar files', () => {
     symlinkSync(join(root, '.workspace/config.json'), join(root, 'cfg.txt'))
     await expect(readText(root, 'cfg.txt')).rejects.toThrow(/ẩn/)
     expect(readFileSync(join(root, '.workspace/config.json'), 'utf8')).toBe('{}')
+    expect((await readText(root, './Dự án/ghi chú.txt'))!.text).toBe('xin chào') // ./ written by hand is no hidden folder
   })
   it('a .md that already sits in "assets" can be renamed; an attached README.MD can move there', async () => {
     const root = workspace()

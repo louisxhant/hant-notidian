@@ -19,6 +19,8 @@ export function describeSync(e: SyncEvent, openPage: string | null, unsaved: boo
       return { text: tr('{n} tệp đã được tải về máy.', { n: e.files.length }) }
     case 'long-path':
       return { text: tr('{n} đường dẫn quá dài, Windows giới hạn 260 ký tự nên OneDrive có thể không đồng bộ.', { n: e.paths.length }), action: 'settings', warn: true }
+    case 'files-changed':
+      return null // the tree is refreshed; nothing to tell
     case 'page-changed':
       if (e.path !== openPage) return null
       return unsaved

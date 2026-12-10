@@ -12,6 +12,8 @@ export type SyncEvent =
   | { kind: 'downloaded'; files: string[] }
   | { kind: 'long-path'; paths: string[] }
   | { kind: 'page-changed'; path: string }
+  /** A file that is not a page (a photo, a PDF…) appeared, changed or went away: the folder tree is out of date. */
+  | { kind: 'files-changed' }
 
 /** What changed between two status snapshots. */
 export function diffStatus(prev: SyncStatus, next: SyncStatus): SyncEvent[] {
@@ -60,6 +62,7 @@ export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
   const pages = new Map<string, ReturnType<typeof setTimeout>>()
   let prev: SyncStatus | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
+  let filesTimer: ReturnType<typeof setTimeout> | undefined
   let poll: ReturnType<typeof setInterval> | undefined
   let watcher: FSWatcher | undefined
   let stopped = false
@@ -91,7 +94,13 @@ export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
       // something changed on disk (a new file, OneDrive "free up space"...): cached placeholder listings are stale
       forgetCloudListings()
       later()
-      if (!rel.endsWith('.md')) return
+      if (!rel.endsWith('.md')) {
+        if (!rel.split('/').some((s) => s.startsWith('.'))) {
+          clearTimeout(filesTimer)
+          filesTimer = setTimeout(() => { if (!stopped) o.onEvent({ kind: 'files-changed' }) }, debounce)
+        }
+        return
+      }
       clearTimeout(pages.get(rel))
       pages.set(rel, setTimeout(async () => {
         pages.delete(rel)
@@ -112,6 +121,7 @@ export function startSyncWatch(root: string, o: WatchOptions): SyncWatch {
     stop() {
       stopped = true
       clearTimeout(timer)
+      clearTimeout(filesTimer)
       clearInterval(poll)
       pages.forEach(clearTimeout)
       watcher?.close()
