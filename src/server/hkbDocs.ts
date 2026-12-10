@@ -56,7 +56,11 @@ export function createDocs(api: DocsApi, opts: { onChange?: (path: string) => vo
   const apply = async (docs: Change[]) => {
     const want: string[] = []
     for (const d of docs) {
-      if (d.version === null) { if (!saving.has(d.path) && cache.delete(d.path)) changed(d.path); continue }
+      if (d.version === null) {
+        if (saving.has(d.path)) recheck.add(d.path) // the save may put it back in the cache: read again once it is done
+        else if (cache.delete(d.path)) changed(d.path)
+        continue
+      }
       if (cache.get(d.path)?.version !== d.version) want.push(d.path)
     }
     for (let i = 0; i < want.length; i += BATCH) {

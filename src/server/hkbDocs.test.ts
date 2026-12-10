@@ -209,6 +209,24 @@ describe('HKB documents: saves and the feed at the same time', () => {
     expect(seen).toContain('knowledge/index.md')
   })
 
+  it('drops a document HKB deleted while a save of it was on its way', async () => {
+    const h = fakeHkb()
+    const api: DocsApi = {
+      ...h.api,
+      async saveDoc(path, body, expected) {
+        const r = await h.api.saveDoc(path, body, expected)
+        h.put(path, null) // deleted in HKB right after
+        await new Promise((ok) => setTimeout(ok, 120)) // the feed reports it while this save is still out
+        return r
+      }
+    }
+    store = createDocs(api, { log: () => {} })
+    store.start()
+    await store.ready()
+    await store.save('knowledge/index.md', '# Notes\n', ver('# Mục lục\n'))
+    await until(() => store!.get('knowledge/index.md') === undefined)
+  })
+
   it('keeps one loop when started again after a stop', async () => {
     const h = fakeHkb()
     let polls = 0

@@ -215,6 +215,17 @@ describe('moveOldCopies', () => {
     expect(readdirSync(join(ws, 'HKB/Xung đột')).sort()).toEqual(['Ghi chú.md', 'knowledge - a.md'])
   })
 
+  it('moves nothing when HKB answers with an error that is not a refusal (wrong key, down behind a proxy)', async () => {
+    for (const status of [401, 429, 502, 503]) {
+      const { ws, data } = setup()
+      writeFileSync(join(ws, 'HKB/knowledge/a.md'), '# a sửa\n')
+      const h = { ...api({}), fetch: async () => { throw new Refused(status, 'lỗi') } }
+      expect(await moveOldCopies(ws, data, h)).toBeNull()
+      expect(existsSync(join(ws, 'HKB/knowledge/a.md'))).toBe(true)
+      expect(existsSync(join(ws, 'HKB/Xung đột'))).toBe(false)
+    }
+  })
+
   it('moves nothing while HKB cannot be reached, and keeps the old record for the next start', async () => {
     const { ws, data } = setup()
     writeFileSync(join(ws, 'HKB/knowledge/index.md'), '# sửa\n')
