@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { mkdtempSync, writeFileSync, existsSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -352,7 +352,12 @@ describe('HKB in the desktop app', () => {
     let full = false // the disk fills up after the first sign-in
     const store = tokenStore(join(host.dataDir, 's.bin'), { ...plainCipher, encrypt: (t) => { if (full) throw new Error('đĩa đầy'); return plainCipher.encrypt(t) } })
     let n = 0
-    const conn = hkbConnection(core, host, store, { origin: h.origin, login: async () => ({ origin: h.origin, access: `acc-s${++n}`, refresh: `ref-s${n}`, expiresAt: Date.now() + 3_600_000 }) })
+    const conn = hkbConnection(core, host, store, { origin: h.origin, login: async () => {
+      // tokens HKB itself issued: the overlay's first calls must not refresh (and so clear) them
+      const s = { origin: h.origin, access: `acc-s${++n}`, refresh: `ref-s${n}`, expiresAt: Date.now() + 3_600_000 }
+      h.access.add(s.access); h.refresh.add(s.refresh)
+      return s
+    } })
     expect((await conn.login()).state).toBe('on')
     full = true
     const st = await conn.login()
@@ -372,6 +377,30 @@ describe('HKB in the desktop app', () => {
     expect(await s.saveIf('r', { origin: 'o', access: 'b', refresh: 'r2', expiresAt: 0 })).toBe(true)
     expect(await s.clearIf('r')).toBe(false)
     expect(await s.clearIf('r2')).toBe(true)
+    expect(await s.load()).toBeNull()
+  })
+
+  it('a refreshed sign-in that cannot be written stays in memory: the stored refresh token is already spent', async () => {
+    let full = false
+    const file = join(dir(), 'f.bin')
+    const s = tokenStore(file, { ...plainCipher, encrypt: (t) => { if (full) throw new Error('đĩa đầy'); return plainCipher.encrypt(t) } })
+    await s.save({ origin: 'o', access: 'a', refresh: 'r', expiresAt: 0 })
+    full = true
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    expect(await s.saveIf('r', { origin: 'o', access: 'b', refresh: 'r2', expiresAt: 0 })).toBe(true)
+    warn.mockRestore()
+    expect((await s.load())!.refresh).toBe('r2')
+    await expect(s.save({ origin: 'o', access: 'c', refresh: 'r3', expiresAt: 0 })).rejects.toThrow('đĩa đầy') // a sign-in is not kept
+    expect((await s.load())!.refresh).toBe('r2')
+  })
+
+  it('a read of the file that a clear overtook does not bring the sign-in back', async () => {
+    const file = join(dir(), 'g.bin')
+    await tokenStore(file, plainCipher).save({ origin: 'o', access: 'a', refresh: 'r', expiresAt: 0 })
+    const s = tokenStore(file, plainCipher) // a fresh start: nothing in memory yet
+    const reading = s.load()
+    await s.clear()
+    await reading
     expect(await s.load()).toBeNull()
   })
 })
