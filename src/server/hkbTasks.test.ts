@@ -155,6 +155,23 @@ describe('HKB tasks in place', () => {
     expect(seen).toEqual([[1, true], [1, false], [1, true], [1, true]]) // came, status, text, gone
   })
 
+  it('announces a property HKB changed around a body save, which the feed then finds already known', async () => {
+    const api = fakeHkb([task(1, { body: 'a\n' })])
+    const seen: [number, boolean][] = []
+    const store = createTasks(api, { onChange: (id, body) => seen.push([id, body]), log: () => undefined })
+    await store.feed.reload(index(api.tasks))
+    seen.length = 0
+    Object.assign(api.tasks[0], { status: 'done', version: 2 }) // before the feed tells
+    await store.saveBody(1, 'b\n', bodyVersion('a\n'))
+    await store.feed.apply([{ id: 1, version: 2 }, { id: 1, version: 3 }])
+    expect(store.get(1)!.status).toBe('done')
+    expect(seen).toEqual([[1, false]])
+    // a save that changes only the body announces nothing (the page that saved knows)
+    seen.length = 0
+    await store.saveBody(1, 'c\n', bodyVersion('b\n'))
+    expect(seen).toEqual([])
+  })
+
   it('gets task news from the documents\' feed loop, and opens without tasks when HKB is down', async () => {
     const tasks = [task(1)]
     const t = fakeHkb(tasks)
