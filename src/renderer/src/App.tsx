@@ -360,12 +360,14 @@ export function App() {
       reopen = () => open(n, db)
     } else if (textPath && under(textPath)) {
       const next = moved(textPath)
-      // the text view takes the new path before it is remounted there: text typed while the move's own save was in
-      // flight is saved at the new path when it unmounts, never dropped
-      textCtl.current?.moved(from, to)
-      // renamed to .md: it is a page now, edited in the page editor, once what was typed is on disk
-      if (next.endsWith('.md')) reopen = async () => { await textCtl.current?.flush(); await open(next) }
-      else setTextPath(next)
+      // renamed to .md: it is a page now, edited in the page editor; the text view, frozen, holds nothing unsaved and
+      // stays frozen until it is gone
+      if (next.endsWith('.md')) reopen = () => open(next)
+      else {
+        // the text view takes the new path before it is remounted there: typing resumes, saved at the new path
+        textCtl.current?.moved(from, to)
+        setTextPath(next)
+      }
     }
     // a failed refresh (network, a folder that cannot be read) leaves the tree as it was, not the open page behind
     try { await refresh() } catch (e) { setStatus(errText(e)) }
@@ -386,10 +388,12 @@ export function App() {
       await flush()
       const shown = page ? (await window.api.readPage(page.path)).body : null
       moving.current = from
-      textCtl.current?.pause()
       let to: string | null = null
       try {
         try {
+          // what the text view still holds (typed while the flush above was writing) is saved where the file is now,
+          // while it is still a text file (renamed to .md it could no longer be saved as text)
+          await textCtl.current?.freeze()
           to = await run()
           renamed.current = { from, to } // edits typed during or just after it follow the page
         } finally {
@@ -397,7 +401,7 @@ export function App() {
           if (!to) textCtl.current?.moved(from, null) // it failed: the text file is editable again where it is
         }
         after?.(to)
-        await follow(from, to, shown) // the text view stays paused until it shows the file at its new path
+        await follow(from, to, shown)
       } finally {
         if (to) textCtl.current?.moved(from, to)
         // whatever failed (the move itself, or refreshing after it): an edit held meanwhile is saved now, under the new

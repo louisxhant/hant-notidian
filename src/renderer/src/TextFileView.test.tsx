@@ -77,6 +77,30 @@ describe('text file view', () => {
     await act(() => ctl!.flush())
     expect(api.writeText).toHaveBeenCalledWith('b/ghi.txt', 'mới', 1, false, FMT)
   })
+  it('before a move, saves what is still unsaved where the file is now and blocks typing until it ends', async () => {
+    let finish!: (v: number) => void
+    api.writeText.mockImplementationOnce(() => new Promise((r) => { finish = r }))
+    const ta = await show()
+    type(ta, 'abc')
+    const first = ctl!.flush() // the move's own flush: its write is in flight
+    type(ta, 'abcdef') // typed meanwhile
+    let frozen = false
+    const freeze = ctl!.freeze().then(() => { frozen = true })
+    type(ta, 'abcdefg') // ignored: typing is blocked from the freeze on
+    await act(async () => { finish(2); await first; await freeze })
+    expect(frozen).toBe(true)
+    expect(api.writeText).toHaveBeenLastCalledWith('a/ghi.txt', 'abcdef', 2, false, FMT) // at the old path, before the rename
+    expect(ta.readOnly).toBe(true)
+    act(() => ctl!.moved('a', 'b'))
+    expect(ta.readOnly).toBe(false)
+  })
+  it('a failed save before a move rejects the freeze and leaves the file editable', async () => {
+    api.writeText.mockRejectedValueOnce(new Error('ổ đĩa đầy'))
+    const ta = await show()
+    type(ta, 'mới')
+    await expect(act(() => ctl!.freeze())).rejects.toThrow(/ổ đĩa đầy/)
+    expect(ta.readOnly).toBe(false)
+  })
   it('text typed after a move ends, before the new path is shown, is saved at the new path', async () => {
     const ta = await show()
     act(() => ctl!.pause())

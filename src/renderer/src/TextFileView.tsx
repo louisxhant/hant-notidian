@@ -9,6 +9,9 @@ export interface TextCtl {
   discard(): void
   /** A rename or move of this file (or a folder above it) starts: typing is blocked and nothing is saved meanwhile. */
   pause(): void
+  /** Like pause, but what is unsaved is saved first, where the file is now (rejects when that fails: nothing is held
+   * then, so the move should not go ahead). Typing is blocked from the call on, so nothing is left unsaved. */
+  freeze(): Promise<void>
   /** The rename or move ended (`to` null: it failed). Unsaved text follows the file to its new path. */
   moved(from: string, to: string | null): void
   /** The file changed on disk (sync): reload it when nothing is unsaved. */
@@ -41,6 +44,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   const where = useRef(path)
   const base = useRef<number | undefined>(undefined) // mtime of the version on disk this text started from
   const hold = useRef(false)
+  const frozen = useRef(false) // freeze: no typing (until the textarea re-renders read-only, a keystroke is ignored)
   const timer = useRef<number | undefined>(undefined)
   const alive = useRef(true)
   const say = (s: string) => { if (alive.current) setStatus(s) }
@@ -130,12 +134,19 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
       flush: () => saveRef.current(false, true),
       discard: () => { window.clearTimeout(timer.current); pending.current = null },
       pause: () => { hold.current = true; window.clearTimeout(timer.current); if (alive.current) setPaused(true) },
+      freeze: async () => {
+        frozen.current = true
+        if (alive.current) setPaused(true)
+        try { await saveRef.current(false, true) } catch (e) { frozen.current = false; if (alive.current) setPaused(false); throw e }
+        hold.current = true
+      },
       moved: (from, to) => {
         const p = pending.current
         if (p && to && (p.path === from || p.path.startsWith(`${from}/`))) pending.current = { ...p, path: to + p.path.slice(from.length) }
         const w = where.current
         if (to && (w === from || w.startsWith(`${from}/`))) where.current = to + w.slice(from.length)
         hold.current = false
+        frozen.current = false
         if (alive.current) setPaused(false)
       },
       changed: () => { if (!pending.current && !hold.current && writes.current === 0) void loadRef.current() }
@@ -150,7 +161,7 @@ export function TextFileView({ path, debounceMs, register, onOpenExternal }: {
   }, [path]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const edit = (value: string) => {
-    if (readOnly) return
+    if (readOnly || frozen.current) return
     setText(value)
     pending.current = { path: where.current, text: value }
     if (conflict) return // waits for the user's choice
