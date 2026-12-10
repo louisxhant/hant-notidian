@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FileNode } from '../../main/files'
 import { tr } from './i18n'
+import { FileIcon } from './fileIcon'
 
 export type { FileNode }
 export type Target = { kind: 'page' | 'folder' | 'db' | 'file'; path: string; name: string; icon?: string; text?: boolean }
@@ -30,20 +31,6 @@ export function targetOf(n: FileNode): Target {
   return { kind: 'file', path: n.path, name: n.name, text: n.kind === 'text' }
 }
 
-function fileIcon(n: FileNode): string {
-  if (n.kind === 'page') return n.icon ?? '📄'
-  if (n.kind === 'text') return '📝'
-  const ext = n.name.toLowerCase().split('.').pop() ?? ''
-  if (/^(png|jpe?g|gif|webp|svg|bmp|ico|heic|avif|tiff?)$/.test(ext)) return '🖼'
-  if (ext === 'pdf') return '📕'
-  if (/^(mp3|wav|ogg|m4a|flac|aac)$/.test(ext)) return '🎵'
-  if (/^(mp4|webm|mov|mkv|avi)$/.test(ext)) return '🎬'
-  if (/^(zip|7z|rar|gz|tar)$/.test(ext)) return '🗜'
-  if (/^(docx?|odt|rtf)$/.test(ext)) return '📘'
-  if (/^(xlsx?|ods)$/.test(ext)) return '📗'
-  if (/^(pptx?|odp)$/.test(ext)) return '📙'
-  return '📎'
-}
 
 interface Props {
   nodes: FileNode[]
@@ -55,6 +42,8 @@ interface Props {
   onMove: (from: string, toDir: string) => void
   /** Ctrl (⌘ on a Mac) held when dropping: copy instead of move. */
   onCopy: (from: string, toDir: string) => void
+  /** An item to point out (a page's link was revealed here): scrolled to and highlighted for a moment. */
+  flash?: string | null
 }
 
 /**
@@ -66,6 +55,14 @@ export function FileTree(p: Props) {
   const dragging = useRef<string | null>(null)
   const [over, setOver] = useState<string | null>(null) // folder ('' = root) a drag hovers
   const hoverTimer = useRef<number | undefined>(undefined)
+  const box = useRef<HTMLDivElement>(null)
+  // the revealed item may only appear once its folders are loaded: look again when the tree changes
+  useEffect(() => {
+    if (!p.flash) return
+    const el = [...(box.current?.querySelectorAll<HTMLElement>('[data-path]') ?? [])].find((n) => n.dataset['path'] === p.flash)
+    el?.scrollIntoView({ block: 'nearest' })
+  }, [p.flash, p.nodes])
+  const flashCls = (path: string) => (path === p.flash ? ' flash' : '')
 
   const dropProps = (dir: string) => ({
     onDragOver: (e: React.DragEvent) => {
@@ -121,7 +118,7 @@ export function FileTree(p: Props) {
         const open = p.openDirs.has(n.path)
         return (
           <div key={n.path} role="treeitem" aria-expanded={open} aria-selected={false} {...dropProps(n.path)} className={over === n.path ? 'dropover' : undefined}>
-            <button className="node dir" title={n.path} {...dragProps(n.path)} onClick={() => p.onToggle(n.path)}
+            <button className={'node dir' + flashCls(n.path)} title={n.path} data-path={n.path} {...dragProps(n.path)} onClick={() => p.onToggle(n.path)}
               onContextMenu={(e) => p.onMenu(e, targetOf(n))}>
               <span className="caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
               <span className="nodeicon" aria-hidden="true">{open ? '📂' : '📁'}</span>{n.name}
@@ -131,17 +128,17 @@ export function FileTree(p: Props) {
         )
       }
       return (
-        <button key={n.path} role="treeitem" aria-selected={n.path === p.active} title={n.path}
-          className={'node file' + (n.path === p.active ? ' active' : '')} {...dragProps(n.path)}
+        <button key={n.path} role="treeitem" aria-selected={n.path === p.active} title={n.path} data-path={n.path}
+          className={'node file' + (n.path === p.active ? ' active' : '') + flashCls(n.path)} {...dragProps(n.path)}
           onClick={() => p.onOpen(n)} onContextMenu={(e) => p.onMenu(e, targetOf(n))}>
-          <span className="nodeicon" aria-hidden="true">{fileIcon(n)}</span>{n.name}
+          <span className="nodeicon" aria-hidden="true">{n.kind === 'page' ? (n.icon ?? '📄') : <FileIcon name={n.name} />}</span>{n.name}
           {n.cloudOnly && <span className="cloudmark" title={tr('Chỉ có trên đám mây (OneDrive): mở để tải về')}>☁</span>}
         </button>
       )
     })
 
   return (
-    <div className="filetree">
+    <div className="filetree" ref={box}>
       <div className={'ws sectiontitle' + (over === '' ? ' dropover' : '')} {...dropProps('')} title={tr('Thả vào đây để chuyển ra thư mục gốc')}
         onContextMenu={(e) => p.onMenu(e, null)}>{tr('Thư mục')}</div>
       <div role="tree" aria-label={tr('Thư mục')} {...dropProps('')}>

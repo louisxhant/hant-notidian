@@ -356,6 +356,16 @@ export function App() {
     for (let i = 1; i <= parts.length; i++) next.add(parts.slice(0, i).join('/'))
     setOpenDirs(next)
   }
+  /** Show a file or folder in the sidebar (from a page's link): its folders open, the item scrolled to and highlighted. */
+  const [flash, setFlash] = useState<string | null>(null)
+  const flashTimer = useRef<number | undefined>(undefined)
+  const revealItem = (path: string) => {
+    const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    if (parent) reveal(parent)
+    setFlash(path)
+    window.clearTimeout(flashTimer.current)
+    flashTimer.current = window.setTimeout(() => setFlash(null), 2500)
+  }
   const deletePage = async () => {
     if (!page || !window.confirm(tr('Chuyển “{path}” vào thùng rác?', { path: page.path }))) return
     window.clearTimeout(timer.current)
@@ -807,7 +817,7 @@ export function App() {
             <span className="nodeicon" aria-hidden="true">{d.icon ?? '▦'}</span>{d.name}
           </button>
         ))}
-        <FileTree nodes={tree} active={page?.path ?? textPath} openDirs={openDirs} onToggle={toggleDir} onOpen={openNode} onMenu={showMenu} onMove={(from, to) => void moveTo(from, to)} onCopy={(from, to) => void copyTo(from, to)} />
+        <FileTree nodes={tree} active={page?.path ?? textPath} openDirs={openDirs} onToggle={toggleDir} onOpen={openNode} onMenu={showMenu} onMove={(from, to) => void moveTo(from, to)} onCopy={(from, to) => void copyTo(from, to)} flash={flash} />
         <div className="side-gap" onContextMenu={(e) => showMenu(e, null)} />
         <div style={{ marginTop: 'auto' }} className="side-foot">
           {!web && inOneDrive !== null && (
@@ -880,7 +890,7 @@ export function App() {
                   </details>
                 </div>
               )}
-              <Editor key={page.key ?? page.path} initial={page.body} pagePath={page.path} readOnly={!!page.hkb?.readonly} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
+              <Editor key={page.key ?? page.path} initial={page.body} pagePath={page.path} readOnly={!!page.hkb?.readonly} linkStyle={linkStyle} opts={editorOpts} keymap={keymap} onNewDatabase={(insert) => setNewDbFor(() => insert)} onOpenDatabase={openDatabase} onReveal={revealItem} threads={threads} onThread={(id) => { setFocusThread(id); setShowComments(true) }} onComment={() => { setShowComments(true); localStorage.setItem('showComments', '1'); setCompose((n) => n + 1) }} onNavigate={open} onPickPage={(insert) => { setPicker(() => insert); setSearching(true) }} onMessage={setStatus} onChange={onChange} onSelect={setSelection} onOutline={setOutline} onEditor={setTiptap} />
             </div>
             {right.open && <div className="resizer" role="separator" aria-orientation="vertical" aria-label={tr('Kéo để đổi độ rộng')} title={tr('Kéo để đổi độ rộng, bấm đúp để về mặc định')} aria-valuenow={right.width} aria-valuemin={right.min} aria-valuemax={right.max} tabIndex={0} onPointerDown={right.startDrag} onKeyDown={right.onKey} onDoubleClick={right.reset} />}
             {right.open && <div className="rightcol" style={{ width: right.width }}>

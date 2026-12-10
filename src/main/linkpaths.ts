@@ -17,10 +17,12 @@ const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) :
 
 /** Root-relative path that an href written inside `pageRel` points to. */
 export function resolveFromPage(pageRel: string, href: string): string | null {
-  let h = href
-  try { h = decodeURI(href) } catch { /* keep as written */ }
-  h = h.split('#')[0].split('?')[0]
-  if (!h || /^[a-z][a-z0-9+.-]*:/i.test(h) || h.startsWith('/') || h.startsWith('\\')) return null
+  // the fragment and query go first, while # and ? are still the separators (a %23 in a name is part of it)
+  const raw = href.split('#')[0].split('?')[0]
+  if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('/') || raw.startsWith('\\')) return null
+  // each part on its own: decodeURI would leave %2B (+), %23 (#), %26 (&)… encoded, and miss the file
+  const h = raw.split('/').map((part) => { try { return decodeURIComponent(part) } catch { return part } }).join('/')
+  if (h.startsWith('/') || h.startsWith('\\')) return null
   const dir = dirOf(pageRel)
   return normalizeRel(dir ? `${dir}/${h}` : h)
 }

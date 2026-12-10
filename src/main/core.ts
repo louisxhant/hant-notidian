@@ -17,7 +17,7 @@ import { copyWorkspace, createWorkspace, oneDriveFolders } from './workspaceops'
 import { moveToTrash, listTrash, restore, purge, purgeExpired } from './trash'
 import { journalPath } from './journal'
 import { safeJoin, listPages, readPage, writePage, createPage, readRaw } from './workspace'
-import { listTree, readText, writeText, createFile, moveEntry, copyEntry, realInside, type TextFormat } from './files'
+import { listTree, readText, writeText, createFile, moveEntry, copyEntry, entryKind, realInside, type TextFormat } from './files'
 import { listDatabases, createDatabase, readDatabase, addRow, updateCell, pressButton, deleteRow, updateSchema, updateSettings, renameColumnKey, deleteDatabase, type Schema, type Column } from './databases'
 import { toCsv, createDatabaseFromCsv, importCsvRows, validateRows, listRowTemplates, saveRowTemplate, deleteRowTemplate } from './dbtools'
 import { createSnapshot, snapshotIfDue, listSnapshots, restoreSnapshot } from './snapshot'
@@ -77,6 +77,12 @@ export interface Core {
  * workspace can bring files in from another machine, and they carry no Mark-of-the-Web, so Windows would not warn.
  */
 export const OPENABLE = /\.(png|jpe?g|gif|webp|bmp|ico|heic|avif|tiff?|svg|pdf|epub|txt|csv|tsv|md|json|log|ya?ml|xml|docx|xlsx|pptx|odt|ods|odp|mp3|wav|ogg|oga|m4a|flac|aac|opus|mp4|m4v|webm|mov|mkv|avi|zip|7z|rar|gz|tar)$/i
+
+/** shell.openPath answers with an error message instead of failing: make it fail, so the page can say so. */
+function failed(r: unknown): string {
+  if (typeof r === 'string' && r) throw new Error(`Không mở được: ${r}`)
+  return ''
+}
 
 /** The workspace operations behind the page's `window.api`, shared by the Electron app and the web server. */
 export function createCore(host: Host): Core {
@@ -188,12 +194,14 @@ export function createCore(host: Host): Core {
       return host.openExternal(url)
     },
     'shell:openFile': async (rel: string) => {
-      // only open documents/images from the workspace, never programs or scripts
-      if (!OPENABLE.test(rel)) throw new Error('Không mở loại tệp này bằng ứng dụng ngoài')
+      const kind = await entryKind(need(), rel)
+      if (!kind) throw new Error(`Không tìm thấy “${rel}” trong workspace`)
       const real = await realInside(need(), rel, true) // a link named x.png must not hand the system something else
-      if (!OPENABLE.test(real)) throw new Error('Không mở loại tệp này bằng ứng dụng ngoài')
-      return host.openPath(real)
+      // a folder opens in the file manager; of files only documents/images, never programs or scripts
+      if (kind === 'file' && (!OPENABLE.test(rel) || !OPENABLE.test(real))) throw new Error('Không mở loại tệp này bằng ứng dụng ngoài')
+      return failed(await host.openPath(real))
     },
+    'files:kind': (rel: string) => entryKind(need(), rel),
     'workspace:current': () => root,
     'workspace:recent': async () => (host.fixedWorkspace ? (root ? [root] : []) : existingOnly(await loadRecent(recentFile()))),
     'workspace:open': async (ws: string) => {
@@ -231,7 +239,10 @@ export function createCore(host: Host): Core {
       await exclusive(() => open(dir))
       return dir
     },
-    'shell:reveal': (rel: string) => host.showItem(safeJoin(need(), rel)),
+    'shell:reveal': async (rel: string) => {
+      if (!(await entryKind(need(), rel))) throw new Error(`Không tìm thấy “${rel}” trong workspace`)
+      return host.showItem(await realInside(need(), rel, true))
+    },
     'pages:delete': (rel: string) => exclusive(() => ownWrite(rel, () => moveToTrash(need(), rel))),
     'trash:list': () => listTrash(need()),
     'trash:restore': (id: string) => exclusive(() => restore(need(), id)),

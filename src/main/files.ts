@@ -95,6 +95,14 @@ export async function realInside(root: string, rel: string, linked = false): Pro
   return real
 }
 
+/** What a page's link points at: a folder, a file, or nothing there (gone, outside the workspace, hidden). */
+export async function entryKind(root: string, rel: string): Promise<'dir' | 'file' | null> {
+  try {
+    const st = await fs.stat(await realInside(root, rel, true))
+    return st.isDirectory() ? 'dir' : 'file'
+  } catch { return null }
+}
+
 /**
  * For a file a page links to (opened with the system's app, served by the web server): a hidden folder such as
  * .attachments/ (some wiki exports keep images there) is fine, but never the app's own .workspace, a .git folder, or a
