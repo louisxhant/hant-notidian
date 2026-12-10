@@ -76,6 +76,16 @@ describe('web server', () => {
     expect(hidden.status).toBe(403)
     const out = await fetch(`${srv.url()}/files/..%2F..%2Fetc%2Fx.png`, { headers: { 'X-Notidian-Key': KEY } })
     expect(out.status).toBe(403)
+    // an attachments folder an export keeps hidden is served; a hidden file or a .git folder never is
+    mkdirSync(join(ws, '.attachments'))
+    mkdirSync(join(ws, '.git'))
+    writeFileSync(join(ws, '.attachments', 'h.png'), png)
+    writeFileSync(join(ws, '.env'), 'KEY=x')
+    writeFileSync(join(ws, '.git', 'x.png'), png)
+    const get = (p: string) => fetch(`${srv.url()}/files/${p}`, { headers: { 'X-Notidian-Key': KEY } }).then((x) => x.status)
+    expect(await get('.attachments/h.png')).toBe(200)
+    expect(await get('.env')).toBe(403)
+    expect(await get('.git/x.png')).toBe(403)
   })
 
   it('serves byte ranges (audio/video seek) and never follows a link out of the workspace', async () => {

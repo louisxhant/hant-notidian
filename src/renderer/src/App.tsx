@@ -180,6 +180,8 @@ export function App() {
    * be saved into the next workspace. `pick` gives the workspace to enter (null: none, the text file is editable again).
    */
   const leaveFor = async (pick: () => Promise<string | null>) => {
+    // a move or rename still running belongs to this workspace: its edits and links must land here, not in the next one
+    if (busy.current) throw new Error(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp'))
     await flush()
     textCtl.current?.pause()
     let r: string | null = null
@@ -187,7 +189,7 @@ export function App() {
     if (r) await enter(r)
     return r
   }
-  const choose = () => leaveFor(() => window.api.chooseWorkspace()).then(() => undefined)
+  const choose = () => leaveFor(() => window.api.chooseWorkspace()).then(() => undefined, (e: Error) => setStatus(e.message))
   const switchTo = async (ws: string) => {
     try {
       await leaveFor(() => window.api.openWorkspace(ws))
@@ -227,6 +229,7 @@ export function App() {
     setView('db')
   }
   const addWorkspace = async () => {
+    if (busy.current) { setStatus(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp')); return }
     await flush()
     setTextPath(null)
     setSwitcher(false)
@@ -373,19 +376,19 @@ export function App() {
       textCtl.current?.pause()
       let to: string | null = null
       try {
-        to = await run()
-        renamed.current = { from, to } // edits typed during or just after it follow the page
-      } finally {
-        moving.current = null
-        textCtl.current?.moved(from, to)
-      }
-      after?.(to)
-      try {
+        try {
+          to = await run()
+          renamed.current = { from, to } // edits typed during or just after it follow the page
+        } finally {
+          moving.current = null
+          textCtl.current?.moved(from, to)
+        }
+        after?.(to)
         await follow(from, to, shown)
       } finally {
-        // even when refreshing failed: the held edit is saved under the new path, links rewritten; then a new page at
-        // the old name keeps its own path
-        try { await flush() } finally { renamed.current = null }
+        // whatever failed (the move itself, or refreshing after it): an edit held meanwhile is saved now, under the new
+        // path with links rewritten when it moved; then a new page at the old name keeps its own path
+        try { await flush() } catch (e) { if (to) throw e } finally { renamed.current = null }
       }
     } finally {
       busy.current = false
@@ -525,7 +528,7 @@ export function App() {
   const followTitle = useCallback((path: string) => {
     window.clearTimeout(titleTimer.current)
     titleTimer.current = window.setTimeout(async () => {
-      if (pending.current) return // still typing: the next save tries again
+      if (pending.current || busy.current) return // still typing, or a move runs: the next save tries again
       try {
         const r = await window.api.syncTitle(path)
         if (r.taken) setStatus(tr('Đã có trang cùng tên, giữ tên file cũ'))

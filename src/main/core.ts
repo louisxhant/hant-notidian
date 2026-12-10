@@ -111,8 +111,8 @@ export function createCore(host: Host): Core {
    * rename too) were just changed by the app,
    * so it does not report them as edits from another machine.
    */
-  async function markOwn(rels: string[]): Promise<void> {
-    if (!watch || !root) return
+  async function markOwn(rels: string[], r: string | null = root): Promise<void> {
+    if (!watch || !root || root !== r) return
     const w = watch
     const all: string[] = []
     const walk = async (rel: string): Promise<void> => {
@@ -125,8 +125,10 @@ export function createCore(host: Host): Core {
   }
 
   /**
-   * Renames, moves and trashing run one at a time (the web server queues them too): a second move must not walk the
-   * pages while the first one is rewriting their links, or read a page the first one is moving.
+   * Renames, moves, trashing, the writes that touch the same pages and rows (title sync, cell edits, restores) and
+   * workspace switches run one at a time (the web server queues every write too): a second move must not walk the
+   * pages while the first one is rewriting their links, a cell edit must not land between a row's read and its rewrite,
+   * and no switch may happen halfway through a move.
    */
   let queue: Promise<unknown> = Promise.resolve()
   const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -136,10 +138,9 @@ export function createCore(host: Host): Core {
   }
 
   /** Point links at a renamed page/folder/database to its new path; these writes are the app's own. */
-  async function relink(from: string, to: string): Promise<void> {
-    if (from === to) return
-    await moveHistory(need(), from, to).catch(() => undefined) // history must not block a rename
-    const r = need()
+  async function relink(from: string, to: string, r: string = need()): Promise<void> {
+    if (from === to || r !== root) return // the workspace in which it moved, never the next one
+    await moveHistory(r, from, to).catch(() => undefined) // history must not block a rename
     // temp file then rename, as every other page and row save: a crash or a lock mid-write leaves no cut-off page
     // a database row keeps the created time its old file's birth time gave it (the rename gives it a new one)
     const write = (rel: string, text: string) => ownWrite(rel, async () => {
@@ -189,7 +190,7 @@ export function createCore(host: Host): Core {
     'shell:openFile': async (rel: string) => {
       // only open documents/images from the workspace, never programs or scripts
       if (!OPENABLE.test(rel)) throw new Error('Không mở loại tệp này bằng ứng dụng ngoài')
-      const real = await realInside(need(), rel) // a link named x.png must not hand the system something else
+      const real = await realInside(need(), rel, true) // a link named x.png must not hand the system something else
       if (!OPENABLE.test(real)) throw new Error('Không mở loại tệp này bằng ứng dụng ngoài')
       return host.openPath(real)
     },
@@ -198,7 +199,7 @@ export function createCore(host: Host): Core {
     'workspace:open': async (ws: string) => {
       fixed()
       if (!(await existingOnly([ws])).length) throw new Error('Thư mục không còn tồn tại')
-      await open(ws)
+      await exclusive(() => open(ws)) // after a move or rename still running in the current one
       return ws
     },
     'workspace:reveal': () => host.openPath(need()),
@@ -212,7 +213,7 @@ export function createCore(host: Host): Core {
       fixed()
       if (!oneDriveFolders().some((d) => d.toLowerCase() === parent.toLowerCase())) throw new Error('Chỉ tạo workspace mới trong thư mục OneDrive đã phát hiện')
       const ws = await createWorkspace(parent, name)
-      await open(ws)
+      await exclusive(() => open(ws)) // after a move or rename still running in the current one
       return ws
     },
     'workspace:move': async (parent?: string) => {
@@ -220,20 +221,20 @@ export function createCore(host: Host): Core {
       const to = parent ?? (await host.pickFolder('Chọn thư mục đích cho workspace'))
       if (!to) return null
       const ws = await copyWorkspace(need(), to)
-      await open(ws)
+      await exclusive(() => open(ws)) // after a move or rename still running in the current one
       return ws
     },
     'workspace:choose': async () => {
       fixed()
       const dir = await host.pickFolder('Chọn thư mục workspace (trong OneDrive)')
       if (!dir) return null
-      await open(dir)
+      await exclusive(() => open(dir))
       return dir
     },
     'shell:reveal': (rel: string) => host.showItem(safeJoin(need(), rel)),
     'pages:delete': (rel: string) => exclusive(() => ownWrite(rel, () => moveToTrash(need(), rel))),
     'trash:list': () => listTrash(need()),
-    'trash:restore': (id: string) => restore(need(), id),
+    'trash:restore': (id: string) => exclusive(() => restore(need(), id)),
     'trash:purge': (id: string) => purge(need(), id),
     'journal:open': async () => {
       const rel = journalPath(new Date())
@@ -255,9 +256,10 @@ export function createCore(host: Host): Core {
     },
     'files:create': (rel: string) => ownWrite(rel, () => createFile(need(), rel)),
     'files:move': (rel: string, toDir: string) => exclusive(async () => {
-      const to = await moveEntry(need(), rel, toDir)
-      await markOwn([rel, to])
-      await relink(rel, to).catch(() => undefined) // the move already happened: the page must follow it, links or not
+      const r = need()
+      const to = await moveEntry(r, rel, toDir)
+      await markOwn([rel, to], r)
+      await relink(rel, to, r).catch(() => undefined) // the move already happened: the page must follow it, links or not
       return to
     }),
     'pages:read': (rel: string) => readPage(need(), rel),
@@ -267,7 +269,7 @@ export function createCore(host: Host): Core {
     },
     'history:list': (rel: string) => listVersions(need(), rel),
     'history:read': (rel: string, id: string) => readVersion(need(), rel, id),
-    'history:restore': (rel: string, id: string) => ownWrite(rel, () => restoreVersion(need(), rel, id)),
+    'history:restore': (rel: string, id: string) => exclusive(() => ownWrite(rel, () => restoreVersion(need(), rel, id))),
     'sync:onedrive': () => oneDriveInfo(need()),
     'sync:status': () => syncStatus(need(), join(host.dataDir, 'index')),
     'pages:create': async (rel: string) => {
@@ -279,16 +281,17 @@ export function createCore(host: Host): Core {
     'conflicts:resolve': (c: Conflict, how: Resolution, merged?: string) => resolveConflict(need(), c, how, merged),
     'db:list': () => listDatabasesWithIcons(need()),
     'pages:relinkPending': (from: string, to: string, page: string, text: string) => relinkPending(need(), from, to, page, text),
-    'pages:syncTitle': async (rel: string) => {
-      const r = await ownWrite(rel, () => syncTitle(need(), rel))
-      if (r.renamed) { await markOwn([rel, r.path]); await relink(rel, r.path) }
+    'pages:syncTitle': (rel: string) => exclusive(async () => {
+      const ws = need()
+      const r = await ownWrite(rel, () => syncTitle(ws, rel))
+      if (r.renamed) { await markOwn([rel, r.path], ws); await relink(rel, r.path, ws) }
       return r
-    },
-    'pages:rename': (rel: string, name: string) => exclusive(async () => { const to = await renameEntry(need(), rel, name); await markOwn([rel, to]); await relink(rel, to).catch(() => undefined); return to }),
+    }),
+    'pages:rename': (rel: string, name: string) => exclusive(async () => { const r = need(); const to = await renameEntry(r, rel, name); await markOwn([rel, to], r); await relink(rel, to, r).catch(() => undefined); return to }),
     'pages:duplicate': async (rel: string) => { const to = await duplicatePage(need(), rel); await markOwn([to]); return to },
     'pages:setIcon': (rel: string, icon: string) => ownWrite(rel, () => setPageIcon(need(), rel, icon)),
     'db:setIcon': (rel: string, icon: string) => setDatabaseIcon(need(), rel, icon),
-    'db:rename': (rel: string, name: string) => exclusive(async () => { const to = await renameDatabase(need(), rel, name); await markOwn([rel, to]); await relink(rel, to); return to }),
+    'db:rename': (rel: string, name: string) => exclusive(async () => { const r = need(); const to = await renameDatabase(r, rel, name); await markOwn([rel, to], r); await relink(rel, to, r); return to }),
     'folders:create': (rel: string) => createFolder(need(), rel),
     'db:create': (schema: Schema) => createDatabase(need(), schema),
     'db:read': (rel: string) => readDatabase(need(), rel),
@@ -316,14 +319,14 @@ export function createCore(host: Host): Core {
       const made = await createDatabaseFromCsv(need(), name?.trim() || 'Nhập CSV', text)
       return { path: made.path, rows: made.rows, skipped: [] as string[], ambiguous: [] as string[], unmatched: [] as string[] }
     },
-    'db:updateCell': async (rel: string, id: string, col: string, v: unknown) => {
+    'db:updateCell': (rel: string, id: string, col: string, v: unknown) => exclusive(async () => {
       const naming = (await readConfig(need())).fileNaming
       const row = `${rel}/${id}.md`
       const next = await ownWrite(row, () => updateCell(need(), rel, id, col, v, naming))
       // a title edit can rename the row file: both names are the app's own change, not another machine's
       if (next !== id) await markOwn([row, `${rel}/${next}.md`])
       return next
-    },
+    }),
     'db:pressButton': async (rel: string, id: string, col: string) => pressButton(need(), rel, id, col, (await readConfig(need())).fileNaming),
     'db:deleteRow': (rel: string, id: string) => deleteRow(need(), rel, id),
     'search:query': async (q: string) => {

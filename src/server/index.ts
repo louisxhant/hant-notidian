@@ -11,7 +11,7 @@ import { homedir, userInfo } from 'os'
 import { extname, join, resolve, sep } from 'path'
 import { createCore, type Core, type Host } from '../main/core'
 import { safeJoin } from '../main/workspace'
-import { realInside } from '../main/files'
+import { realInside, appDataRefused } from '../main/files'
 import { createMirror, httpApi, MIRROR, type Mirror } from './hkb'
 
 export interface ServerConfig {
@@ -57,7 +57,7 @@ const TYPES: Record<string, string> = {
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime'
 }
 /** Workspace files the page may load or download: any file outside hidden folders (.workspace, .git…). */
-const SERVABLE = (rel: string) => !rel.split('/').some((p) => !p || p.startsWith('.'))
+const SERVABLE = (rel: string) => { try { appDataRefused(rel); return !rel.split('/').some((p) => !p || p === '.' || p === '..') } catch { return false } }
 /** Shown in the browser's own viewer; every other file is downloaded (sandboxed either way). */
 const INLINE = /\.(png|jpe?g|gif|webp|svg|pdf|txt|mp3|wav|ogg|m4a|mp4|webm|mov)$/i
 const DOWNLOAD_TTL = 10 * 60_000
@@ -308,7 +308,7 @@ export async function startServer(cfg: ServerConfig): Promise<WebServer> {
       try { abs = safeJoin(cfg.workspace, rel) } catch { return send(res, 403, { error: 'Forbidden' }) }
       // a link inside the workspace must not reach a file outside it (the same check as the text editor's)
       if (!(await fsp.stat(abs).catch(() => null))) return send(res, 404, { error: 'Not found' })
-      if (!(await realInside(cfg.workspace, rel).then(() => true, () => false))) return send(res, 403, { error: 'Forbidden' })
+      if (!(await realInside(cfg.workspace, rel, true).then(() => true, () => false))) return send(res, 403, { error: 'Forbidden' })
       return serveFile(res, abs, { workspace: true, range: typeof req.headers.range === 'string' ? req.headers.range : undefined, ...(INLINE.test(rel) ? {} : { download: rel.split('/').pop()! }) })
     }
     const dl = /^\/download\/([\w-]+)\//.exec(path)

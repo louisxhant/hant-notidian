@@ -83,14 +83,25 @@ export class ChangedOnDisk extends Error {
  * The real file behind `rel` (links followed), which must lie inside the workspace: a link in a synced folder must not
  * reach a file outside it. Throws otherwise.
  */
-export async function realInside(root: string, rel: string): Promise<string> {
+export async function realInside(root: string, rel: string, linked = false): Promise<string> {
   const file = safeJoin(root, rel) // outside the workspace: refused first, as such
-  hiddenRefused(rel)
+  const refuse = linked ? appDataRefused : hiddenRefused
+  refuse(rel)
   const [real, top] = await Promise.all([fs.realpath(file), fs.realpath(root).catch(() => resolve(root))])
   const r = relative(top, real)
   if (!r || r.startsWith('..') || isAbsolute(r)) throw new Error('Đường dẫn nằm ngoài workspace')
-  hiddenRefused(r) // a link to .workspace/… is as hidden as the path itself
+  refuse(r) // a link to .workspace/… is as hidden as the path itself
   return real
+}
+
+/**
+ * For a file a page links to (opened with the system's app, served by the web server): a hidden folder such as
+ * .attachments/ (some wiki exports keep images there) is fine, but never the app's own .workspace, a .git folder, or a
+ * hidden file (.env…).
+ */
+export function appDataRefused(rel: string): void {
+  const parts = rel.split(/[\\/]/)
+  if (parts.some((s) => /^\.(workspace|git)$/i.test(s)) || (parts[parts.length - 1] ?? '').startsWith('.')) throw new Error('Không dùng được tệp hoặc thư mục ẩn')
 }
 
 /** Hidden files and folders (.workspace with the app's config, history and trash; .git…) are never touched from the tree. */
