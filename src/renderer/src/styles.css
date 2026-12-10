@@ -23,6 +23,17 @@ body { margin:0; font:var(--fs)/1.5 'Inter Variable', Inter, system-ui, sans-ser
 .conflict button { padding:8px 12px; border:1px solid var(--line); background:var(--bg); border-radius:8px; font:inherit; cursor:pointer; min-height:36px; margin-top:8px }
 .conflict .cols { display:grid; grid-template-columns:1fr 1fr; gap:16px }
 .conflict pre { background:var(--side); padding:12px; border-radius:8px; white-space:pre-wrap; max-height:260px; overflow:auto }
+.conflict .diff { margin-bottom:16px }
+.conflict .hunk { border:1px solid var(--line); border-radius:8px; overflow:hidden; margin:8px 0; font-family:'JetBrains Mono', ui-monospace, monospace; font-size:12.5px; max-height:420px; overflow-y:auto }
+.conflict .hunk-head { background:var(--side); padding:4px 10px; font-family:inherit; color:var(--muted); border-bottom:1px solid var(--line) }
+.conflict .dl { display:grid; grid-template-columns:3.5em 3.5em 1.5em 1fr; line-height:1.55 }
+.conflict .dl .ln { text-align:right; padding-right:8px; color:var(--muted); user-select:none }
+.conflict .dl .sg { text-align:center; user-select:none }
+.conflict .dl .tx { white-space:pre-wrap; word-break:break-word; padding-right:8px }
+.conflict .dl.del { background:var(--danger-bg) }
+.conflict .dl.add { background:var(--ok-bg) }
+.conflict .sg.del, .conflict .dl.del .sg { color:var(--danger); font-weight:700 }
+.conflict .sg.add, .conflict .dl.add .sg { color:var(--ok); font-weight:700 }
 .dbview table { width:100%; border-collapse:collapse; margin-bottom:12px }
 .dbview th { text-align:left; font-size:12px; color:var(--muted); font-weight:600; border-bottom:1px solid var(--line); padding:6px }
 .dbview td { border-bottom:1px solid var(--line); padding:2px 4px }
