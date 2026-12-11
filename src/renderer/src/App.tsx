@@ -133,6 +133,7 @@ export function App() {
   // a workspace switch runs (hant-notidian#106): the text shown while it loads, null when none
   const [switching, setSwitching] = useState<string | null>(null)
   const switchingNow = useRef(false)
+  const [switchSlow, setSwitchSlow] = useState(false) // the switch takes over 15 s: the cover offers a reload
   const inFollow = useRef(false)
   const nav = useRef(0) // counts what the user opened (page, file, database, view): a late default must not replace it
   const writing = useRef<Promise<void>>(Promise.resolve())
@@ -158,6 +159,9 @@ export function App() {
     // (any page: one that links to what is moving gets its links rewritten on disk meanwhile, and this text, saved
     // now, would bring the old links back; afterwards it gets the same rewrite through relinkPending)
     if (p && m) return
+    // nothing left to save here, but another flush may have just taken the edit and still be writing it: wait for
+    // that write too, so a caller that goes on (a switch, a row change after beforeChange) never overtakes it
+    if (!p) { await writing.current; return }
     pending.current = null
     // an edit queued under a path that was just renamed belongs to the page's new path
     const r = renamed.current
@@ -228,6 +232,9 @@ export function App() {
     try {
       setSwitching(name !== undefined ? tr('Đang mở workspace {name}…', { name }) : working ?? tr('Đang mở workspace…'))
       await flush()
+      // a row title or property saved on that blur sends its write only after its own flush (beforeChange): let it go
+      // out now, before the main process changes root
+      await new Promise((ok) => window.setTimeout(ok, 0))
       textCtl.current?.pause()
       let r: string | null = null
       try { r = await pick() } finally { if (!r) textCtl.current?.moved('', null) }
@@ -825,22 +832,27 @@ export function App() {
   // while a workspace loads, no key reaches the old page, tree or shortcuts (the cover takes the mouse)
   useEffect(() => {
     if (switching === null) return
-    // focus already left the page in leaveFor. Reload, devtools and closing the window stay usable (a way out if
-    // loading never ends), but reach no shortcut of the app.
+    // focus already left the page in leaveFor. No key reaches the app; F5 / Ctrl+R reload it (the window has no menu,
+    // so nothing else would), a way out if loading never ends; Alt+F4 still closes it. After 15 s the cover offers a
+    // reload button too.
     const stop = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
-      const ctrl = e.ctrlKey || e.metaKey
-      const system = k === 'f5' || k === 'f12' || (ctrl && k === 'r') || (ctrl && e.shiftKey && k === 'i') || (e.altKey && k === 'f4')
-      if (!system) e.preventDefault()
+      const reload = k === 'f5' || ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === 'r')
+      if (!(e.altKey && k === 'f4')) e.preventDefault()
       e.stopImmediatePropagation()
+      if (reload && !e.repeat) window.location.reload()
     }
     window.addEventListener('keydown', stop, true)
-    return () => window.removeEventListener('keydown', stop, true)
+    const slow = window.setTimeout(() => setSwitchSlow(true), 15000)
+    return () => { window.removeEventListener('keydown', stop, true); window.clearTimeout(slow); setSwitchSlow(false) }
   }, [switching !== null])  // eslint-disable-line react-hooks/exhaustive-deps
 
   const switchCover = switching !== null && (
     <div className="overlay switching" role="status" aria-live="polite">
-      <div className="switchbox"><span className="spinner" aria-hidden="true" />{switching}</div>
+      <div className="switchbox">
+        <span className="spinner" aria-hidden="true" />{switching}
+        {switchSlow && <button onClick={() => window.location.reload()}>{tr('Tải lại')}</button>}
+      </div>
     </div>
   )
 
