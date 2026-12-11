@@ -1,0 +1,146 @@
+import { mergeAttributes } from '@tiptap/core'
+import Image from '@tiptap/extension-image'
+import type { Node as PMNode } from '@tiptap/pm/model'
+import { tr } from './i18n'
+
+/** Narrowest width an image can be dragged to, in pixels. */
+export const MIN_IMAGE_WIDTH = 32
+
+/**
+ * Alt text and display width of an image written Obsidian style: `![alt|300](src)` is 300px wide
+ * (`|300x200` also reads as 300px wide; the height follows the image's own proportions).
+ */
+export function splitAlt(raw: string | null | undefined): { alt: string; width: number | null } {
+  const s = String(raw ?? '')
+  const m = /^(.*?)\s*\|\s*(\d{1,5})(?:x\d{1,5})?$/.exec(s)
+  if (!m) return { alt: s, width: null }
+  const w = Number(m[2])
+  return w > 0 ? { alt: m[1], width: w } : { alt: s, width: null }
+}
+
+/** A width in pixels from an HTML `width` attribute; percentages and other units are not pixels. */
+const pxWidth = (v: string | null): number | null => (v && /^\s*\d{1,5}\s*(px)?\s*$/i.test(v) ? Number.parseInt(v, 10) || null : null)
+
+/**
+ * Block-level image with its own serializer: tiptap-markdown's inline-image output can merge the surrounding
+ * paragraph into the previous heading, so images are written as their own block followed by a blank line.
+ * `src` stays relative in the document and the .md file; only the DOM gets the loadable URL from `url`.
+ * In the editor an image has a handle on its right edge: drag it to change the width (kept in the file as
+ * `![alt|300](src)`), double-click it to go back to the image's own size.
+ */
+export function makeImage(url: (src: string) => string) {
+  return Image.extend({
+    addAttributes() {
+      return {
+        ...this.parent?.(),
+        alt: { default: null, parseHTML: (el: HTMLElement) => (el.hasAttribute('alt') ? splitAlt(el.getAttribute('alt')).alt : null) },
+        width: {
+          default: null,
+          parseHTML: (el: HTMLElement) => pxWidth(el.getAttribute('width')) ?? splitAlt(el.getAttribute('alt')).width,
+          renderHTML: (attrs: { width?: number | null }) => (attrs.width ? { width: String(attrs.width) } : {})
+        },
+        // the height follows the width; a height pasted with an image would stretch it
+        height: { default: null, parseHTML: () => null, renderHTML: () => ({}) }
+      }
+    },
+    renderHTML({ HTMLAttributes }) {
+      return ['img', mergeAttributes(HTMLAttributes, { src: url(String(HTMLAttributes.src ?? '')) })]
+    },
+    addStorage() {
+      return {
+        markdown: {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          serialize(state: any, node: PMNode) {
+            const w = Number(node.attrs.width) > 0 ? `|${Math.round(Number(node.attrs.width))}` : ''
+            const alt = String(node.attrs.alt ?? '').replace(/[[\]]/g, '\\$&')
+            const src = String(node.attrs.src ?? '').replace(/[()]/g, '\\$&')
+            state.write(`![${alt}${w}](${src})`)
+            state.closeBlock(node)
+          },
+          parse: {}
+        }
+      }
+    },
+    addNodeView() {
+      return ({ node, getPos, editor }) => {
+        let cur = node
+        const box = document.createElement('div')
+        box.className = 'imgbox'
+        const frame = document.createElement('span')
+        frame.className = 'imgframe'
+        const img = document.createElement('img')
+        img.draggable = false
+        const handle = document.createElement('span')
+        handle.className = 'imghandle'
+        handle.contentEditable = 'false'
+        handle.title = tr('Kéo để đổi độ rộng, bấm đúp để về mặc định')
+        frame.append(img, handle)
+        box.append(frame)
+
+        const show = (n: PMNode) => {
+          const src = url(String(n.attrs.src ?? ''))
+          if (img.getAttribute('src') !== src) img.setAttribute('src', src)
+          for (const k of ['alt', 'title'] as const) {
+            if (n.attrs[k]) img.setAttribute(k, String(n.attrs[k]))
+            else img.removeAttribute(k)
+          }
+          img.style.width = n.attrs.width ? `${n.attrs.width}px` : ''
+        }
+        show(cur)
+
+        const commit = (width: number | null) => {
+          const pos = getPos()
+          if (typeof pos !== 'number' || cur.attrs.width === width) return
+          editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...cur.attrs, width }))
+        }
+
+        handle.addEventListener('pointerdown', (ev) => {
+          if (!editor.isEditable || ev.button !== 0) return
+          ev.preventDefault()
+          ev.stopPropagation()
+          const startX = ev.clientX
+          const startW = img.getBoundingClientRect().width
+          // as wide as the space the image sits in (a page, a table cell), never wider
+          const maxW = Math.max(MIN_IMAGE_WIDTH, box.clientWidth || startW)
+          let w = startW
+          box.classList.add('resizing')
+          handle.setPointerCapture(ev.pointerId)
+          const move = (m: PointerEvent) => {
+            w = Math.min(maxW, Math.max(MIN_IMAGE_WIDTH, startW + m.clientX - startX))
+            img.style.width = `${w}px`
+          }
+          const up = () => {
+            handle.removeEventListener('pointermove', move)
+            handle.removeEventListener('pointerup', up)
+            handle.removeEventListener('pointercancel', up)
+            box.classList.remove('resizing')
+            if (Math.abs(w - startW) < 1) { show(cur); return }
+            commit(Math.round(w))
+          }
+          handle.addEventListener('pointermove', move)
+          handle.addEventListener('pointerup', up)
+          handle.addEventListener('pointercancel', up)
+        })
+        handle.addEventListener('dblclick', (ev) => {
+          ev.preventDefault()
+          ev.stopPropagation()
+          if (editor.isEditable) commit(null)
+        })
+        handle.addEventListener('dragstart', (ev) => ev.preventDefault())
+
+        return {
+          dom: box,
+          update: (n: PMNode) => {
+            if (n.type !== cur.type) return false
+            cur = n
+            show(n)
+            return true
+          },
+          // events on the handle belong to the handle: no selection, no node drag
+          stopEvent: (ev: Event) => ev.target === handle,
+          ignoreMutation: () => true
+        }
+      }
+    }
+  })
+}

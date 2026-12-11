@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest'
 import { Editor as TipTap } from '@tiptap/core'
+import { DOMParser as PMDOMParser } from '@tiptap/pm/model'
 import { makeExtensions, outlineOf, toMarkdown, filterCommands, GROUPS, setBlockType, blockTypeOf, addBelow, insertPlain, fileLink } from './Editor'
 import { foldKey, isClosed } from './blocks'
 import { alignColumn } from './table'
@@ -108,6 +109,52 @@ describe('images never corrupt the surrounding markdown', () => {
     const e = make('x')
     e.chain().setImage({ src: 'a(1).png', alt: 'b[2]' }).run()
     expect(md(e)).toContain('![b\\[2\\]](a\\(1\\).png)')
+  })
+})
+
+describe('image width', () => {
+  const imgs = (e: TipTap) => { const out: any[] = []; e.state.doc.descendants((n) => { if (n.type.name === 'image') out.push(n.attrs) }); return out }
+  it('reads ![alt|300](src) as a 300px wide image and writes it back the same', () => {
+    const e = make('![ảnh|300](assets/a.png)')
+    expect(imgs(e)[0]).toMatchObject({ alt: 'ảnh', width: 300, src: 'assets/a.png' })
+    expect(md(e)).toContain('![ảnh|300](assets/a.png)')
+    expect(md(make(md(e)))).toBe(md(e))
+  })
+  it('reads |300x200 as 300px wide', () => {
+    expect(imgs(make('![a|300x200](x.png)'))[0]).toMatchObject({ alt: 'a', width: 300 })
+  })
+  it('leaves images without a width as they were', () => {
+    const e = make('![a](x.png)')
+    expect(imgs(e)[0].width).toBeNull()
+    expect(md(e)).toContain('![a](x.png)')
+  })
+  it('a changed width is saved, and removing it goes back to the plain form', () => {
+    const e = make('![a](x.png)')
+    const at = () => { let p = -1; e.state.doc.descendants((n, pos) => { if (n.type.name === 'image') p = pos }); return p }
+    e.view.dispatch(e.state.tr.setNodeMarkup(at(), undefined, { ...imgs(e)[0], width: 240 }))
+    expect(md(e)).toContain('![a|240](x.png)')
+    expect(e.getHTML()).toContain('width="240"')
+    e.view.dispatch(e.state.tr.setNodeMarkup(at(), undefined, { ...imgs(e)[0], width: null }))
+    expect(md(e)).toContain('![a](x.png)')
+  })
+  it('a sized image in a table cell keeps the table intact', () => {
+    const e = make('| a | b |\n| --- | --- |\n| ![ảnh\\|120](anh.png) | c |')
+    expect(imgs(e)[0]).toMatchObject({ alt: 'ảnh', width: 120 })
+    const saved = md(e)
+    expect(saved).toContain('![ảnh\\|120](anh.png)')
+    const again = make(saved)
+    expect(imgs(again)[0]).toMatchObject({ alt: 'ảnh', width: 120 })
+    expect(again.getText()).toContain('c')
+  })
+  it('a pasted percentage width is not taken as pixels', () => {
+    const e = make('x')
+    const div = document.createElement('div')
+    div.innerHTML = '<img src="x.png" width="50%" height="20"><img src="y.png" width="200">'
+    const doc = PMDOMParser.fromSchema(e.schema).parse(div)
+    const got: any[] = []
+    doc.descendants((n) => { if (n.type.name === 'image') got.push(n.attrs) })
+    expect(got[0]).toMatchObject({ width: null, height: null })
+    expect(got[1]).toMatchObject({ width: 200 })
   })
 })
 
