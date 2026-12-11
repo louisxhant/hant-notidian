@@ -220,8 +220,11 @@ export function App() {
     if (switchingNow.current) throw new Error(tr('Đang mở workspace: đợi xong rồi làm tiếp'))
     // from here until the next workspace is loaded, the old tree, databases and page are still on screen, and the main
     // process may already have the new root (choose, move and create open it inside `pick`): a cover blocks them from
-    // the start (hant-notidian#106). A folder dialog is a native modal, above the cover.
+    // the start (hant-notidian#106). The folder dialog is modal to the app window (main passes it as the parent).
     switchingNow.current = true
+    // focus leaves the old page now, before flush(): no IME text can reach its editor under the cover, and the
+    // onBlur saves this fires (row title, property) go out before the switch, still to the old root
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
     try {
       setSwitching(name !== undefined ? tr('Đang mở workspace {name}…', { name }) : working ?? tr('Đang mở workspace…'))
       await flush()
@@ -324,6 +327,11 @@ export function App() {
       setStatus((e as Error).message)
     }
   }
+  /** The host of an HKB address as typed (how the switcher shows it, without scheme or path); the text itself if unparsable. */
+  const hostOf = (url: string) => {
+    const t = url.trim()
+    try { return new URL(t.includes('://') ? t : `https://${t}`).host } catch { return t }
+  }
   /** Sign in to the HKB at this address, then open its workspace (hant-notidian#104); the error goes to the form. */
   const addHkb = async (url: string) => {
     // the browser wait (minutes) happens first, with nothing paused; only the switch itself leaves this workspace
@@ -334,7 +342,7 @@ export function App() {
     if (rootNow.current && viewNow.current !== 'onboarding') { setStatus(tr('Đã thêm HKB vào danh sách workspace.')); return }
     try {
       // `places` here is from before the sign-in: a new HKB is not in it yet, so name it by the address typed
-      await leaveFor(() => window.api.openWorkspace(ws), `HKB · ${url.trim().replace(/^https:\/\//, '').replace(/\/+$/, '')}`)
+      await leaveFor(() => window.api.openWorkspace(ws), `HKB · ${hostOf(url)}`)
     } catch (e) {
       setStatus((e as Error).message)
       throw e
@@ -817,13 +825,13 @@ export function App() {
   // while a workspace loads, no key reaches the old page, tree or shortcuts (the cover takes the mouse)
   useEffect(() => {
     if (switching === null) return
-    // no blur(): it would fire onBlur saves (row title, property, settings) that flush() does not wait for, racing the
-    // root change. Reload, devtools and closing the window stay usable, a way out if loading never ends.
+    // focus already left the page in leaveFor. Reload, devtools and closing the window stay usable (a way out if
+    // loading never ends), but reach no shortcut of the app.
     const stop = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
       const ctrl = e.ctrlKey || e.metaKey
-      if (k === 'f5' || k === 'f12' || (ctrl && k === 'r') || (ctrl && e.shiftKey && k === 'i') || (e.altKey && k === 'f4')) return
-      e.preventDefault()
+      const system = k === 'f5' || k === 'f12' || (ctrl && k === 'r') || (ctrl && e.shiftKey && k === 'i') || (e.altKey && k === 'f4')
+      if (!system) e.preventDefault()
       e.stopImmediatePropagation()
     }
     window.addEventListener('keydown', stop, true)
