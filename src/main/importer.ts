@@ -123,7 +123,7 @@ export function convertObsidian(text: string, fromRel: string, byName: Map<strin
       n++
       // ![[p.png|300]] / ![[p.png|300x200]] is a 300px wide image: ![|300](path), as the editor writes it
       const px = size ? /^\s*(\d{1,5})(?:x\d{1,5})?\s*$/.exec(size) : null
-      const alt = px ? `|${px[1]}` : size ?? ''
+      const alt = px ? (Number(px[1]) > 0 ? `|${Number(px[1])}` : '') : size ?? ''
       return `![${alt}](${relFromPage(fromRel, hit)})`
     }
     n++
