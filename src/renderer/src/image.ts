@@ -7,19 +7,34 @@ import { tr } from './i18n'
 export const MIN_IMAGE_WIDTH = 32
 
 /**
+ * `|300` (or `|300x200`) written right after the alt text, with no space before the bar, as Obsidian writes it.
+ * Alt text that ends in a space then `|2024` ("Doanh thu |2024") is just text.
+ */
+const WIDTH_SUFFIX = /^(|.*\S)\|(\d{1,5})(?:x\d{1,5})?$/
+
+/**
  * Alt text and display width of an image written Obsidian style: `![alt|300](src)` is 300px wide
  * (`|300x200` also reads as 300px wide; the height follows the image's own proportions).
  */
 export function splitAlt(raw: string | null | undefined): { alt: string; width: number | null } {
   const s = String(raw ?? '')
-  const m = /^(.*?)\s*\|\s*(\d{1,5})(?:x\d{1,5})?$/.exec(s)
+  const m = WIDTH_SUFFIX.exec(s)
   if (!m) return { alt: s, width: null }
   const w = Number(m[2])
   return w > 0 ? { alt: m[1], width: w } : { alt: s, width: null }
 }
 
-/** A width in pixels from an HTML `width` attribute; percentages and other units are not pixels. */
-const pxWidth = (v: string | null): number | null => (v && /^\s*\d{1,5}\s*(px)?\s*$/i.test(v) ? Number.parseInt(v, 10) || null : null)
+/**
+ * Alt text and width as written in Markdown. Alt text that would itself read as a width (`a|5` with no width set)
+ * gets a space before its last bar, so it reads back as text, not as a 5px wide image.
+ */
+export function joinAlt(alt: string, width: number | null): string {
+  if (width && width > 0) return `${alt}|${Math.round(width)}`
+  return WIDTH_SUFFIX.test(alt) ? alt.replace(/\|(?=[^|]*$)/, ' |') : alt
+}
+
+/** Width kept on the HTML this editor writes (copy and paste between pages); other pages' `width` is not taken. */
+const pxWidth = (v: string | null): number | null => (v && /^\d{1,5}$/.test(v) ? Number(v) || null : null)
 
 /**
  * Block-level image with its own serializer: tiptap-markdown's inline-image output can merge the surrounding
@@ -36,8 +51,8 @@ export function makeImage(url: (src: string) => string) {
         alt: { default: null, parseHTML: (el: HTMLElement) => (el.hasAttribute('alt') ? splitAlt(el.getAttribute('alt')).alt : null) },
         width: {
           default: null,
-          parseHTML: (el: HTMLElement) => pxWidth(el.getAttribute('width')) ?? splitAlt(el.getAttribute('alt')).width,
-          renderHTML: (attrs: { width?: number | null }) => (attrs.width ? { width: String(attrs.width) } : {})
+          parseHTML: (el: HTMLElement) => pxWidth(el.getAttribute('data-width')) ?? splitAlt(el.getAttribute('alt')).width,
+          renderHTML: (attrs: { width?: number | null }) => (attrs.width ? { width: String(attrs.width), 'data-width': String(attrs.width) } : {})
         },
         // the height follows the width; a height pasted with an image would stretch it
         height: { default: null, parseHTML: () => null, renderHTML: () => ({}) }
@@ -51,10 +66,9 @@ export function makeImage(url: (src: string) => string) {
         markdown: {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           serialize(state: any, node: PMNode) {
-            const w = Number(node.attrs.width) > 0 ? `|${Math.round(Number(node.attrs.width))}` : ''
-            const alt = String(node.attrs.alt ?? '').replace(/[[\]]/g, '\\$&')
+            const alt = joinAlt(String(node.attrs.alt ?? ''), Number(node.attrs.width) || null).replace(/[[\]]/g, '\\$&')
             const src = String(node.attrs.src ?? '').replace(/[()]/g, '\\$&')
-            state.write(`![${alt}${w}](${src})`)
+            state.write(`![${alt}](${src})`)
             state.closeBlock(node)
           },
           parse: {}
@@ -100,8 +114,10 @@ export function makeImage(url: (src: string) => string) {
           ev.stopPropagation()
           const startX = ev.clientX
           const startW = img.getBoundingClientRect().width
-          // as wide as the space the image sits in (a page, a table cell), never wider
-          const maxW = Math.max(MIN_IMAGE_WIDTH, box.clientWidth || startW)
+          // as wide as the page, never wider; in a table the cell grows with the image, so the table's
+          // scrolling frame is the limit
+          const room = (box.closest('.tableWrapper') as HTMLElement | null) ?? editor.view.dom
+          const maxW = Math.max(MIN_IMAGE_WIDTH, startW, room.clientWidth || box.clientWidth)
           let w = startW
           box.classList.add('resizing')
           handle.setPointerCapture(ev.pointerId)
@@ -113,6 +129,7 @@ export function makeImage(url: (src: string) => string) {
             handle.removeEventListener('pointermove', move)
             handle.removeEventListener('pointerup', up)
             handle.removeEventListener('pointercancel', up)
+            handle.removeEventListener('lostpointercapture', up)
             box.classList.remove('resizing')
             if (Math.abs(w - startW) < 1) { show(cur); return }
             commit(Math.round(w))
@@ -120,6 +137,7 @@ export function makeImage(url: (src: string) => string) {
           handle.addEventListener('pointermove', move)
           handle.addEventListener('pointerup', up)
           handle.addEventListener('pointercancel', up)
+          handle.addEventListener('lostpointercapture', up)
         })
         handle.addEventListener('dblclick', (ev) => {
           ev.preventDefault()

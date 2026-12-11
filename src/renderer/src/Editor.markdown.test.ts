@@ -149,12 +149,24 @@ describe('image width', () => {
   it('a pasted percentage width is not taken as pixels', () => {
     const e = make('x')
     const div = document.createElement('div')
-    div.innerHTML = '<img src="x.png" width="50%" height="20"><img src="y.png" width="200">'
+    div.innerHTML = '<img src="x.png" width="50%" height="20"><img src="y.png" width="200" data-width="200"><img src="z.png" width="800">'
     const doc = PMDOMParser.fromSchema(e.schema).parse(div)
     const got: any[] = []
     doc.descendants((n) => { if (n.type.name === 'image') got.push(n.attrs) })
     expect(got[0]).toMatchObject({ width: null, height: null })
     expect(got[1]).toMatchObject({ width: 200 })
+    expect(got[2]).toMatchObject({ width: null }) // another page's width is not written into the file
+  })
+  it('alt text that only looks like a width stays text', () => {
+    expect(imgs(make('![Doanh thu | 2024](c.png)'))[0]).toMatchObject({ alt: 'Doanh thu | 2024', width: null })
+    const e = make('x')
+    e.chain().setImage({ src: 'x.png', alt: 'a|5' }).run()
+    const saved = md(e)
+    expect(saved).toContain('![a |5](x.png)')
+    expect(imgs(make(saved))[0]).toMatchObject({ alt: 'a |5', width: null })
+    const w = make('![a|5|300](x.png)')
+    expect(imgs(w)[0]).toMatchObject({ alt: 'a|5', width: 300 })
+    expect(md(w)).toContain('![a|5|300](x.png)')
   })
 })
 
