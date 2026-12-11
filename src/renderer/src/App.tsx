@@ -130,7 +130,7 @@ export function App() {
 
   /** Write a not-yet-saved edit right now (used before switching page or workspace). */
   const busy = useRef(false) // a rename or move runs: one at a time, and navigation waits
-  // a workspace switch runs (hant-notidian#106): the name shown while it loads, null when none
+  // a workspace switch runs (hant-notidian#106): the text shown while it loads, null when none
   const [switching, setSwitching] = useState<string | null>(null)
   const switchingNow = useRef(false)
   const inFollow = useRef(false)
@@ -214,21 +214,22 @@ export function App() {
    * Save the old workspace's pending edits, then hold the open text file while the root changes: nothing typed now may
    * be saved into the next workspace. `pick` gives the workspace to enter (null: none, the text file is editable again).
    */
-  const leaveFor = async (pick: () => Promise<string | null>, label?: string) => {
+  const leaveFor = async (pick: () => Promise<string | null>, name?: string, working?: string) => {
     // a move or rename still running belongs to this workspace: its edits and links must land here, not in the next one
     if (busy.current) throw new Error(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp'))
     if (switchingNow.current) throw new Error(tr('Đang mở workspace: đợi xong rồi làm tiếp'))
-    // from here until the next workspace is loaded, the old tree, databases and page are still on screen under the
-    // new name: a cover blocks them (hant-notidian#106). With no label (a folder dialog first) it shows once picked.
+    // from here until the next workspace is loaded, the old tree, databases and page are still on screen, and the main
+    // process may already have the new root (choose, move and create open it inside `pick`): a cover blocks them from
+    // the start (hant-notidian#106). A folder dialog is a native modal, above the cover.
     switchingNow.current = true
     try {
-      if (label !== undefined) setSwitching(label)
+      setSwitching(name !== undefined ? tr('Đang mở workspace {name}…', { name }) : working ?? tr('Đang mở workspace…'))
       await flush()
       textCtl.current?.pause()
       let r: string | null = null
       try { r = await pick() } finally { if (!r) textCtl.current?.moved('', null) }
       if (r) {
-        setSwitching(label ?? placeLabel({ path: r, inOneDrive: false }).name)
+        setSwitching(tr('Đang mở workspace {name}…', { name: name ?? r }))
         await enter(r)
       }
       return r
@@ -238,14 +239,14 @@ export function App() {
     }
   }
   const choose = () => leaveFor(() => window.api.chooseWorkspace()).then(() => undefined, (e: Error) => setStatus(e.message))
-  /** How the switcher names a workspace, for the loading cover. */
+  /** The workspace as the switcher shows it (an HKB by its address, a folder by its full path), for the loading cover. */
   const labelOf = (ws: string) => {
     const p = places.find((x) => x.path.toLowerCase() === ws.toLowerCase())
-    if (p?.hkb) return `HKB · ${placeLabel(p).detail}`
-    return placeLabel(p ?? { path: ws, inOneDrive: false }).name
+    return p?.hkb ? `HKB · ${placeLabel(p).detail}` : ws
   }
   const switchTo = async (ws: string) => {
-    if (switchingNow.current) return // a second switch (menu, Ctrl+1…9) while one loads is ignored
+    // a second switch (menu, Ctrl+1…9, removing the open HKB) while one loads is not run: say so
+    if (switchingNow.current) { setStatus(tr('Đang mở workspace: đợi xong rồi làm tiếp')); return }
     try {
       await leaveFor(() => window.api.openWorkspace(ws), labelOf(ws))
     } catch (e) {
@@ -317,7 +318,7 @@ export function App() {
   }
   const moveWorkspace = async (parent?: string) => {
     try {
-      const r = await leaveFor(() => window.api.moveWorkspace(parent))
+      const r = await leaveFor(() => window.api.moveWorkspace(parent), undefined, tr('Đang sao chép workspace…'))
       if (r) { setStatus(tr('Đã sao chép workspace sang {path}. Bản cũ vẫn còn nguyên.', { path: r })) }
     } catch (e) {
       setStatus((e as Error).message)
@@ -332,7 +333,8 @@ export function App() {
     // first-run screen, with no workspace yet, there is nowhere else to be)
     if (rootNow.current && viewNow.current !== 'onboarding') { setStatus(tr('Đã thêm HKB vào danh sách workspace.')); return }
     try {
-      await leaveFor(() => window.api.openWorkspace(ws), labelOf(ws))
+      // `places` here is from before the sign-in: a new HKB is not in it yet, so name it by the address typed
+      await leaveFor(() => window.api.openWorkspace(ws), `HKB · ${url.trim().replace(/^https:\/\//, '').replace(/\/+$/, '')}`)
     } catch (e) {
       setStatus((e as Error).message)
       throw e
@@ -815,15 +817,22 @@ export function App() {
   // while a workspace loads, no key reaches the old page, tree or shortcuts (the cover takes the mouse)
   useEffect(() => {
     if (switching === null) return
-    ;(document.activeElement as HTMLElement | null)?.blur?.()
-    const stop = (e: KeyboardEvent) => { e.preventDefault(); e.stopImmediatePropagation() }
+    // no blur(): it would fire onBlur saves (row title, property, settings) that flush() does not wait for, racing the
+    // root change. Reload, devtools and closing the window stay usable, a way out if loading never ends.
+    const stop = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase()
+      const ctrl = e.ctrlKey || e.metaKey
+      if (k === 'f5' || k === 'f12' || (ctrl && k === 'r') || (ctrl && e.shiftKey && k === 'i') || (e.altKey && k === 'f4')) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
     window.addEventListener('keydown', stop, true)
     return () => window.removeEventListener('keydown', stop, true)
   }, [switching !== null])  // eslint-disable-line react-hooks/exhaustive-deps
 
   const switchCover = switching !== null && (
-    <div className="overlay switching" role="status" aria-live="polite" aria-busy="true">
-      <div className="switchbox"><span className="spinner" aria-hidden="true" />{tr('Đang mở workspace {name}…', { name: switching })}</div>
+    <div className="overlay switching" role="status" aria-live="polite">
+      <div className="switchbox"><span className="spinner" aria-hidden="true" />{switching}</div>
     </div>
   )
 
