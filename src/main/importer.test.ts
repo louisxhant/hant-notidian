@@ -67,6 +67,7 @@ describe('obsidian', () => {
   it('converts embeds and skips .obsidian', () => {
     const by = new Map([['p.png', 'img/p.png']])
     expect(convertObsidian('![[p.png]] ![[Ghi chú]] [[Giữ]]', 'a/b.md', by).text).toBe('![](../img/p.png) [[Ghi chú]] [[Giữ]]')
+    expect(convertObsidian('![[p.png|300]] ![[p.png|300x200]] ![[p.png|chú thích]] ![[p.png|0]]', 'a/b.md', by).text).toBe('![|300](../img/p.png) ![|300](../img/p.png) ![chú thích](../img/p.png) ![](../img/p.png)')
   })
   it('imports a vault into a new folder', async () => {
     mkdirSync(join(tmp, '.obsidian'))

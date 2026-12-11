@@ -1,12 +1,12 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import type { Editor as TipTapEditor } from '@tiptap/react'
-import { Extension, getMarkRange, mergeAttributes } from '@tiptap/core'
+import { Extension, getMarkRange } from '@tiptap/core'
 import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Fragment as PMFragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
 import StarterKit from '@tiptap/starter-kit'
-import Image from '@tiptap/extension-image'
+import { makeImage } from './image'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Markdown } from 'tiptap-markdown'
 import { InlineDatabases } from './InlineDb'
@@ -123,27 +123,7 @@ export const BareUrls = Extension.create({
  * .md file; only the DOM gets the loadable URL.
  */
 export function makeExtensions(pagePath = '', onThread: (id: string) => void = () => {}, getKeymap: () => Keymap = () => DEFAULT_KEYMAP, inlineDb?: () => { pagePath: string; open: (path: string) => void }) {
-  // Block-level image with its own serializer: tiptap-markdown's inline-image output can
-  // merge the surrounding paragraph into the previous heading, so images are written as
-  // their own block followed by a blank line.
-  const Img = Image.extend({
-    renderHTML({ HTMLAttributes }) {
-      return ['img', mergeAttributes(HTMLAttributes, { src: assetUrl(pagePath, String(HTMLAttributes.src ?? '')) })]
-    },
-    addStorage() {
-      return {
-        markdown: {
-          serialize(state: any, node: any) {
-            const alt = String(node.attrs.alt ?? '').replace(/[[\]]/g, '\\$&')
-            const src = String(node.attrs.src ?? '').replace(/[()]/g, '\\$&')
-            state.write(`![${alt}](${src})`)
-            state.closeBlock(node)
-          },
-          parse: {}
-        }
-      }
-    }
-  })
+  const Img = makeImage((src) => assetUrl(pagePath, src))
   return [
     // a plain click on a link edits its text; Ctrl+click and the hover "Open" button follow it (handled in the editor)
     StarterKit.configure({ underline: false, codeBlock: false, hardBreak: false, link: { openOnClick: false } }), BareUrls, MdHardBreak, CodeBlock, UnderlineMd, Img, TaskList, TaskItem.configure({ nested: true }),

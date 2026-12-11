@@ -169,6 +169,15 @@ kbd { font:12px 'JetBrains Mono', ui-monospace, monospace; background:var(--side
 .linkeditbtns button.danger { color:var(--danger) }
 .ProseMirror img { max-width:100%; height:auto; border-radius:8px }
 .ProseMirror img.ProseMirror-selectednode { outline:2px solid var(--accent) }
+/* an image in the editor: a handle on its right edge changes the width */
+.ProseMirror .imgbox { margin:8px 0; line-height:0 }
+.ProseMirror .imgframe { position:relative; display:inline-block; max-width:100% }
+.ProseMirror .imgframe img { display:block }
+.ProseMirror .imgbox.ProseMirror-selectednode img { outline:2px solid var(--accent) }
+.ProseMirror .imghandle { position:absolute; top:50%; right:-5px; width:10px; height:44px; max-height:80%; transform:translateY(-50%); border-radius:5px; background:var(--accent); border:2px solid var(--bg); box-sizing:border-box; cursor:ew-resize; opacity:0; transition:opacity .12s; touch-action:none }
+.ProseMirror .imgframe:hover .imghandle, .ProseMirror .imgbox.ProseMirror-selectednode .imghandle, .ProseMirror .imgbox.resizing .imghandle { opacity:1 }
+.ProseMirror .imgbox.resizing { cursor:ew-resize; user-select:none }
+.ProseMirror[contenteditable="false"] .imghandle { display:none }
 /* Markdown tables (GFM): a wide table scrolls sideways inside the page instead of widening it */
 .ProseMirror .tableWrapper { max-width:100%; overflow-x:auto; margin:8px 0; padding-bottom:2px }
 .ProseMirror .tableWrapper table { border-collapse:collapse; margin:0; table-layout:auto }

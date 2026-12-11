@@ -7,12 +7,27 @@ import { readDatabase } from './databases'
 import { toCsv } from './dbtools'
 import { resolveFromPage } from './linkpaths'
 import { safeJoin } from './workspace'
+import { splitAlt } from './imagealt'
 
 export type Scope = { kind: 'workspace' } | { kind: 'folder' | 'page'; rel: string }
 export type ExportFormat = 'html' | 'docx' | 'md-zip' | 'csv'
 export interface Built { name: string; data: Buffer; count: number }
 
 const md = new MarkdownIt({ html: false, linkify: true })
+// `![alt|300](src)` is a 300px wide image with alt text "alt", as in the editor
+const defaultImage = md.renderer.rules.image!
+md.renderer.rules.image = (tokens, idx, options, env, self) => {
+  const t = tokens[idx]
+  const { alt, width } = splitAlt(self.renderInlineAsText(t.children ?? [], options, env))
+  if (width) {
+    t.content = alt
+    const text = new (t.constructor as new (type: string, tag: string, nesting: number) => typeof t)('text', '', 0)
+    text.content = alt
+    t.children = [text]
+    t.attrSet('width', String(width))
+  }
+  return defaultImage(tokens, idx, options, env, self)
+}
 const hidden = (n: string) => n.startsWith('.') || n === 'node_modules'
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const exists = (p: string) => fs.access(p).then(() => true, () => false)
@@ -126,7 +141,7 @@ function inlineRuns(children: { type: string; content: string }[] | null): Run[]
     else if (t.type === 'text') out.push({ text: t.content, b, i: i > 0 })
     else if (t.type === 'code_inline') out.push({ text: t.content, code: true })
     else if (t.type === 'softbreak' || t.type === 'hardbreak') out.push({ text: '\n' })
-    else if (t.type === 'image') out.push({ text: `[ảnh: ${t.content}]`, i: true })
+    else if (t.type === 'image') out.push({ text: `[ảnh: ${splitAlt(t.content).alt}]`, i: true })
   }
   return out.length ? out : [{ text: '' }]
 }
