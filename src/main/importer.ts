@@ -112,7 +112,7 @@ async function walk(dir: string, rel = ''): Promise<string[]> {
   return out
 }
 
-/** Obsidian-only syntax: ![[img.png]] -> ![](path), ![[Note]] -> [[Note]]; [[wiki]] and frontmatter stay as they are. */
+/** Obsidian-only syntax: ![[img.png]] -> ![](path), ![[img.png|300]] -> ![|300](path), ![[Note]] -> [[Note]]; [[wiki]] and frontmatter stay as they are. */
 export function convertObsidian(text: string, fromRel: string, byName: Map<string, string>): { text: string; n: number } {
   let n = 0
   const out = text.replace(/!\[\[([^\]\n|#]+)(?:#[^\]\n|]*)?(?:\|([^\]\n]*))?\]\]/g, (all, target: string, size?: string) => {
@@ -121,7 +121,9 @@ export function convertObsidian(text: string, fromRel: string, byName: Map<strin
       const hit = byName.get(name.toLowerCase()) ?? byName.get(basename(name).toLowerCase())
       if (!hit) return all
       n++
-      const alt = size && !/^\d+(x\d+)?$/.test(size) ? size : ''
+      // ![[p.png|300]] / ![[p.png|300x200]] is a 300px wide image: ![|300](path), as the editor writes it
+      const px = size ? /^\s*(\d{1,5})(?:x\d{1,5})?\s*$/.exec(size) : null
+      const alt = px ? `|${px[1]}` : size ?? ''
       return `![${alt}](${relFromPage(fromRel, hit)})`
     }
     n++

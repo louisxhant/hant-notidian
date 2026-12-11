@@ -18,7 +18,7 @@ const md = new MarkdownIt({ html: false, linkify: true })
 const defaultImage = md.renderer.rules.image!
 md.renderer.rules.image = (tokens, idx, options, env, self) => {
   const t = tokens[idx]
-  const { alt, width } = splitAlt(t.content)
+  const { alt, width } = splitAlt(self.renderInlineAsText(t.children ?? [], options, env))
   if (width) {
     t.content = alt
     const text = new (t.constructor as new (type: string, tag: string, nesting: number) => typeof t)('text', '', 0)
