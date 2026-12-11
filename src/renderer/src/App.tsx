@@ -133,7 +133,11 @@ export function App() {
   // a workspace switch runs (hant-notidian#106): the text shown while it loads, null when none
   const [switching, setSwitching] = useState<string | null>(null)
   const switchingNow = useRef(false)
-  const [switchSlow, setSwitchSlow] = useState(false) // the switch takes over 15 s: the cover offers a reload
+  const [switchSlow, setSwitchSlow] = useState(false) // loading takes over 15 s: the cover offers a reload
+  // the main process has the new root and only the renderer is loading it: from here a reload is safe (before, a copy
+  // or open still running in main would change root under a reloaded window that shows the old one)
+  const [entering, setEntering] = useState(false)
+  const enteringNow = useRef(false)
   const inFollow = useRef(false)
   const nav = useRef(0) // counts what the user opened (page, file, database, view): a late default must not replace it
   const writing = useRef<Promise<void>>(Promise.resolve())
@@ -240,11 +244,15 @@ export function App() {
       try { r = await pick() } finally { if (!r) textCtl.current?.moved('', null) }
       if (r) {
         setSwitching(tr('Đang mở workspace {name}…', { name: name ?? r }))
+        enteringNow.current = true
+        setEntering(true)
         await enter(r)
       }
       return r
     } finally {
       switchingNow.current = false
+      enteringNow.current = false
+      setEntering(false)
       setSwitching(null)
     }
   }
@@ -832,26 +840,33 @@ export function App() {
   // while a workspace loads, no key reaches the old page, tree or shortcuts (the cover takes the mouse)
   useEffect(() => {
     if (switching === null) return
-    // focus already left the page in leaveFor. No key reaches the app; F5 / Ctrl+R reload it (the window has no menu,
-    // so nothing else would), a way out if loading never ends; Alt+F4 still closes it. After 15 s the cover offers a
-    // reload button too.
+    // focus already left the page in leaveFor. No key reaches the app; Alt+F4 still closes it. Once main has the new
+    // root (entering), F5 / Ctrl+R reload the window (it has no menu, so nothing else would): a way out if loading
+    // never ends. The reload button, shown after 15 s of loading, takes Tab / Enter / Space.
     const stop = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
+      const onButton = (e.target as HTMLElement | null)?.classList?.contains('switchreload') && ['enter', ' ', 'tab'].includes(k)
       const reload = k === 'f5' || ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === 'r')
-      if (!(e.altKey && k === 'f4')) e.preventDefault()
+      if (!(e.altKey && k === 'f4') && !onButton) e.preventDefault()
       e.stopImmediatePropagation()
-      if (reload && !e.repeat) window.location.reload()
+      if (reload && !e.repeat && enteringNow.current) window.location.reload()
     }
     window.addEventListener('keydown', stop, true)
-    const slow = window.setTimeout(() => setSwitchSlow(true), 15000)
-    return () => { window.removeEventListener('keydown', stop, true); window.clearTimeout(slow); setSwitchSlow(false) }
+    return () => window.removeEventListener('keydown', stop, true)
   }, [switching !== null])  // eslint-disable-line react-hooks/exhaustive-deps
+  // 15 s of loading, counted once main has the new root (a folder dialog or a copy does not count)
+  useEffect(() => {
+    if (!entering) return
+    const slow = window.setTimeout(() => setSwitchSlow(true), 15000)
+    return () => { window.clearTimeout(slow); setSwitchSlow(false) }
+  }, [entering])
 
   const switchCover = switching !== null && (
-    <div className="overlay switching" role="status" aria-live="polite">
+    <div className="overlay switching">
       <div className="switchbox">
-        <span className="spinner" aria-hidden="true" />{switching}
-        {switchSlow && <button onClick={() => window.location.reload()}>{tr('Tải lại')}</button>}
+        <span className="spinner" aria-hidden="true" />
+        <span role="status" aria-live="polite">{switching}</span>
+        {switchSlow && <button className="switchreload" autoFocus onClick={() => window.location.reload()}>{tr('Tải lại')}</button>}
       </div>
     </div>
   )
