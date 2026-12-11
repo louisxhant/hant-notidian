@@ -168,6 +168,25 @@ describe('image width', () => {
     expect(imgs(w)[0]).toMatchObject({ alt: 'a|5', width: 300 })
     expect(md(w)).toContain('![a|5|300](x.png)')
   })
+  it('alt text ending in a space keeps its width', () => {
+    const e = make('![foo ](x.png)')
+    let at = -1
+    e.state.doc.descendants((n, pos) => { if (n.type.name === 'image') at = pos })
+    e.view.dispatch(e.state.tr.setNodeMarkup(at, undefined, { ...imgs(e)[0], width: 300 }))
+    expect(imgs(make(md(e)))[0]).toMatchObject({ width: 300 })
+  })
+  it('copy and paste inside the editor keeps alt text and width as they were', () => {
+    const e = make('![a|5|300](x.png)')
+    const e2 = make('x')
+    e2.chain().setImage({ src: 'y.png', alt: 'b|7' }).run()
+    for (const html of [e.getHTML(), e2.getHTML()]) {
+      const div = document.createElement('div')
+      div.innerHTML = html
+      const got: any[] = []
+      PMDOMParser.fromSchema(e.schema).parse(div).descendants((n) => { if (n.type.name === 'image') got.push(n.attrs) })
+      expect(got[0]).toMatchObject(html === e.getHTML() ? { alt: 'a|5', width: 300 } : { alt: 'b|7', width: null })
+    }
+  })
 })
 
 describe('toggle, callout, formulas and underline', () => {

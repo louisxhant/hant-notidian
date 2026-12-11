@@ -29,12 +29,18 @@ export function splitAlt(raw: string | null | undefined): { alt: string; width: 
  * gets a space before its last bar, so it reads back as text, not as a 5px wide image.
  */
 export function joinAlt(alt: string, width: number | null): string {
-  if (width && width > 0) return `${alt}|${Math.round(width)}`
+  if (width && width > 0) return `${alt.trimEnd()}|${Math.round(width)}`
   return WIDTH_SUFFIX.test(alt) ? alt.replace(/\|(?=[^|]*$)/, ' |') : alt
 }
 
 /** Width kept on the HTML this editor writes (copy and paste between pages); other pages' `width` is not taken. */
 const pxWidth = (v: string | null): number | null => (v && /^\d{1,5}$/.test(v) ? Number(v) || null : null)
+
+/**
+ * Images this editor writes as HTML always carry `data-width` (0: no width): their alt is the alt as it is.
+ * Images from Markdown or other pages have none, and `|300` at the end of their alt is the width.
+ */
+const ours = (el: HTMLElement) => el.hasAttribute('data-width')
 
 /**
  * Block-level image with its own serializer: tiptap-markdown's inline-image output can merge the surrounding
@@ -48,11 +54,14 @@ export function makeImage(url: (src: string) => string) {
     addAttributes() {
       return {
         ...this.parent?.(),
-        alt: { default: null, parseHTML: (el: HTMLElement) => (el.hasAttribute('alt') ? splitAlt(el.getAttribute('alt')).alt : null) },
+        alt: {
+          default: null,
+          parseHTML: (el: HTMLElement) => (!el.hasAttribute('alt') ? null : ours(el) ? el.getAttribute('alt') : splitAlt(el.getAttribute('alt')).alt)
+        },
         width: {
           default: null,
-          parseHTML: (el: HTMLElement) => pxWidth(el.getAttribute('data-width')) ?? splitAlt(el.getAttribute('alt')).width,
-          renderHTML: (attrs: { width?: number | null }) => (attrs.width ? { width: String(attrs.width), 'data-width': String(attrs.width) } : {})
+          parseHTML: (el: HTMLElement) => (ours(el) ? pxWidth(el.getAttribute('data-width')) : splitAlt(el.getAttribute('alt')).width),
+          renderHTML: (attrs: { width?: number | null }) => (attrs.width ? { width: String(attrs.width), 'data-width': String(attrs.width) } : { 'data-width': '0' })
         },
         // the height follows the width; a height pasted with an image would stretch it
         height: { default: null, parseHTML: () => null, renderHTML: () => ({}) }
@@ -114,9 +123,9 @@ export function makeImage(url: (src: string) => string) {
           ev.stopPropagation()
           const startX = ev.clientX
           const startW = img.getBoundingClientRect().width
-          // as wide as the page, never wider; in a table the cell grows with the image, so the table's
-          // scrolling frame is the limit
-          const room = (box.closest('.tableWrapper') as HTMLElement | null) ?? editor.view.dom
+          // as wide as the column the image is in (page, list, quote), never wider; in a table the cell grows
+          // with the image, so the table's scrolling frame is the limit
+          const room = (box.closest('.tableWrapper') as HTMLElement | null) ?? box
           const maxW = Math.max(MIN_IMAGE_WIDTH, startW, room.clientWidth || box.clientWidth)
           let w = startW
           box.classList.add('resizing')
