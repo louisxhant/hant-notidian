@@ -20,15 +20,19 @@ const host: Host = {
   who: () => userInfo().username,
   emit: (channel, payload) => win?.webContents.send(channel, payload),
   async pickFile(title, filters) {
-    const r = await dialog.showOpenDialog({ title, properties: ['openFile'], filters })
+    const r = await (win ? dialog.showOpenDialog(win, { title, properties: ['openFile'], filters }) : dialog.showOpenDialog({ title, properties: ['openFile'], filters }))
     return r.canceled || !r.filePaths[0] ? null : r.filePaths[0]
   },
   async pickFolder(title) {
-    const r = await dialog.showOpenDialog({ title, properties: ['openDirectory', 'createDirectory'] })
+    // modal to the app window: the renderer covers itself while a workspace is chosen (hant-notidian#106), a dialog
+    // that could slip behind the window would leave only that cover on screen
+    const opts: Electron.OpenDialogOptions = { title, properties: ['openDirectory', 'createDirectory'] }
+    const r = await (win ? dialog.showOpenDialog(win, opts) : dialog.showOpenDialog(opts))
     return r.canceled || !r.filePaths[0] ? null : r.filePaths[0]
   },
   async saveFile(defaultName, data, filters) {
-    const r = await dialog.showSaveDialog({ title: 'Lưu tệp', defaultPath: defaultName, ...(filters ? { filters } : {}) })
+    const opts: Electron.SaveDialogOptions = { title: 'Lưu tệp', defaultPath: defaultName, ...(filters ? { filters } : {}) }
+    const r = await (win ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts))
     if (r.canceled || !r.filePath) return null
     await fsp.writeFile(r.filePath, data)
     return r.filePath

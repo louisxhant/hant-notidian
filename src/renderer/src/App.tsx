@@ -130,6 +130,14 @@ export function App() {
 
   /** Write a not-yet-saved edit right now (used before switching page or workspace). */
   const busy = useRef(false) // a rename or move runs: one at a time, and navigation waits
+  // a workspace switch runs (hant-notidian#106): the text shown while it loads, null when none
+  const [switching, setSwitching] = useState<string | null>(null)
+  const switchingNow = useRef(false)
+  const [switchSlow, setSwitchSlow] = useState(false) // loading takes over 15 s: the cover offers a reload
+  // the main process has the new root and only the renderer is loading it: from here a reload is safe (before, a copy
+  // or open still running in main would change root under a reloaded window that shows the old one)
+  const [entering, setEntering] = useState(false)
+  const enteringNow = useRef(false)
   const inFollow = useRef(false)
   const nav = useRef(0) // counts what the user opened (page, file, database, view): a late default must not replace it
   const writing = useRef<Promise<void>>(Promise.resolve())
@@ -155,6 +163,9 @@ export function App() {
     // (any page: one that links to what is moving gets its links rewritten on disk meanwhile, and this text, saved
     // now, would bring the old links back; afterwards it gets the same rewrite through relinkPending)
     if (p && m) return
+    // nothing left to save here, but another flush may have just taken the edit and still be writing it: wait for
+    // that write too, so a caller that goes on (a switch, a row change after beforeChange) never overtakes it
+    if (!p) { await writing.current; return }
     pending.current = null
     // an edit queued under a path that was just renamed belongs to the page's new path
     const r = renamed.current
@@ -211,20 +222,51 @@ export function App() {
    * Save the old workspace's pending edits, then hold the open text file while the root changes: nothing typed now may
    * be saved into the next workspace. `pick` gives the workspace to enter (null: none, the text file is editable again).
    */
-  const leaveFor = async (pick: () => Promise<string | null>) => {
+  const leaveFor = async (pick: () => Promise<string | null>, name?: string, working?: string) => {
     // a move or rename still running belongs to this workspace: its edits and links must land here, not in the next one
     if (busy.current) throw new Error(tr('Đang di chuyển hoặc đổi tên: đợi xong rồi làm tiếp'))
-    await flush()
-    textCtl.current?.pause()
-    let r: string | null = null
-    try { r = await pick() } finally { if (!r) textCtl.current?.moved('', null) }
-    if (r) await enter(r)
-    return r
+    if (switchingNow.current) throw new Error(tr('Đang mở workspace: đợi xong rồi làm tiếp'))
+    // from here until the next workspace is loaded, the old tree, databases and page are still on screen, and the main
+    // process may already have the new root (choose, move and create open it inside `pick`): a cover blocks them from
+    // the start (hant-notidian#106). The folder dialog is modal to the app window (main passes it as the parent).
+    switchingNow.current = true
+    // focus leaves the old page now, before flush(): no IME text can reach its editor under the cover, and the
+    // onBlur saves this fires (row title, property) go out before the switch, still to the old root
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    try {
+      setSwitching(name !== undefined ? tr('Đang mở workspace {name}…', { name }) : working ?? tr('Đang mở workspace…'))
+      await flush()
+      // a row title or property saved on that blur sends its write only after its own flush (beforeChange): let it go
+      // out now, before the main process changes root
+      await new Promise((ok) => window.setTimeout(ok, 0))
+      textCtl.current?.pause()
+      let r: string | null = null
+      try { r = await pick() } finally { if (!r) textCtl.current?.moved('', null) }
+      if (r) {
+        setSwitching(tr('Đang mở workspace {name}…', { name: name ?? r }))
+        enteringNow.current = true
+        setEntering(true)
+        await enter(r)
+      }
+      return r
+    } finally {
+      switchingNow.current = false
+      enteringNow.current = false
+      setEntering(false)
+      setSwitching(null)
+    }
   }
   const choose = () => leaveFor(() => window.api.chooseWorkspace()).then(() => undefined, (e: Error) => setStatus(e.message))
+  /** The workspace as the switcher shows it (an HKB by its address, a folder by its full path), for the loading cover. */
+  const labelOf = (ws: string) => {
+    const p = places.find((x) => x.path.toLowerCase() === ws.toLowerCase())
+    return p?.hkb ? `HKB · ${placeLabel(p).detail}` : ws
+  }
   const switchTo = async (ws: string) => {
+    // a second switch (menu, Ctrl+1…9, removing the open HKB) while one loads is not run: say so
+    if (switchingNow.current) { setStatus(tr('Đang mở workspace: đợi xong rồi làm tiếp')); return }
     try {
-      await leaveFor(() => window.api.openWorkspace(ws))
+      await leaveFor(() => window.api.openWorkspace(ws), labelOf(ws))
     } catch (e) {
       setStatus((e as Error).message)
     }
@@ -294,11 +336,16 @@ export function App() {
   }
   const moveWorkspace = async (parent?: string) => {
     try {
-      const r = await leaveFor(() => window.api.moveWorkspace(parent))
+      const r = await leaveFor(() => window.api.moveWorkspace(parent), undefined, tr('Đang sao chép workspace…'))
       if (r) { setStatus(tr('Đã sao chép workspace sang {path}. Bản cũ vẫn còn nguyên.', { path: r })) }
     } catch (e) {
       setStatus((e as Error).message)
     }
+  }
+  /** The host of an HKB address as typed (how the switcher shows it, without scheme or path); the text itself if unparsable. */
+  const hostOf = (url: string) => {
+    const t = url.trim()
+    try { return new URL(t.includes('://') ? t : `https://${t}`).host } catch { return t }
   }
   /** Sign in to the HKB at this address, then open its workspace (hant-notidian#104); the error goes to the form. */
   const addHkb = async (url: string) => {
@@ -309,7 +356,8 @@ export function App() {
     // first-run screen, with no workspace yet, there is nowhere else to be)
     if (rootNow.current && viewNow.current !== 'onboarding') { setStatus(tr('Đã thêm HKB vào danh sách workspace.')); return }
     try {
-      await leaveFor(() => window.api.openWorkspace(ws))
+      // `places` here is from before the sign-in: a new HKB is not in it yet, so name it by the address typed
+      await leaveFor(() => window.api.openWorkspace(ws), `HKB · ${hostOf(url)}`)
     } catch (e) {
       setStatus((e as Error).message)
       throw e
@@ -789,9 +837,45 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [keymap.search, places])  // eslint-disable-line react-hooks/exhaustive-deps
 
+  // while a workspace loads, no key reaches the old page, tree or shortcuts (the cover takes the mouse)
+  useEffect(() => {
+    if (switching === null) return
+    // focus already left the page in leaveFor. No key reaches the app; Alt+F4 still closes it. Once main has the new
+    // root (entering), F5 / Ctrl+R reload the window (it has no menu, so nothing else would): a way out if loading
+    // never ends. The reload button, shown after 15 s of loading, takes Enter / Space (not Tab: it is the only thing
+    // to focus on the cover, and Tab would move focus to the old page under it).
+    const stop = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase()
+      const onButton = (e.target as HTMLElement | null)?.classList?.contains('switchreload') && ['enter', ' '].includes(k)
+      const reload = k === 'f5' || ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === 'r')
+      if (!(e.altKey && k === 'f4') && !onButton) e.preventDefault()
+      e.stopImmediatePropagation()
+      if (reload && !e.repeat && enteringNow.current) window.location.reload()
+    }
+    window.addEventListener('keydown', stop, true)
+    return () => window.removeEventListener('keydown', stop, true)
+  }, [switching !== null])  // eslint-disable-line react-hooks/exhaustive-deps
+  // 15 s of loading, counted once main has the new root (a folder dialog or a copy does not count)
+  useEffect(() => {
+    if (!entering) return
+    const slow = window.setTimeout(() => setSwitchSlow(true), 15000)
+    return () => { window.clearTimeout(slow); setSwitchSlow(false) }
+  }, [entering])
+
+  const switchCover = switching !== null && (
+    <div className="overlay switching">
+      <div className="switchbox">
+        <span className="spinner" aria-hidden="true" />
+        <span role="status" aria-live="polite">{switching}</span>
+        {switchSlow && <button className="switchreload" autoFocus onClick={() => window.location.reload()}>{tr('Tải lại')}</button>}
+      </div>
+    </div>
+  )
+
   if (!root)
     return (
       <>
+        {switchCover}
         <Onboarding mode="first" recent={places} oneDrive={oneDrives} onChoose={choose} onOpen={switchTo} onCreate={createWorkspace} onAddHkb={web ? undefined : addHkb} />
         {status && <p role="alert" className="status" style={{ textAlign: 'center' }}>{status}</p>}
       </>
@@ -808,6 +892,7 @@ export function App() {
 
   return (
     <div className="app">
+      {switchCover}
       {side.open && <nav className="side" style={{ width: side.width }} aria-label={tr('Điều hướng workspace')}>
         <button className="ghost panelclose" title={`${tr('Ẩn thanh bên')} (Ctrl+\\)`} aria-label={`${tr('Ẩn thanh bên')} (Ctrl+\\)`} onClick={() => side.setOpen(false)}>«</button>
         <div className="switcher">
