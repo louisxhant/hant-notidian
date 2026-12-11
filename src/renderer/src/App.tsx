@@ -842,10 +842,11 @@ export function App() {
     if (switching === null) return
     // focus already left the page in leaveFor. No key reaches the app; Alt+F4 still closes it. Once main has the new
     // root (entering), F5 / Ctrl+R reload the window (it has no menu, so nothing else would): a way out if loading
-    // never ends. The reload button, shown after 15 s of loading, takes Tab / Enter / Space.
+    // never ends. The reload button, shown after 15 s of loading, takes Enter / Space (not Tab: it is the only thing
+    // to focus on the cover, and Tab would move focus to the old page under it).
     const stop = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
-      const onButton = (e.target as HTMLElement | null)?.classList?.contains('switchreload') && ['enter', ' ', 'tab'].includes(k)
+      const onButton = (e.target as HTMLElement | null)?.classList?.contains('switchreload') && ['enter', ' '].includes(k)
       const reload = k === 'f5' || ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === 'r')
       if (!(e.altKey && k === 'f4') && !onButton) e.preventDefault()
       e.stopImmediatePropagation()
