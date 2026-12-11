@@ -149,13 +149,14 @@ describe('image width', () => {
   it('a pasted percentage width is not taken as pixels', () => {
     const e = make('x')
     const div = document.createElement('div')
-    div.innerHTML = '<img src="x.png" width="50%" height="20"><img src="y.png" width="200" data-width="200"><img src="z.png" width="800">'
+    div.innerHTML = '<img src="x.png" width="50%" height="20"><img src="y.png" width="200" data-width="200"><img src="z.png" width="800"><img src="w.png" alt="c|120" data-width="100%">'
     const doc = PMDOMParser.fromSchema(e.schema).parse(div)
     const got: any[] = []
     doc.descendants((n) => { if (n.type.name === 'image') got.push(n.attrs) })
     expect(got[0]).toMatchObject({ width: null, height: null })
     expect(got[1]).toMatchObject({ width: 200 })
     expect(got[2]).toMatchObject({ width: null }) // another page's width is not written into the file
+    expect(got[3]).toMatchObject({ alt: 'c', width: 120 }) // another page's own data-width is not ours
   })
   it('alt text that only looks like a width stays text', () => {
     expect(imgs(make('![Doanh thu | 2024](c.png)'))[0]).toMatchObject({ alt: 'Doanh thu | 2024', width: null })

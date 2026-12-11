@@ -71,6 +71,13 @@ describe('export', () => {
     expect(doc).toContain('let a = 1')
     expect(markdownToDocxBody('# H\n\ntext')).toContain('w:sz')
   })
+  it('an image width written as ![alt|300](src) is kept as the width, not shown in the alt text', async () => {
+    await writePage(root, 'C.md', {}, '![ảnh nhỏ|300](assets/p.png)\n\n![Doanh thu | 2024](assets/p.png)\n')
+    const html = (await buildExport(root, { kind: 'page', rel: 'C.md' }, 'html')).data.toString('utf8')
+    expect(html).toMatch(/<img src="data:image\/png;base64,[^"]+" alt="ảnh nhỏ" width="300">/)
+    expect(html).toContain('alt="Doanh thu | 2024"')
+    expect(markdownToDocxBody('![ảnh nhỏ|300](a.png)')).toContain('[ảnh: ảnh nhỏ]')
+  })
   it('csv exports databases; page scope has none', async () => {
     const r = await buildExport(root, { kind: 'workspace' }, 'csv')
     expect(r.name.endsWith('.csv')).toBe(true)
